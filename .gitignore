@@ -1,0 +1,15 @@
+# CMake and local builds
+/build/
+/build-*/
+/cmake-build-*/
+/out/
+/CMakeUserPresets.json
+
+# Local settings and credentials
+.env
+.env.*
+!.env.example
+.vs/
+.idea/
+.DS_Store
+Thumbs.db
