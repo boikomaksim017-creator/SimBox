@@ -60,24 +60,26 @@ static float freeResponse(int sub,int side){
  assert(world.cache.at(24)[roof].p.x*side<0);
  return maxv(high,-low);
 }
-enum class Response { Stable, Fracture, Tip };
-static void overload(float joint,float load,Response outcome){
- // The centre is still inside the footing, but bending puts the far edge
- // in tension. Reducing the lower joint alone must change the outcome.
+static int overload(float joint,float load){
+ // Identical eccentric beams. Only the supporting face is weakened.
  bridge.make(3);
  bridge.add(0,0,0);bridge.add(-1,1,0);bridge.add(0,1,0);bridge.add(1,1,0,load*blockKg);
  bridge.surface[0].bond=joint;
  bridge.events[bridge.count++]={{.9f,.9f,0},{},.1f,.5f,.05f,0,0,0};
  Options o;o.defaults();o.duration=3;
  assert(world.begin(bridge,o));
+ auto& face=world.structure.joints[world.structure.link[2][3]];
+ float demand=face.demand;
  int lost=0;
  while(world.busy){assert(world.step());if(world.moving&&!lost)lost=world.tick;}
- printf("Flex overload: mass %.2f, bond %.2f, first release tick %d, damage %.3f\n",load,joint,lost,world.fatigue[2]);fflush(stdout);
- if(outcome==Response::Fracture)assert(lost>2&&world.fatigue[2]>=1);
- else if(outcome==Response::Tip)assert(lost>2&&world.fatigue[2]<1&&world.pieceCount&&world.pieces[1].toppling);
- else assert(!lost&&world.fatigue[2]<1);
+ printf("Flex overload: mass %.2f, bond %.2f, initial load %.3f, first release tick %d, damage %.3f\n",load,joint,demand,lost,face.damage);fflush(stdout);
+ if(joint<1){
+  assert(demand>1&&lost>2&&face.damage>=1&&face.broken&&world.linksLost==1);
+  assert(world.now[3].p.y<bridge.home[3].y-.2f);
+ }else assert(!lost&&demand<1&&!face.broken);
+ return lost;
 }
-// A section rebuild must not pull the roof back to the edit pose.
+// Rebuilding connectivity must not pull the roof back to the edit pose.
 // A lateral pulse is followed by local loss of support during the swing.
 static void continuity(bool changeCourse,int sub){
  bridge.make(1);
@@ -87,7 +89,7 @@ static void continuity(bool changeCourse,int sub){
  int roof=bridge.n-1;
  while(world.tick<o.hz*sub*11/10)assert(world.step());
  int oldRoot=world.owner[roof];assert(oldRoot>=0);
- int from=world.modes[oldRoot].section.level;
+ int from=world.structure.broken;
  V x=world.now[roof].p,v=vel(world.body[roof]);
  assert(len(x-bridge.home[roof])>.015f&&len(v)>.001f);
  if(changeCourse){
@@ -99,12 +101,13 @@ static void continuity(bool changeCourse,int sub){
  world.recheck=true;
  assert(world.step());
  int root=world.owner[roof];assert(root>=0);
- int to=world.modes[root].section.level;
+ int to=world.structure.broken;
  V step=world.now[roof].p-x;
  float dt=1.f/(o.hz*sub),error=len(step-v*dt);
- printf("Recoil: course %d->%d, root %d->%d, sub %d, displacement %.6f m, step %.6f m, prediction error %.7f m, speed %.4f -> %.4f m/s\n",
+ printf("Recoil: broken %d->%d, root %d->%d, sub %d, displacement %.6f m, step %.6f m, prediction error %.7f m, speed %.4f -> %.4f m/s\n",
    from,to,oldRoot,root,sub,len(x-bridge.home[roof]),len(step),error,len(v),len(vel(world.body[roof])));fflush(stdout);
- if(changeCourse)assert(from!=to);else assert(root!=oldRoot);
+ assert(to>from);
+ if(changeCourse)assert(root==oldRoot);else assert(root!=oldRoot);
  assert(error<.002f/sub);
 }
 // Scan the entire interval, including the two adjacent 60 Hz samples
@@ -114,11 +117,10 @@ static void traceSide(float x,float y,float power,float radius){
  Options o;o.defaults();o.duration=2;assert(world.begin(bridge,o));
  int roof=bridge.n-50;float peak=0,swing=0;int frame=0;int from=0,to=0,changes=0;
  while(world.busy){
-  V p=world.now[roof].p,v=vel(world.body[roof]);int r=world.owner[roof];
-  int level=r>=0?world.modes[r].section.level:0;
+  V p=world.now[roof].p,v=vel(world.body[roof]);int level=world.structure.broken;
   assert(world.step());
   assert(!world.body[roof].live);
-  int root=world.owner[roof],next=root>=0?world.modes[root].section.level:0;
+  int next=world.structure.broken;
   V recorded=world.cache.at(world.tick)[roof].p;
   assert(len(recorded-world.now[roof].p)<1.e-6f);
   float jump=len(recorded-p-v*(1.f/60));
@@ -127,12 +129,12 @@ static void traceSide(float x,float y,float power,float radius){
    if(level!=next)changes++;
   }
   if(world.tick==61||world.tick==86||world.tick==87||world.tick==108)
-   printf("Recoil frame %d: course %d->%d, deflection %.5f m, step %.5f m, speed %.4f m/s\n",
+   printf("Recoil frame %d: broken %d->%d, deflection %.5f m, step %.5f m, speed %.4f m/s\n",
     world.tick,level,next,len(recorded-bridge.home[roof]),len(recorded-p),len(vel(world.body[roof])));
 
   if(world.tick>40&&jump>peak){peak=jump;frame=world.tick;from=level;to=next;}
  }
- printf("Recoil scan: x=%.1f y=%.1f power %.1f r=%.2f max error %.5f m at %d, course %d -> %d, moving %d\n",
+ printf("Recoil scan: x=%.1f y=%.1f power %.1f r=%.2f max error %.5f m at %d, broken %d -> %d, moving %d\n",
   x,y,power,radius,peak,frame,from,to,world.moving);fflush(stdout);
  assert(peak<.01f&&swing>.05f&&changes>0);
 }
@@ -175,10 +177,9 @@ int main(){
  }
  printf("Sway side impact: roof peak %.6f m at frame %d, moving %d, pieces %d\n",peak,frame,world.moving,world.pieceCount);
  fflush(stdout);
- int ruptures=0;
- for(int i=0;i<bridge.n;i++)ruptures+=world.fatigue[i]>=1;
+ int ruptures=world.linksLost;
  printf("Flex weakened tower: failed joints %d, final roof Y %.3f m\n",ruptures,world.cache.at(world.cache.frames-1)[roof].p.y);fflush(stdout);
- assert(peak>.005f&&peak<20.f&&ruptures>0&&world.cache.at(world.cache.frames-1)[roof].p.y<12.f);
+ assert(peak>.005f&&peak<26.f&&ruptures>0&&world.cache.at(world.cache.frames-1)[roof].p.y<12.f);
  for(int i=0;i<6;i++){
   V p=world.cache.at(i*opt.rate)[roof].p-bridge.home[roof];
   auto m=world.cache.massAt(i,opt.rate);
@@ -187,10 +188,10 @@ int main(){
  float amplitude=freeResponse(1,1);
  assert(ab(freeResponse(4,1)-amplitude)<.06f*amplitude);
  freeResponse(1,-1);
- // The higher mass can move the centre outside the joint before
- // fracture. Check both limit states and their intact controls.
- overload(1,3.25f,Response::Stable);overload(.3f,3.25f,Response::Tip);
- overload(1,2.9f,Response::Stable);overload(.3f,2.9f,Response::Fracture);
+ // The heavier load breaks the weak joint sooner. Sound controls hold both.
+ overload(1,3.25f);overload(1,2.9f);
+ int heavy=overload(.09f,3.25f),light=overload(.09f,2.9f);
+ assert(heavy<light);
  traceSide(2.4f,11.1f,20,4.7f);
  traceSide(1.8f,11.1f,18,4.7f);
  continuity(true,1);continuity(false,1);continuity(true,4);

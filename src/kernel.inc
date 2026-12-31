@@ -19,7 +19,7 @@ static const char kernelText[]=R"SIMBOX(
 typedef struct {float x,y,z;} Axis;
 typedef struct {
  float x,y,z,vx,vy,vz,hit;
- int live,part;
+ int live,part,pinned;
  Axis axis[3],omega;
  int struck;
  float strike,kg,mu,bounce;
@@ -42,7 +42,7 @@ FUNC float extent3(const Axis* axes,Axis n){
  return .296f*(mag1(product(n,axes[0]))+mag1(product(n,axes[1]))+mag1(product(n,axes[2])));
 }
 // Minimum translation on the face normals and the nine possible edge normals.
-FUNC int overlap3(const Axis* a,const Axis* b,Axis d,Axis* normal,float* depth){
+FUNC int separating3(const Axis* a,const Axis* b,Axis d,Axis* normal,float* depth,float skin){
  float best=2.f; Axis n=ax(0,1,0);
  for(int k=0;k<15;k++){
   Axis v;
@@ -55,12 +55,15 @@ FUNC int overlap3(const Axis* a,const Axis* b,Axis d,Axis* normal,float* depth){
   }
   float dist=product(v,d);
   float separation=(k<3?.296f:extent3(a,v))+(k>=3&&k<6?.296f:extent3(b,v))-mag1(dist);
-  if(separation<=0)return 0;
+  if(separation<=-skin)return 0;
   if(separation<best-(k>=6?.0005f:0.f)){
    best=separation;n=dist<0?mul3(v,-1):v;
   }
  }
  *depth=best;*normal=n;return 1;
+}
+FUNC int overlap3(const Axis* a,const Axis* b,Axis d,Axis* normal,float* depth){
+ return separating3(a,b,d,normal,depth,0.f);
 }
 // Use a feature centre for face and edge contacts instead of an arbitrary corner.
 FUNC Axis feature3(const Axis* axes,Axis direction,Axis target){
@@ -75,7 +78,9 @@ FUNC Axis feature3(const Axis* axes,Axis direction,Axis target){
 FUNC void contact(int i,MEM const Particle* state,MEM Particle* out,MEM const int* grid,
                   float bounce,float friction,float dt){
  Particle a=state[i];
- if(!a.live){out[i]=a;return;}
+ // Bonded neighbours, including pairs in the same moving assembly, can
+ // still collide. Only foundation constraints have zero inverse mass.
+ if(a.pinned){out[i]=a;return;}
  int ix=cellcoord(a.x),iy=cellcoord(a.y),iz=cellcoord(a.z);
  Axis dp=ax(0,0,0),dv=dp,dw=dp,v=ax(a.vx,a.vy,a.vz);
  const float inertiaInv=17.12f; // Cube mass divided by I_cm, 6 / side^2.
@@ -84,13 +89,12 @@ FUNC void contact(int i,MEM const Particle* state,MEM Particle* out,MEM const in
   for(int j=grid[bucket(x,y,z)];j!=-1;j=grid[BUCKETS+j]){
    if(j==i)continue;
    Particle b=state[j];
-   if(a.part&&a.part==b.part)continue;
    Axis d=ax(a.x-b.x,a.y-b.y,a.z-b.z);
    if(product(d,d)>1.052f)continue;
    if(cellcoord(b.x)!=x||cellcoord(b.y)!=y||cellcoord(b.z)!=z)continue;
    Axis n;float depth;
    if(!overlap3(a.axis,b.axis,d,&n,&depth))continue;
-   float share=b.live?b.kg/(a.kg+b.kg):1.f;
+   float share=!b.pinned?b.kg/(a.kg+b.kg):1.f;
    dp=plus3(dp,mul3(n,.75f*share*depth));
    Axis ra=feature3(a.axis,mul3(n,-1),mul3(d,-.5f));
    Axis rb=feature3(b.axis,n,mul3(d,.5f));
@@ -103,7 +107,7 @@ FUNC void contact(int i,MEM const Particle* state,MEM Particle* out,MEM const in
     Axis ar=cross3(ra,n),br=cross3(rb,n);
     float effective=1.f+inertiaInv*product(ar,ar);
     // jn is impulse divided by the receiving block mass.
-    if(b.live)effective+=(a.kg/b.kg)*(1.f+inertiaInv*product(br,br));
+    if(!b.pinned)effective+=(a.kg/b.kg)*(1.f+inertiaInv*product(br,br));
     // Global controls scale the per-material coefficients. The symmetric
     // pair rule gives identical impulses in both Jacobi work items.
     float pairBounce=lesser(1.f,bounce*((a.bounce+b.bounce)/.48f));
@@ -114,7 +118,7 @@ FUNC void contact(int i,MEM const Particle* state,MEM Particle* out,MEM const in
     Axis impulse=minus3(mul3(n,jn),mul3(tangent,jt));
     dv=plus3(dv,impulse);dw=plus3(dw,mul3(cross3(ra,impulse),inertiaInv));
     if(-vn>a.hit)a.hit=-vn;
-    if(!b.live&&jn>a.strike){a.struck=j;a.strike=jn;}
+    if(jn>a.strike){a.struck=j;a.strike=jn;}
    }
    touches++;
   }

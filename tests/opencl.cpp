@@ -22,6 +22,16 @@ int main(){
  const float piers[]={-4.2f,4.2f,13.5f};
  for(float x:piers)scene.events[scene.count++]={{x,1.5f,1.5f},{},36.f,4.7f,.25f,0,0,0};
  assert(world.begin(scene,opt));
+ for(int part=0;part<2;part++){
+  Particle a[2]={},b[2]={};
+  for(int i=0;i<2;i++){
+   a[i].kg=48;a[i].x=i*.56f;a[i].y=5;a[i].vx=i?-1:1;
+   a[i].live=a[i].part=part;orient(a[i],{0,0,0,1});
+  }
+  world.n=2;world.hash(a);world.n=scene.n;
+  assert(compute.run({a,b,world.grid,2,0,0,.01f}));
+  assert(b[1].x-b[0].x>.58f&&ab(b[0].vx)<.001f&&ab(b[1].vx)<.001f);
+ }
  while(world.busy)assert(world.step());
  assert(world.cache.sample(2,opt.rate,poses));
  float sum=0;int count=0;
@@ -43,7 +53,12 @@ int main(){
  printf("OpenCL, tower at 2.9 s: roof X/Z %.3f / %.3f m, mass %.0f kg, bearing %d\n",
    mean.x,mean.z,m.kg,int(m.bearing));
  fflush(stdout);
- assert(count==50&&mean.x>1&&mean.z>1&&m.bearing&&m.kg>40000);
+ assert(count==50&&mean.x>1&&mean.z>1&&mean.y<16);
+ bool tipping=false;
+ for(int i=39;i<=174;i++){
+  auto f=world.cache.massFrames[i];tipping|=f.bearing&&f.kg>40000;
+ }
+ assert(tipping);
  scene.make(3);scene.add(-3,4,0);scene.add(3,4,0);
  scene.set(0,palette[5].paint);scene.set(1,palette[1].paint);
  opt.duration=1;

@@ -10,14 +10,19 @@ static Options opt;
 static float wall(){
  model.make(0);model.demo();opt.duration=3;
  assert(sim.begin(model,opt));
+ assert(sim.structure.count==1180);
+ for(int k=0;k<sim.structure.count;k++){
+  const Joint& f=sim.structure.joints[k];
+  assert(sim.structure.link[f.a][2*f.axis]==k&&sim.structure.link[f.b][2*f.axis+1]==k);
+ }
  float peak=0,at=0;int frame=0;
  while(sim.busy){
   assert(sim.step());
   float worst=0;
-  for(int i=0;i<model.n;i++)for(int j:sim.structure.neighbor[i]){
-   if(j<=i)continue;
+  for(int i=0;i<model.n;i++)for(int j=i+1;j<model.n;j++){
+   if(sim.owner[i]!=sim.owner[j])continue;
    const auto& a=sim.body[i];const auto& b=sim.body[j];
-   if((a.live||b.live)&&!(a.part&&a.part==b.part))continue;
+   V d=pos(a)-pos(b);if(dot(d,d)>1.052f)continue;
    Axis normal;float depth;
    if(overlap3(a.axis,b.axis,axis3(pos(a)-pos(b)),&normal,&depth))worst=maxv(worst,depth);
   }
@@ -41,10 +46,48 @@ static void connectedContact(int part){
  printf("Bond contact: group %d, separation %.5f, velocities %.4f / %.4f\n",part,b[1].x-b[0].x,b[0].vx,b[1].vx);fflush(stdout);
  assert(b[1].x-b[0].x>.58f&&ab(b[0].vx)<.001f&&ab(b[1].vx)<.001f);
 }
+static void loadPath(){
+ model.make(3);
+ for(int i=0;i<4;i++)model.add(0,i,0);
+ opt.defaults();assert(sim.begin(model,opt));
+ for(int i=0;i<3;i++){
+  const auto& f=sim.structure.joints[sim.structure.link[i][2]];
+  assert(ab(f.compression-(3-i)*blockKg*opt.gravity)<.05f);
+  assert(f.shear<.001f&&f.bending<.001f);
+ }
+ opt.gravity=0;assert(sim.begin(model,opt));
+ for(int k=0;k<3;k++)assert(sim.structure.joints[k].demand==0);
+ // A closed loop. Twist just one weakened face beyond its capacity.
+ model.make(3);model.add(0,2,0);model.add(1,2,0);model.add(0,3,0);model.add(1,3,0);
+ assert(sim.begin(model,opt));
+ auto& g=sim.structure;int id=g.link[0][0];auto& weak=g.joints[id];
+ weak.capacity=.0001f;
+ sim.body[1].omega.x=1;
+ assert(sim.step());
+ assert(weak.twist>0&&weak.damage==1&&weak.broken&&g.broken==1);
+ assert(g.neighbor[0][0]<0&&g.neighbor[1][1]<0&&sim.owner[0]==sim.owner[1]);
+ // The two blocks are still joined through the other three faces.
+ assert(g.joints[g.link[0][2]].demand>0);
+ printf("Bond loop: one failed face, remaining path intact, torsion %.2f Nm\n",weak.twist);
+}
+static void compressed(){
+ model.make(3);model.add(0,2,0);model.add(1,2,0);
+ opt.defaults();opt.gravity=0;opt.hz=1000;
+ assert(sim.begin(model,opt));
+ sim.body[1].x=sim.now[1].p.x=.59f;
+ sim.body[0].vx=1;sim.body[1].vx=-1;
+ assert(sim.step());
+ const auto& j=sim.structure.joints[0];
+ float spacing=sim.body[1].x-sim.body[0].x;
+ printf("Bond pair: %.2f N compression, spacing %.6f m\n",j.compression,spacing);
+ assert(!j.broken&&j.compression>0&&spacing>blockSide-.0007f);
+ assert(sim.body[1].vx>=sim.body[0].vx-.001f);
+}
 int main(){
  sim.detect();opt.defaults();
  float worst=wall();
  connectedContact(0);connectedContact(1);
+ compressed();loadPath();
  assert(worst<.01f);
  sim.stop();
 }

@@ -142,7 +142,7 @@ struct Application {
    if(i<2){line(x+62,24,x+67,29,2,inactive);line(x+67,29,x+62,34,2,inactive);}x+=91;
   }
   if(mode==PLAYBACK){if(btn(W-186,11,166,35,"В редактор    Esc"))edit();}
-  else{label(W-108,29,"v0.2.2",13,muted,2);if(btn(W-94,12,74,34,"Tab",0,14))hidden=true;}
+  else{label(W-108,29,"v0.2.3",13,muted,2);if(btn(W-94,12,74,34,"Tab",0,14))hidden=true;}
  }
  void sidebar(){
   float x=17,y=76,w=213;
@@ -320,18 +320,20 @@ struct Application {
    circle(c.x,c.y,11,0x11171e);circle(c.x,c.y,8,orange);circle(c.x,c.y,4,0x11171e);
    circle(c.x,c.y,2,white);
   }
-  bool flex=m.id<0&&m.demand>0;
-  char msg[100];box(x,y,w,flex?172:m.bearing?144:112,panel,8);
+  bool flex=!m.bearing;
+  char msg[100];box(x,y,w,flex?202:172,panel,8);
   label(x+15,y+22,"Самая тяжёлая часть",16,white);
   formatText(msg,"%.2f т     /     высота %.2f м",m.kg*.001,double(m.center.y));
   label(x+15,y+53,msg,15,muted);
-  label(x+15,y+86,m.bearing?"Опрокидывание":m.demand>1?"Перегрузка шва":m.angle>.0001f?"Упругий изгиб":m.id<0?"На опоре":"В движении",15,orange);
+  label(x+15,y+86,m.bearing?"Опрокидывание":m.demand>1?"Перегрузка связи":m.id>0?"В движении":m.angle>.0001f?"Упругий изгиб":"На опоре",15,orange);
   if(flex){
-   formatText(msg,"Наклон верха     %.2f°",m.angle*57.29578);
+   formatText(msg,"Макс. наклон     %.2f°",m.angle*57.29578);
    label(x+15,y+117,msg,14,white);
-   formatText(msg,"Нагрузка шва      %.0f %%",m.demand*100.);
+   formatText(msg,"Макс. нагрузка      %.0f %%",m.demand*100.);
    label(x+15,y+146,msg,14,m.demand>1?0xff9274:muted);
   }
+  formatText(msg,"Разрывы на карте    %d / %d",m.failed,m.total);
+  label(x+15,y+(flex?176:146),msg,14,muted);
   if(m.bearing){
    formatText(msg,"Плечо силы тяжести    %.2f м",double(len(projection-m.pivot)));
    label(x+15,y+117,msg,14,white);

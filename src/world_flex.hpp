@@ -1,110 +1,144 @@
 #pragma once
 #include "mass.hpp"
 
-// Two small-angle bending coordinates, measured as tilts toward +X and +Z.
-// The same 2x2 system describes the distribution of elastic joint stiffness
-// and the inertia of the load. The cross term matters for diagonal damage.
-struct PlaneMatrix {
- double xx,xz,zz;
- V times(V q)const{return {float(xx*q.x+xz*q.z),0,float(xz*q.x+zz*q.z)};}
- V solve(V v)const{
-  double det=xx*zz-xz*xz;
-  if(det<=0)return {};
-  return {float((zz*v.x-xz*v.z)/det),0,float((xx*v.z-xz*v.x)/det)};
- }
- void add(double w,V d,double local){
-  xx+=w*(d.x*d.x+local);zz+=w*(d.z*d.z+local);xz+=w*d.x*d.z;
- }
-};
-inline V bendMoment(V arm,V force){
- return {arm.y*force.x-arm.x*force.y,0,arm.y*force.z-arm.z*force.y};
-}
-inline V bendAngular(V rate){return {rate.z,0,-rate.x};}
-inline Q bendRotation(V q){
- float a=len(q);
- if(a<1.e-9f)return {0,0,0,1};
- V u=bendAngular(q)*float(sin(.5*a)/a);
- return {u.x,u.y,u.z,float(cos(.5*a))};
-}
-
-struct ElasticSection {
- V pivot,cm;
- PlaneMatrix faces,inertia;
- float mass,area,score,load,restMargin;
- int level,count;
- static constexpr double localArea=double(blockSide)*blockSide/12.;
- // Effective axial stiffness of one intact game joint, in N/m.
- static constexpr float spring=680000.f;
- float demand(V d,V slope,float axial,float strength)const{
-  // Resolve the normal force at the most loaded edges of a square joint.
-  // Compression and tension have different limits. Capacity weights already
-  // enter both section area and its second moments.
-  float avg=axial+dot(slope,d);
-  float span=(ab(slope.x)+ab(slope.z))*.5f*blockSide;
-  float ref=blockKg*9.81f*strength;
-  return maxv((avg+span)/(110.f*ref),(span-avg)/(16.f*ref));
+// One six-degree-of-freedom weld per shared face. Positive axial force
+// means tension. Forces on 'a' are evaluated at the same world point as
+// the opposite forces on 'b'. Couples are in Nm, forces in N.
+struct Joint {
+ int a,b,axis;
+ float capacity,stiffness;
+ V preload,preMoment,force,moment;
+ float tension,compression,shear,bending,twist,demand,damage;
+ bool broken;
+ static constexpr float gyration=blockSide*blockSide/12.f;
+ static constexpr float invInertia=1.f/(2*gyration); // mass / I_cube
+ V direction()const{return {float(axis==0),float(axis==1),float(axis==2)};}
+ void measure(V n,float strength){
+  float axial=dot(force,n),torsion=dot(moment,n);
+  tension=maxv(axial,0.f);compression=maxv(-axial,0.f);
+  shear=len(force-n*axial);
+  bending=len(moment-n*torsion);twist=ab(torsion);
+  // Stress at the outer fibre of a square section. Compare forces
+  // integrated over one face. In compression a cracked face may close.
+  float ref=blockKg*9.81f*strength*capacity;
+  float edge=6.f*bending/blockSide;
+  float normal=maxv((axial+edge)/50.f,(edge-axial)/250.f);
+  float slide=(shear+4.8f*twist/blockSide)/100.f;
+  demand=root(normal*normal+slide*slide)/ref;
  }
 };
 
-// A damaged support can move the critical joint to a different course.
-// The new joint accounts for its own relative rotation only. Store the
-// part of each block's motion outside that mode, including the motion
-// below the new joint. This state belongs to the solver, never the player.
-struct FlexRemainder {
- V shift,velocity,tilt,rate;
- float frequency;
- bool moving()const{
-  return dot(shift,shift)+dot(velocity,velocity)+dot(tilt,tilt)+dot(rate,rate)>1.e-14f;
- }
- // Exact unforced solution of x'' + 2 w x' + w^2 x = 0. Unloading the
- // previous joint dissipates energy at its own natural time scale. It
- // cannot supply another kick each time the contact graph is rebuilt.
- void advance(float dt){
-  float decay=float(exp(-frequency*dt));
-  auto relax=[&](V& x,V& v){
-   V drift=(v+x*frequency)*dt;
-   x=(x+drift)*decay;
-   v=(v-drift*frequency)*decay;
-  };
-  relax(shift,velocity);relax(tilt,rate);
-  if(!moving())*this={};
- }
+struct Degrees {
+ V x,r;
+ void add(Degrees a,float f){x+=a.x*f;r+=a.r*f;}
+ double product(Degrees a)const{return double(dot(x,a.x))+dot(r,a.r);}
 };
 
-struct Bending {
- ElasticSection section;
- V tilt,rate,kick;
- float peak,frequency;
- bool active;
- void bind(const ElasticSection& s,bool excited,V angle,V speed,float strength){
-  section=s;tilt=angle;rate=speed;kick={};
-  active=excited||s.load>1||dot(tilt,tilt)>0||dot(rate,rate)>0;
-  peak=s.load;
-  double det=s.inertia.xx*s.inertia.zz-s.inertia.xz*s.inertia.xz;
-  double trace=s.inertia.xx*s.faces.zz+s.inertia.zz*s.faces.xx-2*s.inertia.xz*s.faces.xz;
-  frequency=root(float(ElasticSection::spring*strength*trace/det));
+// Self-weight preload, so an equilibrated building starts at its edit
+// pose. Solve K u = weight for translation and rotation with a matrix-free,
+// diagonally preconditioned CG iteration. Only grounded graphs participate.
+struct Preload {
+ Degrees u[MAX_N],res[MAX_N],dir[MAX_N],out[MAX_N];
+ float diag[MAX_N];
+ static Degrees reaction(const Joint& j,const Degrees* state){
+  Degrees a=state[j.a],b=state[j.b];
+  V arm=j.direction()*(pitch*.5f);
+  return {(b.x-a.x-cross(a.r+b.r,arm))*j.stiffness,
+          (b.r-a.r)*(Joint::gyration*j.stiffness)};
  }
- void advance(float dt,const Options& opt,V residualCM){
-  const auto& s=section;
-  if(dot(kick,kick)>0){rate+=s.inertia.solve(kick);kick={};active=true;}
-  if(!active)return;
-  float k=ElasticSection::spring*opt.strength;
-  // Bound the integration step using trace(I^-1 K), an upper bound on
-  // both natural frequencies. A small joint can be much stiffer than a tower.
-  float freq=frequency;
-  int steps=clamp(int(freq*dt*3)+1,1,64);
-  float h=dt/steps;
-  // Implicit midpoint for the spring and viscous terms. This remains
-  // bounded when a light cap is supported by extremely stiff joints.
-  double drag=1.+.5*h*(.12*freq+opt.drag),c=.25*h*h*k;
-  PlaneMatrix system={drag*s.inertia.xx+c*s.faces.xx,drag*s.inertia.xz+c*s.faces.xz,
-                      drag*s.inertia.zz+c*s.faces.zz};
-  for(int j=0;j<steps;j++){
-   V arm=rotate(bendRotation(tilt),s.cm-s.pivot)+residualCM;
-   V moment=bendMoment(arm,{0,-s.mass*opt.gravity,0});
-   V middle=system.solve(s.inertia.times(rate)+(moment-s.faces.times(tilt)*k)*(.5f*h));
-   tilt+=middle*h;rate=middle*2-rate;
-   if(dot(tilt,tilt)>.04f){tilt=unit(tilt)*.2f;break;}
+ void multiply(Joint* edges,int count,int n){
+  memset(out,0,sizeof(Degrees)*n);
+  for(int k=0;k<count;k++){
+   auto& j=edges[k];if(j.broken)continue;
+   Degrees f=reaction(j,dir);
+   V arm=cross(j.direction()*(pitch*.5f),f.x);
+   auto& a=out[j.a];auto& b=out[j.b];
+   a.x+=f.x*(-1);b.x+=f.x;
+   a.r+=(arm+f.r)*(-1);b.r+=f.r-arm;
   }
+ }
+ double precondition(int n){
+  double q=0;
+  for(int i=0;i<n;i++){
+   out[i]={res[i].x*diag[i],res[i].r*(diag[i]*11.f)};
+   q+=res[i].product(out[i]);
+  }
+  return q;
+ }
+ void solve(Joint* edges,int count,Particle* body,int n,float gravity){
+  memset(u,0,sizeof(Degrees)*n);memset(diag,0,sizeof(float)*n);
+  for(int k=0;k<count;k++){
+   auto& j=edges[k];if(j.broken)continue;
+   diag[j.a]+=j.stiffness;diag[j.b]+=j.stiffness;
+  }
+  for(int i=0;i<n;i++){
+   diag[i]=(diag[i]>0&&!body[i].pinned&&!body[i].live)?1.f/diag[i]:0.f;
+   res[i]={{0,-gravity*body[i].kg,0},{}};
+  }
+  double q=precondition(n),stop=q*1.e-10;
+  memcpy(dir,out,sizeof(Degrees)*n);
+  for(int pass=0;pass<480&&q>stop;pass++){
+   multiply(edges,count,n);
+   double p=0;for(int i=0;i<n;i++)p+=dir[i].product(out[i]);
+   if(!(p>0))break;
+   float step=float(q/p);
+   for(int i=0;i<n;i++)if(diag[i]){
+    u[i].add(dir[i],step);res[i].add(out[i],-step);
+   }
+   double next=precondition(n);
+   for(int i=0;i<n;i++){out[i].add(dir[i],float(next/q));dir[i]=out[i];}
+   q=next;
+  }
+  for(int k=0;k<count;k++){
+   auto& j=edges[k];if(j.broken)continue;
+   auto f=reaction(j,u);
+   j.force=j.preload=f.x;j.moment=j.preMoment=f.r;
+   j.measure(j.direction(),1);
+  }
+ }
+};
+
+// Soft impulse constraint. Backward Euler on the face displacement and
+// the shortest relative rotation gives a bounded response even for steel
+// joined to light wood. Warm start with the previous solved reaction.
+struct Weld {
+ V arm,normal,target,spin;
+ float invA,invB,axial,transverse,angular,soft,softRot;
+ void apply(Degrees& a,Degrees& b,V impulse,V couple)const{
+  V torque=cross(arm,impulse);
+  a.x+=impulse*invA;b.x+=impulse*(-invB);
+  a.r+=(torque+couple)*(invA*Joint::invInertia);
+  b.r+=(torque-couple)*(invB*Joint::invInertia);
+ }
+ void prepare(Joint& j,Degrees* v,const Pose* pose,const Particle* body,float h){
+  const auto& a=pose[j.a];const auto& b=pose[j.b];
+  invA=(body[j.a].pinned||body[j.a].part)?0:1.f/body[j.a].kg;
+  invB=(body[j.b].pinned||body[j.b].part)?0:1.f/body[j.b].kg;
+  V n=j.direction();
+  V span=(rotate(a.q,n)+rotate(b.q,n))*(pitch*.5f);
+  normal=unit(span);arm=(b.p-a.p)*.5f;
+  V gap=(b.p-a.p)-span;
+  V va={a.q.x,a.q.y,a.q.z},vb={b.q.x,b.q.y,b.q.z};
+  V rot=(vb*a.q.w-va*b.q.w+cross(va,vb))*((a.q.w*b.q.w+dot(va,vb))>=0?2.f:-2.f);
+  // Scale axial damping with reduced mass. The common application
+  // point ensures no artificial torque under rigid translation.
+  float m=invA+invB;
+  float tau=h+.25f/root(j.stiffness*maxv(m,1.e-6f));
+  soft=1.f/(h*tau*j.stiffness);softRot=soft/Joint::gyration;
+  axial=1.f/(m+soft);
+  transverse=1.f/(m*(1.f+Joint::invInertia*dot(arm,arm))+soft);
+  angular=1.f/(m*Joint::invInertia+softRot);
+  target=gap*(1.f/tau)+rotate(a.q,j.preload)*(h*soft);
+  spin=rot*(1.f/tau)+rotate(a.q,j.preMoment)*(h*softRot);
+  j.force=(j.force*.35f+rotate(a.q,j.preload)*.65f)*h;j.moment=(j.moment*.35f+rotate(a.q,j.preMoment)*.65f)*h;
+  apply(v[j.a],v[j.b],j.force,j.moment);
+ }
+ void iterate(Joint& j,Degrees* v)const{
+  auto& a=v[j.a];auto& b=v[j.b];
+  V dv=b.x-a.x-cross(a.r+b.r,arm)+target-j.force*soft;
+  V f=dv*transverse+normal*(dot(dv,normal)*(axial-transverse));
+  j.force+=f;apply(a,b,f,{});
+  V t=(b.r-a.r+spin-j.moment*softRot)*angular;
+  j.moment+=t;apply(a,b,{},t);
  }
 };

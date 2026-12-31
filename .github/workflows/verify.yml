@@ -8,7 +8,7 @@ jobs:
   graphics:
     name: GLSL and Linux smoke
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -20,19 +20,19 @@ jobs:
         run: python3 tests/shaders.py
       - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DSIMBOX_TEST_POCL=ON
       - run: cmake --build build --config Release --parallel
-      - run: ctest --test-dir build -C Release --output-on-failure --no-tests=error -V
+      - run: ctest --test-dir build -C Release --output-on-failure --no-tests=error -j 3 -V
         env:
-          SIMBOX_CAPTURE_RECOIL: "1"
+          SIMBOX_CAPTURE_WALL: "1"
       - name: Capture the regression scene
         run: |
           cd build
-          for image in bridge-before bridge-fall bridge-after tower-start tower-tilt tower-after map-editor map-selection map-brush fill-preview flex-sway flex-impact flex-tilt flex-end recoil-start recoil-load recoil-return; do
+          for image in bridge-before bridge-fall bridge-after tower-start tower-tilt tower-after map-editor map-selection map-brush fill-preview flex-sway flex-impact flex-tilt flex-end recoil-start recoil-load recoil-return wall-contact; do
             convert "$image.ppm" "$image.png"
           done
-          ffmpeg -loglevel error -framerate 30 -i recoil-%03d.ppm -an -c:v libx264 -preset veryfast -crf 16 -pix_fmt yuv420p -movflags +faststart SimBox-0.2.2-Recoil.mp4
+          ffmpeg -loglevel error -framerate 30 -i wall-%03d.ppm -an -c:v libx264 -preset veryfast -crf 16 -pix_fmt yuv420p -movflags +faststart SimBox-0.2.3-Wall.mp4
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: SimBox-0.2.2-frames
+          name: SimBox-0.2.3-frames
           path: |
             build/*.png
             build/*.mp4
@@ -41,7 +41,7 @@ jobs:
   windows:
     name: Windows x64 Release and OpenGL smoke
     runs-on: windows-2022
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -67,20 +67,20 @@ jobs:
           SIMBOX_PACKAGE_EXAMPLES: "1"
           GALLIUM_DRIVER: llvmpipe
           LIBGL_ALWAYS_SOFTWARE: "1"
-        run: ctest --test-dir build -C Release --output-on-failure --no-tests=error -V
+        run: ctest --test-dir build -C Release --output-on-failure --no-tests=error -j 3 -V
       - name: Package native EXE without test drivers
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Path dist | Out-Null
           Copy-Item build/Release/SimBox.exe, build/Tower-Sway.sbx, build/Tower-Side.sbx, build/Tower-Recoil.sbx, README.md, assets/LICENSE-OpenSans.txt, assets/OpenSans-NOTICE.txt dist/
-          Rename-Item dist/SimBox.exe SimBox-0.2.2.exe
-          $sha = (Get-FileHash dist/SimBox-0.2.2.exe -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$sha  SimBox-0.2.2.exe" | Set-Content dist/SHA256SUMS.txt -Encoding ascii
+          Rename-Item dist/SimBox.exe SimBox-0.2.3.exe
+          $sha = (Get-FileHash dist/SimBox-0.2.3.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$sha  SimBox-0.2.3.exe" | Set-Content dist/SHA256SUMS.txt -Encoding ascii
           "Commit $env:GITHUB_SHA" | Set-Content dist/BUILD.txt -Encoding ascii
           Write-Host "SimBox.exe SHA256 $sha"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: SimBox-0.2.2-windows-x64
+          name: SimBox-0.2.3-windows-x64
           path: dist/
           if-no-files-found: error
           retention-days: 30

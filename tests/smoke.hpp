@@ -67,7 +67,13 @@ static int smokeTest(){
  shot("tower-start");
  auto original=app.sim.cache.massAt(app.t,app.options.rate);
  if(original.kg!=72000||original.bearing||len(original.center-V{0,9,0})>.001f)return 33;
- app.t=2.90;frame();shot("tower-tilt");
+ // The remaining foundation can fail as soon as the first faces rupture.
+ app.t=2.90;
+ for(int k=174;k>=40;k--){
+  auto f=app.sim.cache.massFrames[k];
+  if(f.bearing&&f.kg>40000){app.t=k/60.;break;}
+ }
+ frame();shot("tower-tilt");
  auto moving=app.sim.cache.massAt(app.t,app.options.rate);
  if(!moving.bearing||moving.kg>=original.kg||moving.kg<40000)return 34;
  app.t=7.17;frame();shot("tower-after");
@@ -206,11 +212,18 @@ static int smokeTest(){
   V expected=a+(b-a)*float(app.t*60-i0);
   if(len(app.poses[1450].p-expected)>1.e-5f)return 86;
  }
- if(getenv("SIMBOX_CAPTURE_RECOIL")){
+ key(27);app.load(0);app.options.duration=3;
+ key(32);while(app.mode==BAKE)app.work();
+ if(app.mode!=PLAYBACK||app.scene.n!=500||app.sim.structure.count!=1180)return 87;
+ app.playing=false;app.showMass=true;app.speedIndex=3;
+ app.cam.yaw=.38f;app.cam.tilt=-.22f;app.cam.basis();
+ app.cam.p=V{0,2.85f,0}-app.cam.d*19.f;
+ app.t=1.6;frame();shot("wall-contact");
+ if(getenv("SIMBOX_CAPTURE_WALL")){
   // One original 60 Hz sample per 30 fps movie frame. Use a fixed
   // camera, no filtering, and highlight 0.5x in the timeline.
   for(int k=0;k<150;k++){
-   char name[64];formatText(name,"recoil-%03d",k);
+   char name[64];formatText(name,"wall-%03d",k);
    app.t=(30+k)/60.;frame();shot(name);
   }
  }

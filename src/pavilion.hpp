@@ -29,7 +29,7 @@ inline void pavilion(Scene& s,MapEditor& m){
  }
  box(2,-1,2,3,8,5,5);
  box(5,0,1,3,7,5,5);
- box(3,-2,3,8,8,6,8);
+ box(3,-2,3,8,8,5,8); // steel lintel carries the canopy
  box(0,-14,13,10,10,-7,7);
  box(3,-14,13,11,11,-7,7);
  box(2,-13,12,11,11,-6,6);
@@ -54,5 +54,9 @@ inline void pavilion(Scene& s,MapEditor& m){
  box(3,13,13,14,14,-6,7);
  for(int z=-6;z<=6;z+=4)box(3,13,13,12,13,z,z);
  for(int x=-13;x<-9;x+=2)box(2,x,x,3,17,6,6);
+ // Reinforced glazing in the load-bearing curtain walls.
+ for(int i=0;i<s.n;i++)if(s.surface[i].kind==4){
+  s.surface[i].hardness=1.f;s.surface[i].bond=1.4f;
+ }
  m.reset(s);
 }
