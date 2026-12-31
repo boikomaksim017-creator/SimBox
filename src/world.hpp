@@ -47,7 +47,9 @@ struct Masonry {
    for(int j=0;j<i;j++){
     V d=p-scene.home[j];if(dot(d,d)>.362f)continue;
     int a=ab(d.x)>.3f?0:ab(d.y)>.3f?1:2;
-    int side=2*a+(cell[i][a]<cell[j][a]);
+    // Even slots point toward the next (+) cell, odd slots toward (-).
+    // The section indexed by c is the face between c and c+1.
+    int side=2*a+(cell[j][a]<cell[i][a]);
     neighbor[i][side]=j;neighbor[j][side^1]=i;
     ++degree[i];++degree[j];
    }

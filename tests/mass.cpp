@@ -41,6 +41,8 @@ static void lever(){
  bake(opt);assert(model.moving==0);
  tower.kg[3]=4.2f*blockKg;
  assert(model.begin(tower,opt));
+ assert(model.structure.neighbor[0][2]==2&&model.structure.neighbor[2][3]==0);
+ assert(model.structure.neighbor[1][0]==2&&model.structure.neighbor[2][1]==1);
  int feet=0;
  memset(model.structure.seen,0,tower.n*sizeof(bool));
  int count=model.structure.collect(0,model.body,feet);
@@ -52,6 +54,7 @@ static void lever(){
  assert(model.step());
  printf("Beam response: pieces=%d moving=%d base=%d mass=%.2f\n",model.pieceCount,model.moving,model.body[0].live,model.heaviest().kg);
  fflush(stdout);
+ assert(moving==3&&b.level==1&&b.margin<0&&cut.axis<0);
  assert(model.pieceCount==1&&model.moving==3&&!model.body[0].live);
  Piece& p=model.pieces[1];
  assert(p.toppling&&p.hinged&&ab(p.pivot.x-.296f)<1.e-5f&&ab(p.pivot.y-pitch)<1.e-5f);
