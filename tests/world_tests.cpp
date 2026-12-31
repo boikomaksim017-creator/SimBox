@@ -74,5 +74,10 @@ int main(){
  printf("Sway side impact: roof peak %.6f m at frame %d, moving %d, pieces %d\n",peak,frame,world.moving,world.pieceCount);
  fflush(stdout);
  assert(peak>.005f);
+ for(int i=0;i<6;i++){
+  V p=world.cache.at(i*opt.rate)[roof].p-bridge.home[roof];
+  auto m=world.cache.massAt(i,opt.rate);
+  printf("Flex t=%d: roof dx/z %.4f / %.4f, angle %.4f deg, demand %.2f\n",i,p.x,p.z,m.angle*57.2958,m.demand);
+ }
  world.stop();
 }

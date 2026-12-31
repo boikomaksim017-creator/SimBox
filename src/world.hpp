@@ -1,5 +1,5 @@
 #pragma once
-#include "mass.hpp"
+#include "world_flex.hpp"
 
 // Quasi-static load model for the axis-aligned masonry in the editor.
 // Each node carries its own weight. The horizontal sweeps integrate
@@ -10,7 +10,8 @@ struct Masonry {
  bool seen[MAX_N];
  int queue[MAX_N];
  Footprint bearing;
- int upper[MAX_N];
+ int upper[MAX_N],flexIds[MAX_N];
+ ElasticSection best;
  bool marked[MAX_N];
 
  struct Cut {
@@ -71,10 +72,51 @@ struct Masonry {
   }
   return count;
  }
+ // Reduce each supported component to its most highly stressed course.
+ // Evaluate every independent island above a horizontal cut before choosing.
+ template<class Bodies>
+ void assessFlex(const Scene& scene,const Bodies& body,int size,MassProperties mass,int level,const Options& opt){
+  if(!level||size<2)return;
+  ElasticSection section={};
+  auto supports=[&](int i){
+   int b=neighbor[i][3];return cell[i][1]==level&&b>=0&&!body[b].live;
+  };
+  auto capacity=[&](int i){
+   int b=neighbor[i][3];
+   return cohesion(scene,i,b)*minv(scene.surface[i].hardness,scene.surface[b].hardness);
+  };
+  MassProperties contact={};
+  for(int j=0;j<size;j++){
+   int i=upper[j];if(supports(i))contact.add(scene.home[i],capacity(i));
+  }
+  if(contact.kg<=0)return;
+  section.level=level;section.count=size;section.area=float(contact.kg);
+  section.pivot=contact.center();section.pivot.y=level*pitch;
+  section.cm=mass.center();section.mass=float(mass.kg);
+  for(int j=0;j<size;j++){
+   int i=upper[j];V d=scene.home[i]-section.pivot;
+   if(supports(i))section.faces.add(capacity(i),d,section.localArea);
+   section.inertia.add(scene.kg[i],d,d.y*d.y+2*section.localArea);
+  }
+  float weight=section.mass*opt.gravity;
+  V slope=section.faces.solve(bendMoment(section.cm-section.pivot,{0,-weight,0}));
+  for(int j=0;j<size;j++){
+   int i=upper[j];if(!supports(i))continue;
+   float demand=section.demand(scene.home[i]-section.pivot,slope,weight/section.area,opt.strength);
+   section.load=maxv(section.load,demand);
+  }
+  // Prefer the greatest bending demand. The small compliance term breaks
+  // ties for symmetric impacts (including zero gravity).
+  section.score=section.load+.00001f*section.mass/(blockKg*section.area);
+  if(section.score>best.score){
+   best=section;memcpy(flexIds,upper,size*sizeof(int));
+  }
+ }
  // Test the footprint at ground level and at every horizontal interface.
  // Separate islands above a cut cannot borrow one another's support area.
  template<class Bodies>
- int unsupported(const Scene& scene,const Bodies& body,int count,Balance& result){
+ int unsupported(const Scene& scene,const Bodies& body,int count,Balance& result,const Options* settings=nullptr){
+  best={};
   int highest=0;
   for(int k=0;k<count;k++)highest=maxv(highest,cell[queue[k]][1]);
   for(int level=0;level<=highest;level++){
@@ -97,7 +139,8 @@ struct Masonry {
     }
     bearing.finish(level*pitch);
     Balance b=bearing.evaluate(mass,level);
-    if(b.unstable()){result=b;return size;}
+    if(b.unstable()&&(!settings||settings->gravity>0)){result=b;return size;}
+    if(settings)assessFlex(scene,body,size,mass,level,*settings);
    }
   }
   return 0;

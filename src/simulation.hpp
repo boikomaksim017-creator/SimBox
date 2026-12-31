@@ -8,9 +8,13 @@ struct MassFrame {
  float kg;
  int id; // static component < 0, detached piece > 0, no assembly = 0
  bool bearing;
+ float angle,demand;
  static MassFrame blendAt(MassFrame a,MassFrame b,float f){
   if(f>=1)return b;
-  if(a.id==b.id&&a.kg==b.kg)a.center+=(b.center-a.center)*f;
+  if(a.id==b.id&&a.kg==b.kg){
+   a.center+=(b.center-a.center)*f;
+   a.angle+=(b.angle-a.angle)*f;a.demand+=(b.demand-a.demand)*f;
+  }
   return a;
  }
 };
@@ -102,6 +106,68 @@ struct Simulation {
  Masonry structure;
  Piece pieces[MAX_N+1];
  MassFrame fixed,previous;
+ Bending modes[MAX_N];
+ int owner[MAX_N],members[MAX_N],starts[MAX_N],modeRoots[MAX_N],modeCount,memberCount;
+ V impulses[MAX_N];float fatigue[MAX_N];
+ void bindFlex(int root,int count){
+  auto& sec=structure.best;
+  if(!sec.count)return;
+  bool excited=false;
+  for(int k=0;k<count;k++){
+   int i=structure.queue[k];
+   if(damage[i]>0||fatigue[i]>0||dot(impulses[i],impulses[i])>0){excited=true;break;}
+   for(int j:structure.neighbor[i])if(j>=0&&body[j].live){excited=true;break;}
+  }
+  modeRoots[modeCount++]=root;starts[root]=memberCount;
+  modes[root].bind(sec,excited,root);
+  for(int k=0;k<sec.count;k++){
+   int i=structure.flexIds[k];members[memberCount++]=i;owner[i]=root;
+  }
+ }
+ void transmit(int i,V impulse){
+  int root=owner[i];
+  if(root<0||body[i].live)return;
+  auto& m=modes[root];
+  m.kick+=bendMoment(pos(body[i])-m.section.pivot,impulse);
+ }
+ void flexStep(float dt){
+  for(int j=0;j<modeCount;j++){
+   int root=modeRoots[j];Bending& m=modes[root];const auto& sec=m.section;
+   m.advance(dt,opt);if(!m.active)continue;
+   Q q=bendRotation(m.tilt);V omega=bendAngular(m.rate);
+   V slope=m.tilt*(sec.spring*opt.strength);
+   m.peak=0;
+   for(int k=0;k<sec.count;k++){
+    int i=members[starts[root]+k];Particle& a=body[i];if(a.live)continue;
+    V arm=scene.home[i]-sec.pivot,offset=rotate(q,arm);
+    V p=sec.pivot+offset,v=cross(omega,offset);
+    now[i]={p,q};
+    a.x=p.x;a.y=p.y;a.z=p.z;a.vx=v.x;a.vy=v.y;a.vz=v.z;
+    orient(a,q);a.omega=axis3(omega);
+    int below=structure.neighbor[i][3];
+    if(structure.cell[i][1]!=sec.level||below<0||body[below].live)continue;
+    float demand=sec.demand(arm,slope,sec.mass*opt.gravity/sec.area,opt.strength);
+    m.peak=maxv(m.peak,demand);
+    // Only overloaded contacts accumulate irreversible damage. A safe
+    // joint may oscillate indefinitely without losing its capacity.
+    if(demand>1)fatigue[i]+=dt*(demand-1)*3.f;
+    if(fatigue[i]>=1||dot(m.tilt,m.tilt)>.0399f){
+     float joint=structure.cohesion(scene,i,below);
+     structure.neighbor[i][3]=structure.neighbor[below][2]=-1;
+     structure.degree[i]-=joint;structure.degree[below]-=joint;recheck=true;
+    }
+   }
+  }
+ }
+ void restoreStatic(){
+  for(int i=0;i<n;++i)if(!body[i].live){
+   V p=scene.home[i];Particle& a=body[i];a.x=p.x;a.y=p.y;a.z=p.z;
+   a.vx=a.vy=a.vz=0;a.omega={};now[i]={p,{0,0,0,1}};orient(a,now[i].q);
+  }
+  for(int i=0;i<n;i++)if(dot(impulses[i],impulses[i])>0){
+   transmit(i,impulses[i]);impulses[i]={};
+  }
+ }
  void considerFixed(int count){
   if(count<2)return;
   auto m=MassProperties::of(scene,structure.queue,count);
@@ -109,6 +175,15 @@ struct Simulation {
  }
  MassFrame heaviest()const{
   MassFrame m=fixed;
+  if(m.id<0){
+   int r=-1-m.id;
+   const Bending& b=modes[r];
+   if(b.active&&b.section.count&&owner[members[starts[r]]]==r){
+    V arm=b.section.cm-b.section.pivot;
+    m.center+=(rotate(bendRotation(b.tilt),arm)-arm)*(b.section.mass/m.kg);
+    m.angle=len(b.tilt);m.demand=b.peak;
+   }
+  }
   for(int j=1;j<=pieceCount;j++){
    const Piece& p=pieces[j];
    if(p.active&&!p.shattered&&p.massKg>m.kg)
@@ -142,7 +217,9 @@ struct Simulation {
   if(!compute.start(opt))return fail("Ошибка устройства. Выберите другой режим");
   if(!cache.init(budget,n,&compute))return fail("Не удалось создать кэш. Проверьте лимит");
   moving=tick=0;memset(fired,0,sizeof(fired));memset(damage,0,sizeof(damage));
-  pieceCount=0;recheck=true;
+  pieceCount=modeCount=memberCount=0;recheck=true;
+  memset(modes,0,sizeof(modes));memset(impulses,0,sizeof(impulses));memset(fatigue,0,sizeof(fatigue));
+  memset(owner,255,n*sizeof(int));
   for(int i=0;i<n;i++){V p=scene.home[i];body[i]={};body[i].kg=scene.kg[i];
    body[i].mu=scene.surface[i].friction;body[i].bounce=scene.surface[i].restitution;
    body[i].x=p.x;body[i].y=p.y;body[i].z=p.z;now[i]={p,{0,0,0,1}};orient(body[i],now[i].q);}
@@ -217,21 +294,22 @@ struct Simulation {
   // Limit work per step in a heavily damaged structure.
   Masonry::Cut fracture={-1,0,1,{}};
   for(int pass=0;pass<24;pass++){
+   modeCount=memberCount=0;memset(owner,255,n*sizeof(int));
    fixed={};memset(structure.seen,0,n*sizeof(bool));bool split=false;
    for(int i=0;i<n;++i)if(!body[i].live&&!structure.seen[i]){
     int feet=0;
     int count=structure.collect(i,body,feet);
     if(!feet){detach(structure.queue,count,fracture);continue;}
     auto cut=structure.weakest(scene,body,count,opt);
-    if(opt.gravity>0&&(cut.axis<0||cut.axis==1)){
+    if(cut.axis<0||cut.axis==1){
      Balance balance;
-     int upper=structure.unsupported(scene,body,count,balance);
+     int upper=structure.unsupported(scene,body,count,balance,&opt);
      if(upper){
       detach(structure.upper,upper,fracture,&balance);
       split=true;break;
      }
     }
-    if(cut.axis<0){considerFixed(count);continue;}
+    if(cut.axis<0){considerFixed(count);bindFlex(i,count);continue;}
     structure.split(count,cut);
     fracture=cut;split=true;break;
    }
@@ -246,11 +324,13 @@ struct Simulation {
    if(dist>e.radius)continue;
    float strength=e.power*(1-dist/e.radius)*(.84f+.32f*rnd(i+79));
    damage[i]+=strength;
-   // Each incident bond contributes to the local failure threshold.
-   if(!body[i].live&&damage[i]<opt.strength*(1.9f*scene.surface[i].hardness+.48f*structure.degree[i]))continue;
    V dir=unit(d);
    dir=dir*(e.projectile?.38f:1.f)+(e.projectile?e.dir*.80f:V{0,.32f,0});
    V impulse=dir*(strength*(blockKg/scene.kg[i]));
+   if(!body[i].live&&damage[i]<opt.strength*(1.9f*scene.surface[i].hardness+.48f*structure.degree[i])){
+    // Even when a bond survives, the impulse still enters the structure.
+    impulses[i]+=impulse*scene.kg[i];dirty=true;continue;
+   }
    release(i,impulse);
    // Eccentric forces cause spin. A centred impulse produces no artificial tumble.
    float span=maxv(.001f,maxv(ab(d.x),maxv(ab(d.y),ab(d.z))));
@@ -282,7 +362,8 @@ struct Simulation {
   bool save=!trial&&(tick+1)*opt.rate>=cache.frames*frequency;
   if(save)memcpy(last,now,n*sizeof(Pose));
   triggers(float(tick)/frequency,dt);
-  if(recheck){supports();checkPivots();}
+  if(recheck){supports();checkPivots();restoreStatic();}
+  flexStep(dt);
   if(moving){
    float damp=1.f/(1+opt.drag*dt);
    for(int j=1;j<=pieceCount;j++){
@@ -333,6 +414,8 @@ struct Simulation {
     }
     // Damage the actual struck neighbour only.
     int j=p.struck;
+    if(j>=0&&!body[j].live&&p.strike>.25f)
+     transmit(j,unit(pos(body[j])-pos(p))*(p.strike*p.kg));
     if(j>=0&&!body[j].live&&p.strike>7*opt.strength*scene.surface[j].hardness){
      damage[j]+=p.strike*.30f;
      if(damage[j]>opt.strength*(2*scene.surface[j].hardness+.48f*structure.degree[j])){
