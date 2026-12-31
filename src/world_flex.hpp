@@ -30,7 +30,7 @@ inline Q bendRotation(V q){
 struct ElasticSection {
  V pivot,cm;
  PlaneMatrix faces,inertia;
- float mass,area,score,load;
+ float mass,area,score,load,restMargin;
  int level,count;
  static constexpr double localArea=double(blockSide)*blockSide/12.;
  // Effective axial stiffness of one intact game joint, in N/m.

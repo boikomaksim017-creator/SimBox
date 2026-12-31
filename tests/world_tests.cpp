@@ -107,6 +107,11 @@ int main(){
   V d=world.cache.at(i)[roof].p-bridge.home[roof];
   if(len(d)>peak){peak=len(d);frame=i;}
  }
+ if(world.pieceCount){
+  Piece& piece=world.pieces[1];
+  printf("Flex release: centre (%.2f %.2f %.2f), pivot (%.2f %.2f %.2f), angle %.2f speed %.3f\n",
+   piece.home.x,piece.home.y,piece.home.z,piece.pivot.x,piece.pivot.y,piece.pivot.z,piece.angle,piece.speed);
+ }
  printf("Sway side impact: roof peak %.6f m at frame %d, moving %d, pieces %d\n",peak,frame,world.moving,world.pieceCount);
  fflush(stdout);
  int ruptures=0;

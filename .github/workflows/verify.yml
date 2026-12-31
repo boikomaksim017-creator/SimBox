@@ -24,12 +24,12 @@ jobs:
       - name: Capture the regression scene
         run: |
           cd build
-          for image in bridge-before bridge-fall bridge-after tower-start tower-tilt tower-after map-editor map-selection map-brush fill-preview; do
+          for image in bridge-before bridge-fall bridge-after tower-start tower-tilt tower-after map-editor map-selection map-brush fill-preview flex-impact flex-tilt flex-end; do
             convert "$image.ppm" "$image.png"
           done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: SimBox-0.2.0-frames
+          name: SimBox-0.2.1-frames
           path: build/*.png
           if-no-files-found: error
           retention-days: 10
@@ -67,13 +67,14 @@ jobs:
         run: |
           New-Item -ItemType Directory -Path dist | Out-Null
           Copy-Item build/Release/SimBox.exe, README.md, assets/LICENSE-OpenSans.txt, assets/OpenSans-NOTICE.txt dist/
-          $sha = (Get-FileHash dist/SimBox.exe -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$sha  SimBox.exe" | Set-Content dist/SHA256SUMS.txt -Encoding ascii
+          Rename-Item dist/SimBox.exe SimBox-0.2.1.exe
+          $sha = (Get-FileHash dist/SimBox-0.2.1.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$sha  SimBox-0.2.1.exe" | Set-Content dist/SHA256SUMS.txt -Encoding ascii
           "Commit $env:GITHUB_SHA" | Set-Content dist/BUILD.txt -Encoding ascii
           Write-Host "SimBox.exe SHA256 $sha"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: SimBox-0.2.0-windows-x64
+          name: SimBox-0.2.1-windows-x64
           path: dist/
           if-no-files-found: error
           retention-days: 30

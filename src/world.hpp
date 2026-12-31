@@ -93,6 +93,7 @@ struct Masonry {
   section.level=level;section.count=size;section.area=float(contact.kg);
   section.pivot=contact.center();section.pivot.y=level*pitch;
   section.cm=mass.center();section.mass=float(mass.kg);
+  section.restMargin=bearing.evaluate(mass,level).margin;
   for(int j=0;j<size;j++){
    int i=upper[j];V d=scene.home[i]-section.pivot;
    if(supports(i))section.faces.add(capacity(i),d,section.localArea);
@@ -126,10 +127,11 @@ struct Masonry {
     if(marked[seed]||cell[seed][1]<level)continue;
     int size=1;
     upper[0]=seed;marked[seed]=true;
-    MassProperties mass={};bearing.reset();
+    MassProperties mass={},actual={};bearing.reset();
     for(int h=0;h<size;h++){
      int i=upper[h];V p=scene.home[i];
      mass.add(p,scene.kg[i]);
+     actual.add({body[i].x,body[i].y,body[i].z},scene.kg[i]);
      int below=neighbor[i][3];
      if(cell[i][1]==level&&(level==0||(below>=0&&!body[below].live)))
       bearing.support(cell[i][0],p);
@@ -138,7 +140,7 @@ struct Masonry {
      }
     }
     bearing.finish(level*pitch);
-    Balance b=bearing.evaluate(mass,level);
+    Balance b=bearing.evaluate(actual,level);
     if(b.unstable()&&(!settings||settings->gravity>0)){result=b;return size;}
     if(settings)assessFlex(scene,body,size,mass,level,*settings);
    }

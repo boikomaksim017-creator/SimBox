@@ -140,6 +140,9 @@ struct Simulation {
    m.advance(dt,opt);if(!m.active)continue;
    Q q=bendRotation(m.tilt);V omega=bendAngular(m.rate);
    V slope=m.tilt*(sec.spring*opt.strength);
+   V armCM=sec.cm-sec.pivot,shift=rotate(q,armCM)-armCM;
+   bool nearEdge=root(shift.x*shift.x+shift.z*shift.z)>sec.restMargin;
+   if(nearEdge)structure.bearing.reset();
    m.peak=0;
    for(int k=0;k<sec.count;k++){
     int i=members[starts[root]+k];Particle& a=body[i];if(a.live)continue;
@@ -150,6 +153,7 @@ struct Simulation {
     orient(a,q);a.omega=axis3(omega);
     int below=structure.neighbor[i][3];
     if(structure.cell[i][1]!=sec.level||below<0||body[below].live)continue;
+    if(nearEdge)structure.bearing.support(structure.cell[i][0],scene.home[i]);
     float demand=sec.demand(arm,slope,sec.mass*opt.gravity/sec.area,opt.strength);
     m.peak=maxv(m.peak,demand);
     // Only overloaded contacts accumulate irreversible damage. A safe
@@ -160,6 +164,11 @@ struct Simulation {
      structure.neighbor[i][3]=structure.neighbor[below][2]=-1;
      structure.degree[i]-=joint;structure.degree[below]-=joint;recheck=true;
     }
+   }
+   if(nearEdge){
+    structure.bearing.finish(sec.pivot.y);
+    MassProperties moved={};moved.add(sec.cm+shift,sec.mass);
+    if(structure.bearing.evaluate(moved,sec.level).unstable())recheck=true;
    }
   }
  }
@@ -279,6 +288,10 @@ struct Simulation {
    angularMomentum+=scene.kg[i]*(inertia*dot(vector3(body[i].omega),piece.axis)+dot(radial,vel(body[i])));
   }
   piece.speed=float(angularMomentum/piece.inertiaKgM2);
+  // The supporting edge can open only outward. A negative kick would
+  // drive the opposite contacts into the foundation. The unilateral
+  // contact reaction removes that closing velocity at engagement.
+  if(balance&&piece.speed<0)piece.speed=0;
   piece.hinged=true;
  }
  void checkPivots(){

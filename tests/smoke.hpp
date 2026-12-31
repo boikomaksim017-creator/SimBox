@@ -150,6 +150,14 @@ static int smokeTest(){
  shot("fill-preview");click(687,420);
  if(app.scene.n!=143)return 73;
  key('Z');if(app.scene.n!=44)return 74;
+ key(27);app.load(1);
+ app.scene.events[0]={{1.8f,12.15f,2.7f},{},23.f,5.35f,.25f,0,0,0};
+ app.options.defaults();key(32);while(app.mode==BAKE)app.work();
+ if(app.mode!=PLAYBACK)return 75;
+ app.playing=false;app.showMass=true;
+ app.t=.55;frame();shot("flex-impact");
+ app.t=2.85;frame();shot("flex-tilt");
+ app.t=10;frame();shot("flex-end");
  printf("Rendering, input, edit, cancel, playback, scrubbing, event tools: PASS\n");
  return 0;
 }
