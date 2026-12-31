@@ -24,12 +24,12 @@ jobs:
       - name: Capture the regression scene
         run: |
           cd build
-          for image in bridge-before bridge-fall bridge-after tower-start tower-tilt tower-after; do
+          for image in bridge-before bridge-fall bridge-after tower-start tower-tilt tower-after map-editor map-selection map-brush; do
             convert "$image.ppm" "$image.png"
           done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: SimBox-0.1.3-frames
+          name: SimBox-0.2.0-frames
           path: build/*.png
           if-no-files-found: error
           retention-days: 10
@@ -73,7 +73,7 @@ jobs:
           Write-Host "SimBox.exe SHA256 $sha"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: SimBox-0.1.3-windows-x64
+          name: SimBox-0.2.0-windows-x64
           path: dist/
           if-no-files-found: error
           retention-days: 30

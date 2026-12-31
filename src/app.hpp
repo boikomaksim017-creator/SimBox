@@ -1,8 +1,10 @@
 #pragma once
 #include "graphics.hpp"
+#include "map_file.hpp"
+#include "pavilion.hpp"
 constexpr u32 orange=0xff812d,muted=0xb3bfcd,white=0xf5f7fb,panel=0xf7161c24,
  border=0x343e4a,well=0x27313d,inactive=0x7d8b9b;
-static const char* sceneName(int i){return i==0?"Стена":i==1?"Башня":"Арочный мост";}
+static const char* sceneName(int i){return i==0?"Стена":i==1?"Башня":i==2?"Арочный мост":"Моя карта";}
 static const char* backend(int i){return i==1?"OpenCL":i==2?"CUDA":"CPU";}
 struct Input {
  float x,y,dx,dy,wheel;bool click,hold,right,key[256],press[256];
@@ -56,6 +58,16 @@ static int pick(Pose* ps,int n,V p,V dir){
 }
 enum Mode{EDIT,BAKE,PLAYBACK};
 struct Application {
+ MapEditor map;MapFile file;void* owner;
+ bool building;int mapHover;double confirmUntil;int confirmSlot;
+ void studioFrame(int w,int h,double dt);
+ void studioUI();
+ void studioPointer();
+ void mapFocus(bool top=false);
+ void mapChanged(bool focus=false);
+ void changeTool(int tool);
+ void fileCommand(bool save,bool quick);
+ void enterStudio();
  Renderer renderer;Simulation sim;Scene scene;Options options;Pose poses[MAX_N];
  Camera cam;Mode mode;int tool,selected,eventIndex,tab,speedIndex,dragItem,item,threads;
  bool showMass,playing,scrub,hidden,quit,measure,started,modified;double t,clock,noticeUntil;
@@ -67,11 +79,12 @@ struct Application {
   for(int i=0;i<scene.n;i++)poses[i]={scene.home[i],{0,0,0,1}};
  }
  void load(int k){
-  scene.make(k);scene.demo();eventIndex=0;brush=scene.events[0];brush.mass=18;brush.speed=100;
+  if(scene.n||scene.preset==3)map.history.mark(scene);
+  building=false;map.dirty=false;scene.make(k);scene.demo();eventIndex=0;brush=scene.events[0];brush.mass=18;brush.speed=100;
   sim.estimate=0;tool=0;tab=0;cam.frame(k);edit();
  }
  bool init(){
-  options.defaults();sim.detect();threads=clamp(cpus(),1,MAX_THREADS);load(2);speedIndex=4;
+  map.defaults();options.defaults();sim.detect();threads=clamp(cpus(),1,MAX_THREADS);load(2);speedIndex=4;
   return renderer.init();
  }
  float speed(){return speedIndex==0?.01f:speedIndex==1?.05f:speedIndex==2?.25f:speedIndex==3?.5f:speedIndex==4?1.f:2.f;}
@@ -81,6 +94,8 @@ struct Application {
  }
  void start(bool trial){
   if(mode!=EDIT)return;
+  if(!scene.n){notify("Добавьте блоки перед расчётом");return;}
+  if(building)map.cancel();
   hidden=false;notice=nullptr;measure=trial;mode=BAKE;started=false;dragItem=0;
  }
  void work(){
@@ -113,6 +128,7 @@ struct Application {
   rect(0,0,W,58,0x11171e);rect(0,57,W,1,border);
   cube(32,29,16,orange);label(61,28,"SimBox",26);rect(175,15,1,29,border);
   label(196,29,sceneName(scene.preset),16);
+  if(mode==EDIT)btn(343,11,132,35,"Карты     B",1,15);
   float x=W*.5f-135;
   for(int i=0;i<3;i++){
    label(x,29,i==0?"EDIT":i==1?"BAKE":"PLAYBACK",16,(int)mode==i?orange:muted);
@@ -121,7 +137,7 @@ struct Application {
    if(i<2){line(x+62,24,x+67,29,2,inactive);line(x+67,29,x+62,34,2,inactive);}x+=91;
   }
   if(mode==PLAYBACK){if(btn(W-186,11,166,35,"В редактор    Esc"))edit();}
-  else{label(W-108,29,"v0.1.3",13,muted,2);if(btn(W-94,12,74,34,"Tab",0,14))hidden=true;}
+  else{label(W-108,29,"v0.2.0",13,muted,2);if(btn(W-94,12,74,34,"Tab",0,14))hidden=true;}
  }
  void sidebar(){
   float x=17,y=76,w=213;
@@ -145,7 +161,8 @@ struct Application {
   label(x+14,y+20,msg,14,muted);
   if(btn(x+10,y+39,92,28,"Убрать",0,13)&&scene.count){eventIndex=--scene.count-1;modified=true;}
   if(btn(x+110,y+39,93,28,"Очистить",0,13)){scene.count=0;eventIndex=-1;modified=true;}
-  if(btn(x+10,y+74,w-20,28,"Вернуть пример",0,13)){scene.demo();eventIndex=0;modified=true;}
+  if(scene.preset!=3&&btn(x+10,y+74,w-20,28,"Вернуть пример",0,13)){scene.demo();eventIndex=0;modified=true;}
+  if(scene.preset==3&&btn(x+10,y+74,w-20,28,"Редактор карт    B",1,13))enterStudio();
  }
  void rightPanel(){
   float x=W-345,y=76,w=328;box(x,y,w,532,panel,9);
@@ -317,7 +334,7 @@ struct Application {
   formatText(s,"%s   /   %.2f с",backend(sim.compute.devices.list[options.device].kind),sim.elapsed);
   label(x+17,y+129,s,15,orange);
   if(selected>=0){
-   rect(x+15,y+155,250,1,border);formatText(s,"Блок № %d",selected+1);label(x+17,y+182,s,16);
+   rect(x+15,y+155,250,1,border);formatText(s,"№ %d    %s    %.1f кг",selected+1,palette[scene.surface[selected].kind].title,double(scene.kg[selected]));label(x+17,y+182,s,16);
    V p=poses[selected].p;formatText(s,"X  %.1f    Y  %.1f    Z  %.1f",double(p.x),double(p.y),double(p.z));label(x+17,y+213,s,14,muted);
    int f=clamp(int(t*options.rate),0,options.frames()-2);
    Pose* a=sim.cache.at(f);Pose* b=sim.cache.at(f+1);
@@ -400,11 +417,17 @@ struct Application {
   W=winW/S;Ht=winH/S;input.x=mouseX/S;input.y=mouseY/S;
   item=0;modified=false;if(!input.hold)dragItem=0;
   auto& p=input.press;auto& k=input.key;
-  if(p[27]&&mode!=EDIT)edit();
+  if(p[27]&&mode!=EDIT){edit();p[27]=false;}
   if(mode!=BAKE){
-   if(p[9])hidden=!hidden;
-   if(p['F'])cam.frame(scene.preset);
    if(mode==EDIT){
+    if(!building&&(p['B']||(!hidden&&clicked(343,11,132,35)))){enterStudio();input.click=false;p['B']=false;}
+    if(building&&p['B']){map.cancel();building=false;hidden=false;edit();}
+    if(building){studioFrame(winW,winH,dt);return;}
+   }
+   if(p[9])hidden=!hidden;
+   if(p['F']){if(scene.preset==3)mapFocus();else cam.frame(scene.preset);}
+   if(mode==EDIT){
+    if(k[17]&&p['S']){enterStudio();fileCommand(true,false);}
     for(int i=0;i<3;i++)if(p['1'+i]){tool=i;if(tool){tab=2;eventIndex=-1;}}
     if(p[32])start(false);
    }else{
@@ -429,7 +452,7 @@ struct Application {
    if(mode==EDIT){
     markers();sidebar();rightPanel();summary();
     if(selected>=0){
-     char msg[90];formatText(msg,"Блок № %d   /   Бетон   /   %.0f кг",selected+1,double(scene.kg[selected]));
+     char msg[90];formatText(msg,"Блок № %d   /   %s   /   %.1f кг",selected+1,palette[scene.surface[selected].kind].title,double(scene.kg[selected]));
      box(W*.5f-184,79,268,34,panel);label(W*.5f-50,96,msg,14,white,1);}
    }else if(mode==PLAYBACK){timeline();}
    if(mode!=BAKE){
@@ -447,4 +470,5 @@ struct Application {
   renderer.draw(cam,poses,scene,selected,winW,winH);renderer.overlay();input.reset();
  }
 };
+#include "sandbox.hpp"
 static Application app;

@@ -74,6 +74,41 @@ static int smokeTest(){
  app.t=.5;frame();
  if(app.sim.cache.massAt(app.t,app.options.rate).kg!=original.kg)return 35;
  key('M');if(app.showMass)return 36;
+ key(27);key('B');if(!app.building)return 40;
+ click(400,29);frame();
+ if(app.scene.preset!=3||app.scene.n<2000||app.scene.n>MAX_N)return 41;
+ int building=app.scene.n;
+ shot("map-editor");
+ click(295,29);frame();
+ if(app.scene.n!=0)return 42;
+ key('Z');if(app.scene.n!=building)return 43;
+ key('Y');if(app.scene.n!=0)return 44;
+ click(1357,179); // steel
+ if(app.map.brush.surface.kind!=3)return 45;
+ auto dragMap=[&](int x,int y,int x1,int y1){
+  input.hold=true;click(x,y);app.mouseX=x1;app.mouseY=y1;frame();input.hold=false;frame();
+ };
+ dragMap(590,416,780,416);
+ if(app.scene.n<3||app.scene.surface[0].kind!=3)return 46;
+ key('Z');if(app.scene.n)return 47;
+ key('Y');if(!app.scene.n)return 48;
+ key('9');dragMap(510,345,860,500);
+ if(!app.map.selectionCount(app.scene))return 49;
+ input.key[17]=true;key('C');input.key[17]=false;
+ if(app.map.tool!=STAMP||!app.map.copied)return 50;
+ key('R');if(app.map.turns!=1)return 51;
+ click(397,28);frame();
+ key('9');app.map.select({-14,0,4},{-7,18,8});frame();shot("map-selection");
+ key('1');app.map.radius=2;app.mouseX=691;app.mouseY=368;frame();shot("map-brush");
+ app.map.slot=23;app.fileCommand(true,true);if(app.map.dirty)return 52;
+ click(295,29);if(app.scene.n!=0)return 53;
+ app.fileCommand(false,true);frame();if(app.scene.n!=building)return 54;
+ app.options.duration=1;key(32);
+ while(app.mode==BAKE)app.work();
+ if(app.mode!=PLAYBACK)return 55;
+ printf("Map studio: %d blocks, drag, undo, selection, stamp, save, open, bake PASS\n",building);
+ key(27);if(!app.building)return 56;
+ key(27);if(app.mode!=EDIT||app.building)return 57;
  printf("Rendering, input, edit, cancel, playback, scrubbing, event tools: PASS\n");
  return 0;
 }

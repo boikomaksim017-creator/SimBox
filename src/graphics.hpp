@@ -1,5 +1,6 @@
 #pragma once
 #include "simulation.hpp"
+#include "editor.hpp"
 #include "glyphs.inc"
 void* glAddress(const char*);
 void report(const char*);
@@ -54,7 +55,7 @@ void main(){
  vec3 a=n.yzx,b=cross(n,a);
  vec3 p=n+x*a+y*b;
  meta=stone;
- if(stone.w<0.){world=vec3(x*180.,0.,y*180.);normal=vec3(0.,1.,0.);}
+ if(stone.w<0.){world=vec3(x*180.,position.y,y*180.);normal=vec3(0.,1.,0.);}
  else {world=position+rot(p*stone.x);normal=rot(n);}
  localPos=p;
  vec3 light=normalize(vec3(-.59,1.,.8));
@@ -73,6 +74,7 @@ flat in vec4 meta;
 out vec4 color;
 uniform vec4 eye;
 uniform sampler2D shadows;
+uniform vec4 workspace;
 float sbStoneHash(vec3 p){
  p=fract(p*.1031);p+=dot(p,p.yzx+33.33);return fract((p.x+p.y)*p.z);
 }
@@ -93,12 +95,28 @@ void main(){
  float distanceToEye=length(eye.xyz-world);
  if(meta.w<0.){
   vec2 uv=world.xz;
+  if(workspace.w>0.)uv=uv/.60-workspace.xy+.5;
   vec2 scale=max(fwidth(uv),vec2(.0001));
   vec2 l=abs(fract(uv+.5)-.5)/scale;
   vec2 h=abs(fract(uv*.2+.5)-.5)*5./scale;
   float grid=1.-min(1.,min(l.x,l.y)), thick=1.-min(1.,min(h.x,h.y)*.65);
   c=mix(vec3(.33,.405,.48),vec3(.69,.75,.799),lighting*1.25);
   c+=vec3(.078*grid+.067*thick)*(1.-smoothstep(25.,65.,distanceToEye))*(1.-smoothstep(49.9,50.,max(abs(uv.x),abs(uv.y))));
+  if(workspace.w>0.){
+   vec2 axis=abs(world.xz)/max(fwidth(world.xz),vec2(.0001));
+   float rim=max(abs(uv.x),abs(uv.y));
+   c=mix(c,vec3(.30,.38,.45),.48*smoothstep(39.9,40.,rim));
+   if(rim<40.){
+    c=mix(c,vec3(.22,.37,.45),.18*grid+.17*thick);
+    c=mix(c,vec3(1.,.29,.17),.68*max(0.,1.-axis.y*.65));
+    c=mix(c,vec3(.10,.51,.84),.68*max(0.,1.-axis.x*.65));
+   }
+  }
+  if(meta.w< -1.5){
+   float a=clamp(grid*.38+thick*.3,0.,.65);
+   if(a<.03||max(abs(uv.x),abs(uv.y))>40.)discard;
+   color=vec4(.15,.43,.58,a);return;
+  }
  }else{
   vec3 p=abs(localPos);
   float e=min(max(p.x,p.y),min(max(p.x,p.z),max(p.y,p.z)));
@@ -107,11 +125,30 @@ void main(){
   c=mix(vec3(.395,.407,.46),vec3(1.,.90,.765),lighting);
   c+=vec3(.065,.065,.09)*n.y;
   c=c*meta.y+grain*.78+.052*edge;
-  c*=mix(1.,.85,meta.w);
+  int mat=int(meta.w);
+  c*=mix(1.,.85,fract(meta.w)*2.);
+  vec3 albedo=vec3(1.);
+  if(mat==1)albedo=vec3(1.02,.52,.39)+grain*1.6;
+  if(mat==2)albedo=vec3(1.09,.77,.42)*(.97+.06*sin(localPos.y*25.+localPos.z*8.+grain*15.));
+  if(mat==3)albedo=vec3(.50,.73,.96);
+  if(mat==4)albedo=vec3(.41,1.05,1.26);
+  if(mat==5)albedo=vec3(.23,.27,.39);
+  if(mat==6)albedo=vec3(.66,.65,.68)+grain*2.;
+  if(mat==7)albedo=vec3(.75,1.14,1.38);
+  c*=albedo;
+  if(mat==3||mat==4||mat==7){
+   vec3 viewDir=normalize(eye.xyz-world);
+   c+=.25*pow(1.-clamp(dot(viewDir,n),0.,1.),3.)+.5*pow(max(0.,dot(n,normalize(sun+viewDir))),24.);
+  }
   c+=.038*max(dot(n,vec3(-1.,0.,0.)),0.);
   c*=1.-.27*smoothstep(.89,1.,e);
   c*=mix(.72,1.,smoothstep(0.,.78,world.y));
-  if(meta.z>0.)c=mix(c,vec3(1.,.405,.035),.23+.77*smoothstep(.78,.93,e));
+  if(meta.z==1.)c=mix(c,vec3(1.,.405,.035),.23+.77*smoothstep(.78,.93,e));
+  if(meta.z==2.)c=mix(c,vec3(.10,.84,1.),.20+.68*smoothstep(.78,.93,e));
+  if(meta.z>=3.){
+   vec3 tint=meta.z==4.?vec3(1.,.19,.10):vec3(.04,.9,.78);
+   color=vec4(mix(c,tint,.28+.72*edge),.54+.46*edge);return;
+  }
  }
  c=mix(c,vec3(.795,.884,.968),smoothstep(38.,80.,distanceToEye));
  color=vec4(c,1.);
@@ -204,7 +241,7 @@ static void label(float x,float cy,const char*s,float size=15,u32 color=0xf2f5fa
 }
 struct Renderer {
  u32 sky,main,shadow,flat,vao,buffer,depth,fb,ui,vertices,font;
- Instance all[MAX_N+2];
+ Instance all[2*MAX_N+2];
  bool init(){
 #define LOAD(ret,name,...) if(!(gl##name=(decltype(gl##name))glAddress("gl"#name))){report("OpenGL 3.3 required: gl"#name);return false;}
   FUNCTIONS(LOAD)
@@ -244,11 +281,30 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
   return true;
  }
  void vec(u32 pr,const char* name,V v,float w){glUniform4f(glGetUniformLocation(pr,name),v.x,v.y,v.z,w);}
- void draw(Camera& cam,Pose* pose,const Scene& scene,int selected,int w,int h){
-  int n=scene.n;
-  for(int i=0;i<n;i++)all[i]={pose[i],.296f,.94f+.12f*rnd(i*7547),selected==i?1.f:0.f,(scene.home[i].y>(n==2500?9.6f:n==1500?17.4f:5.4f)||scene.home[i].y<.56f)?1.f:0.f};
+ void draw(Camera& cam,Pose* pose,const Scene& scene,int selected,int w,int h,MapEditor* edit=nullptr){
+  int n=0;
+  for(int i=0;i<scene.n;i++){
+   float highlight=selected==i?1.f:0.f;
+   if(edit){
+    Cell c=gridCell(scene.home[i],scene.phase);
+    if(edit->slice&&c.y>edit->level)continue;
+    if(edit->selection.has(c))highlight=2.f;
+   }
+   float tone=scene.surface[i].kind+((scene.home[i].y>(scene.preset==2?9.6f:scene.preset==1?17.4f:50.f)||scene.home[i].y<.56f)?.5f:0.f);
+   all[n++]={pose[i],.5f*blockSide,.94f+.12f*rnd(i*7547),highlight,tone};
+  }
   all[n]={{{},{0,0,0,1}},0,1,0,-1};
-  glBindVertexArray(vao);glBindBuffer(0x8892,buffer);glBufferData(0x8892,sizeof(Instance)*(n+1),all,0x88e0);
+  int pending=0;
+  if(edit){
+   if(edit->level>0&&(!edit->onSurface||edit->slice))
+    all[n+1+pending++]={{{0,edit->level*pitch+.002f,0},{0,0,0,1}},0,1,0,-2};
+   for(int k=0;k<edit->amount;k++){
+    if(!edit->action(scene,k)&&!edit->overflow)continue;
+    V p=position(edit->plan[k],scene.phase);
+    all[n+1+pending++]={{p,{0,0,0,1}},.303f,1.f,(edit->tool==ERASE||edit->overflow)?4.f:3.f,float(edit->inks[k].surface.kind)};
+   }
+  }
+  glBindVertexArray(vao);glBindBuffer(0x8892,buffer);glBufferData(0x8892,sizeof(Instance)*(n+1+pending),all,0x88e0);
   glEnable(0x0b71);glDisable(0x0be2);glBindFramebuffer(0x8d40,fb);glViewport(0,0,2048,2048);
   glClear(0x100);glUseProgram(shadow);glUniform1i(glGetUniformLocation(shadow,"pass"),1);
   glDrawArraysInstanced(4,0,36,n);
@@ -256,7 +312,13 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
   glClearColor(.675f,.801f,.924f,1);glClear(0x4100);glDisable(0xb71);glUseProgram(sky);glDrawArrays(4,0,3);glEnable(0xb71);glUseProgram(main);
   glBindTexture(3553,depth);vec(main,"eye",cam.p,cam.xoff);vec(main,"forward",cam.d,0);
   vec(main,"rightAxis",cam.r,2.f*cam.focal*h/w);vec(main,"upAxis",cam.u,2.f*cam.focal);
+  V shift=lattice(scene.phase);vec(main,"workspace",{shift.x,shift.z,0},edit?1.f:0.f);
   glDrawArraysInstanced(4,0,36,n+1);
+  if(pending){
+   glEnable(0x0be2);glBlendFunc(0x0302,0x0303);
+   glBufferData(0x8892,sizeof(Instance)*pending,all+n+1,0x88e0);
+   glDrawArraysInstanced(4,0,36,pending);
+  }
  }
  void overlay(){
   glDisable(0x0b71);glEnable(0x0be2);glBlendFunc(0x0302,0x0303);
