@@ -270,7 +270,7 @@ struct Application {
    if(i<2){line(x+62,24,x+67,29,2,inactive);line(x+67,29,x+62,34,2,inactive);}x+=91;
   }
   if(mode==PLAYBACK){if(btn(W-186,11,166,35,"В редактор    Esc"))edit();}
-  else{label(W-108,29,"v0.4.2",13,muted,2);if(btn(W-94,12,74,34,"Tab",0,14))hidden=true;}
+  else{label(W-108,29,"v0.4.3",13,muted,2);if(btn(W-94,12,74,34,"Tab",0,14))hidden=true;}
  }
  void sidebar(){
   float x=17,y=76,w=213;
@@ -785,7 +785,7 @@ struct Application {
   if(notice&&clock<noticeUntil){float w=width(notice,15)+52;box((W-w)*.5f,120,w,43,panel);label(W*.5f,141,notice,15,orange,1);}
   renderer.draw(cam,poses,scene,selected,winW,winH,nullptr,mode==PLAYBACK&&options.nodes?recorded:nullptr,
    mode==PLAYBACK&&options.nodes?&sim.lattice.debris:nullptr,float(t),!options.detail.grid,
-   mode==PLAYBACK?sim.flights:nullptr,&options);renderer.overlay();input.reset();
+   mode==PLAYBACK?sim.flights:nullptr,&options,&sim.structure);renderer.overlay();input.reset();
  }
 };
 #include "sandbox.hpp"

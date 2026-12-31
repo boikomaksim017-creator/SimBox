@@ -45,7 +45,10 @@ layout(location=1) in vec4 rotation;
 layout(location=2) in vec4 stone;
 layout(location=3) in vec3 nodes[8];
 layout(location=11) in vec4 detail;
+layout(location=12) in vec3 splits[2];
 flat out vec4 fractureData;
+flat out vec4 splitEdges;
+flat out int surfaceAxis;
 flat out vec3 particleTint;
 vec3 cornerAt(vec3 p){return nodes[(p.x>0.?1:0)+(p.y>0.?2:0)+(p.z>0.?4:0)];}
 uniform vec4 eye,forward,rightAxis,upAxis;
@@ -54,38 +57,88 @@ out vec3 localPos,world,normal,lightpos;
 out float chipped;
 flat out vec4 meta;
 vec3 rot(vec3 p){return p+2.*cross(rotation.xyz,cross(rotation.xyz,p)+rotation.w*p);}
-// All six faces sample one 3D function. The same edge therefore has
-// identical cut points on both incident faces, including the shadow pass.
+// A rest-space sample is shared by the two lips of a torn joint, by
+// neighbouring tiles of that joint and by the depth and colour passes.
+vec3 sbFacet(vec3 p){
+ vec3 v=fract(p*vec3(.1031,.1030,.0973));
+ v+=dot(v,v.yxz+33.33);
+ return fract((v.xxy+v.yxx)*v.zyx);
+}
+float sbProfile(vec3 p){
+ // Two length scales of aggregate plus fine splintering at each vertex.
+ vec3 r=p*vec3(.33,.51,.38);
+ float swell=sin(dot(r,vec3(.91,.67,-.85))+1.8*sin(dot(r,vec3(-.72,.89,.41))));
+ return .19*swell+.11*sin(dot(r,vec3(-2.51,2.4,1.56))+.9*swell)+.19*(sbFacet(p).x-.5);
+}
+float sbOpening(int axis,int side,vec3 p){
+ int code=int(splits[side][axis]);
+ if(code==0)return 0.;
+ vec4 w=vec4((ivec4(code)>>ivec4(0,6,12,18))&ivec4(63))*(rotation.w/63.);
+ vec2 uv=axis==0?p.yz:axis==1?p.xz:p.xy;
+ vec2 f=smoothstep(vec2(-.9),vec2(.9),uv);
+ return mix(mix(w.x,w.y,f.x),mix(w.z,w.w,f.x),f.y);
+}
 vec3 rimPoint(vec3 p){
- vec3 v=fract((p+vec3(detail.w*11.37))*vec3(.317,.569,.821));
- v+=dot(v,v.zxy+17.01);
- vec3 grain=fract((v+v.yzx)*v.zxy);
- int mask=int(detail.y)>>12;
- vec3 cut=vec3(0.);
+ // rotation.xyz stores twice the original lattice coordinate, so both
+ // sides have identical integer samples even on a half-offset map.
+ vec3 id=(rotation.xyz+p)*4.;
+ vec3 grain=sbFacet(id+7.);
+ vec3 jitter=(grain-.5)*.165*(1.-step(vec3(.99),abs(p)));
+ vec3 q=p;
+ float depth=0.;
  for(int i=0;i<3;i++){
-  int side=2*i+(p[i]<0.?1:0);
-  if((mask&(1<<side))==0)continue;
-  float ramp=smoothstep(.56,1.,abs(p[i]));
-  cut[i]=(-stone.x-2.)*(.06+.94*grain[i])*ramp;
+  int s=p[i]<0.?1:0;
+  float opened=sbOpening(i,s,p);
+  if(opened<=0.||abs(p[i])<=.3)continue;
+  vec3 plane=id;
+  plane[i]=4.*(rotation[i]+sign(p[i]));
+  float ramp=opened*smoothstep(.3,1.,abs(p[i]));
+  bool crushed=(int(detail.y)&(4096<<(2*i+s)))!=0;
+  float loss=crushed?.085+.235*grain[i]:.008+.06*grain[i]*grain[i];
+  float profile=sbProfile(plane+float(i)*19.);
+  q[i]+=ramp*clamp(profile-sign(p[i])*loss,-.425,.425);
+  depth=max(depth,opened*max(0.,abs(p[i])*4.-3.)*(crushed?1.:.77));
  }
- float depth=max(cut.x,max(cut.y,cut.z));
+ // Bevel only the exposed lip. Do not erode the opposite side.
+ vec3 cut=(1.-step(vec3(.001),abs(q-p)))*p*p*p;
+ q+=depth*(jitter-cut*(.015+.092*grain));
  chipped=depth;
- vec3 q=p*(1.-cut-.55*max(vec3(0.),depth-cut)*p*p);
  vec3 t=q*.5+.5;
  return mix(mix(mix(nodes[0],nodes[1],t.x),mix(nodes[2],nodes[3],t.x),t.y),
             mix(mix(nodes[4],nodes[5],t.x),mix(nodes[6],nodes[7],t.x),t.y),t.z);
 }
+// 26 shared surface samples form an angular piece inside its contact box.
+// The seed belongs to a fragment, never to the camera or playback frame.
+vec3 shardPoint(vec3 p){
+ vec3 random=sbFacet(p+vec3(3.2,7.7,1.3)+detail.w*13.);
+ vec3 face=abs(p);
+ float degree=face.x+face.y+face.z;
+ vec3 dir=nodes[1];
+ float tip=max(0.,dot(p,dir));
+ float scale=nodes[2].x;
+ vec3 v=p+(1.-face)*(random-.5)*.88;
+ vec3 cut=(.025+.088*(degree-1.)+.445*tip)*(.28+random*.87);
+ v*=1.-min(vec3(.79),scale*cut);
+ int corner=(p.x>0.?1:0)+(p.y>0.?2:0)+(p.z>0.?4:0);
+ if(degree==3.&&(int(nodes[2].y)&(1<<corner))!=0)v*=.48;
+ return position+rot(v*nodes[0]);
+}
 void main(){
  chipped=0.;
  bool rim=stone.x< -1.5;
- int face=(gl_VertexID/(rim?384:6))%6,k=gl_VertexID%6;
+ bool shard=stone.x== -1.25;
+ int divs=rim?8:shard?2:1;
+ int face=(gl_VertexID/(6*divs*divs))%6,k=gl_VertexID%6;
  float x=(k==1||k==2||k==4)?1.:-1., y=(k==2||k>=4)?1.:-1.;
- if(rim){
-  int tile=(gl_VertexID/6)%64;
-  x=(float(tile%8)+.5*(1.+x))*.25-1.;
-  y=(float(tile/8)+.5*(1.+y))*.25-1.;
+ if(divs>1){
+  int tile=(gl_VertexID/6)%(divs*divs);
+  x=(2.*float(tile%divs)+1.+x)/float(divs)-1.;
+  y=(2.*float(tile/divs)+1.+y)/float(divs)-1.;
  }
+ surfaceAxis=face/2;
+ int u=(surfaceAxis+1)%3,v=(surfaceAxis+2)%3;
  vec3 n=vec3(0);n[face/2]=(face%2==0?1.:-1.);
+ splitEdges=rim?vec4(sbOpening(u,0,n),sbOpening(u,1,n),sbOpening(v,0,n),sbOpening(v,1,n)):vec4(0.);
  vec3 a=n.yzx,b=cross(n,a);
  vec3 p=n+x*a+y*b;
  meta=stone;
@@ -109,6 +162,7 @@ void main(){
   world=position+stone.x*p;normal=p;
  }
  else if(rim){world=rimPoint(p);normal=n;}
+ else if(shard){world=shardPoint(p);normal=n;}
  else if(stone.x<0.){
   world=cornerAt(p);
   vec3 start=cornerAt(n-a-b),end=cornerAt(n+a+b);
@@ -131,6 +185,8 @@ static const char fs3d[]=R"GL(#version 330 core
 in vec3 localPos,world,normal,lightpos;
 in float chipped;
 flat in vec4 fractureData;
+flat in vec4 splitEdges;
+flat in int surfaceAxis;
 flat in vec3 particleTint;
 flat in vec4 meta;
 out vec4 color;
@@ -139,6 +195,44 @@ uniform sampler2D shadows;
 uniform vec4 workspace;
 float sbStoneHash(vec3 p){
  p=fract(p*.1031);p+=dot(p,p.yzx+33.33);return fract((p.x+p.y)*p.z);
+}
+// Piecewise-linear offsets keep sharp kinks. The sample is attached to
+// the damaged face, so the trace stays put when a piece rotates or rewinds.
+float sbTrace(float t,float seed){
+ float i=floor(t);
+ return mix(sbStoneHash(vec3(i,seed,3.8)),sbStoneHash(vec3(i+1.,seed,3.8)),fract(t))-.5;
+}
+float sbJoints(float t,float seed){
+ return .24*sbTrace(t*5.,seed)+.115*sbTrace(t*14.,seed+2.)+
+        .049*sbTrace(t*36.,seed+4.)+.016*sbTrace(t*83.,seed+6.);
+}
+vec3 sbCrack(vec3 c,vec2 uv,float seed,float damage,float aa,int mat){
+ float run=1.-uv.y;
+ float len=(.45+1.23*fract(seed*7.31))*damage;
+ if(run>=len||aa>.2)return c;
+ float base=1.21*fract(seed*3.71)-.605;
+ float slope=1.65*fract(seed*5.19)-.825-.55*base;
+ float bend=mat==2?.20:mat==4?.44:1.;
+ float fade=(1.-smoothstep(.08*len,len,run))*damage;
+ float path=uv.x-base-slope*run-sbJoints(run,seed)*bend;
+ float width=(.011+.015*fract(seed*1.41))*fade;
+ // A branch shares the parent path up to its fork.
+ float split=.081+.31*fract(seed*2.7);
+ float d=run-split;
+ if(d>0.&&mat!=2&&d<.62){
+  float side=fract(seed*6.37)>.5?1.:-1.;
+  float branch=uv.x-base-slope*split-sbJoints(split,seed)*bend;
+  branch-=side*d*(.42+.68*fract(seed*8.9))+.63*bend*(sbJoints(d,seed+7.)-sbJoints(0.,seed+7.));
+  float taper=1.-smoothstep(.04,.62,d);
+  if(abs(branch)<abs(path)){path=branch;width*=.57*taper;}
+ }
+ // Filter both lips over the projected pixel instead of drawing solid
+ // one-pixel black strokes at every zoom level.
+ float cover=min(1.,width/aa);
+ float line=cover*(1.-smoothstep(max(0.,width-aa),width+aa,abs(path)));
+ float rim=cover*(1.-smoothstep(0.,aa+width,abs(path-width*1.64)));
+ float cavity=cover*(1.-smoothstep(0.,aa+width*3.1,abs(path)));
+ return c*(1.-.66*line-.22*cavity)+vec3(.17,.155,.14)*rim;
 }
 float shade(){
  vec3 st=lightpos*.5+.5;
@@ -160,7 +254,7 @@ void main(){
   return;
  }
  vec3 n=normalize(normal),c;
- if(meta.x< -1.5){
+ if(meta.x< -1.1){
   vec3 facet=cross(dFdx(world),dFdy(world));
   if(dot(facet,facet)>1.e-16)n=normalize(facet);
  }
@@ -206,7 +300,7 @@ void main(){
   float e=min(max(p.x,p.y),min(max(p.x,p.z),max(p.y,p.z)));
   float edge=smoothstep(.87,.99,e);
   if(fractureData.z>.5)edge=0.;
-  float grain=(sbStoneHash(floor(world*135.))-.5)*.043+(sbStoneHash(floor(world*19.))-.5)*.023;
+  float grain=(sbStoneHash(floor(localPos*40.5))-.5)*.043+(sbStoneHash(floor(localPos*5.7))-.5)*.023;
   c=mix(vec3(.395,.407,.46),vec3(1.,.90,.765),lighting);
   c+=vec3(.065,.065,.09)*n.y;
   c=c*meta.y+grain*.78+.052*edge;
@@ -227,27 +321,39 @@ void main(){
   }
   c+=.038*max(dot(n,vec3(-1.,0.,0.)),0.);
   if(fractureData.z<.5)c*=1.-.27*smoothstep(.89,1.,e);
+  float aa=clamp(.48*length(fwidth(localPos)),.001,.3);
+  float nearGrain=1.-smoothstep(.023,.102,aa);
   if(fractureData.y>.5||chipped>.005){
-   float closeUp=1.-smoothstep(.035,.16,length(fwidth(localPos)));
-   float rough=(sbStoneHash(floor(localPos*22.))-.5)*closeUp;
-   c=c*(.96+.09*rough)+vec3(.037,.032,.024)+grain*closeUp;
-   c*=1.-.24*smoothstep(.012,.19,chipped);
+   vec3 anchor=localPos+fractureData.w*7.;
+   float aggregate=sbStoneHash(floor(anchor*16.+.8*sbStoneHash(floor(anchor*39.))));
+   float bite=smoothstep(.24,.80,chipped+.42*(aggregate-.5)*nearGrain);
+   float mineral=(.19*(aggregate-.5)+.12*(sbStoneHash(floor(anchor*54.))-.5))*nearGrain;
+   float fresh=max(bite,fractureData.y);
+   c+=fresh*((c*mineral)+vec3(.042,.036,.027));
+   c*=1.-.16*bite;
+   if(meta.x< -1.5&&fractureData.y>.5)c*=.74+.11*max(0.,n.y)+.08*lighting;
   }
-  if(fractureData.x>0.){
-   vec2 xy=p.z>.9999?localPos.xy:p.x>.9999?localPos.zy:localPos.xz;
-   float seed=fractureData.w,severity=fractureData.x;
-   if(mat!=2&&seed<.5)xy=xy.yx;
-   if(fract(seed*13.)<.5)xy.y=-xy.y;
-   float t=(xy.y+1.)*.5;
-   float start=fract(seed*17.)*1.6-.8;
-   float slope=mat==2?.04:fract(seed*61.)*1.8-.9;
-   float zig=.045*abs(fract(t*5.+seed)-.5)+.028*sin(35.*t+seed*15.)+.009*sin(t*74.);
-   float path=abs(xy.x-start-t*slope-zig);
-   float fade=1.-smoothstep(.05,.21+severity*.63,t);
-   float stroke=(.004+.013*severity)*fade;
-   float aa=clamp(.52*length(fwidth(xy)),.004,.26);
-   float cover=min(1.,stroke/aa)*(1.-smoothstep(max(0.,stroke-aa),stroke+aa,path));
-   c*=1.-.56*cover*fade;
+  if((fractureData.x>0.||meta.x< -1.5)&&fractureData.y<.5){
+   vec2 xy=surfaceAxis==2?localPos.xy:surfaceAxis==0?localPos.yz:localPos.zx;
+   float seed=fractureData.w*23.71+float(surfaceAxis)*5.31+step(0.,localPos[surfaceAxis])*3.17;
+   // Only branch from failed joints bordering this particular face.
+   if(meta.x< -1.5){
+    for(int k=0;k<4;k++){
+     float opening=splitEdges[k];
+     if(opening==0.)continue;
+     vec2 uv=k<2?xy.yx:xy;
+     if((k&1)==1)uv.y=-uv.y;
+     float s=seed+float(k)*13.11;
+     float worn=smoothstep(.81,1.,uv.y+.22*sbTrace(uv.x*10.,s));
+     c*=1.-opening*worn*(.15+.24*sbTrace(uv.x*32.,s));
+     if(fract(s*5.35)>.25)c=sbCrack(c,uv,s,opening,aa,mat);
+    }
+   }
+   if(fractureData.x>0.){
+    if(mat!=2&&fract(seed)<.5)xy=xy.yx;
+    if(fract(seed*13.)<.5)xy.y=-xy.y;
+    c=sbCrack(c,xy,seed+27.,fractureData.x,aa,mat);
+   }
   }
   c*=mix(.72,1.,smoothstep(0.,.78,world.y));
   if(meta.z==1.)c=mix(c,vec3(1.,.405,.035),.23+.77*smoothstep(.78,.93,e));
@@ -300,7 +406,7 @@ struct Camera {
   return unit(d+r*((x-width*(.5f+.5f*xoff))/(height*focal))+u*((height*.5f-y)/(height*focal)));
  }
 };
-struct Instance {Pose pose;float half,shade,select,mode;V nodes[8];Q detail;};
+struct Instance {Pose pose;float half,shade,select,mode;V nodes[8];Q detail;V splits[2];};
 struct Vertex {float x,y,u,v;u32 rgb;};
 struct Glyph {int x,y,w,h,dx,dy;float advance;};
 static Glyph table[12000];static byte atlas[1024*1024];
@@ -374,6 +480,9 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
    glEnableVertexAttribArray(3+k);glVertexAttribPointer(3+k,3,0x1406,0,sizeof(Instance),44+k*sizeof(V));glVertexAttribDivisor(3+k,1);
   }
   glEnableVertexAttribArray(11);glVertexAttribPointer(11,4,0x1406,0,sizeof(Instance),44+8*sizeof(V));glVertexAttribDivisor(11,1);
+  for(int k=0;k<2;k++){
+   glEnableVertexAttribArray(12+k);glVertexAttribPointer(12+k,3,0x1406,0,sizeof(Instance),44+8*sizeof(V)+sizeof(Q)+k*sizeof(V));glVertexAttribDivisor(12+k,1);
+  }
   glGenFramebuffers(1,&fb);glBindFramebuffer(0x8d40,fb);
   glFramebufferTexture2D(0x8d40,0x8d00,3553,depth,0);glDrawBuffer(0);glReadBuffer(0);
   if(glCheckFramebufferStatus(0x8d40)!=0x8cd5){report("Depth buffer unavailable");return false;}
@@ -416,8 +525,8 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
     V p=c.p+v*(sparks?age:(.075f+.10f*rnd(seed+9)+age/(1+age*1.6f)));
     p.y+=sparks?-4.9f*age*age:.35f*age;
     if(p.y<0&&sparks)continue;
-    float size=sparks?.013f+.008f*fade:(.09f+.52f*strength)*(.5f+1.25f*t)*(.68f+.6f*rnd(seed+5));
-    float opacity=sparks?fade:minv(.11f,.016f+.083f*strength)*fade*fade;
+    float size=sparks?.013f+.008f*fade:(.09f+.47f*strength)*(.5f+1.25f*t)*(.68f+.6f*rnd(seed+5));
+    float opacity=sparks?fade:minv(.11f,.014f+.055f*strength)*fade*fade;
     auto& fx=out[count++];fx={};fx.pose.p=p;fx.half=size;fx.shade=opacity;fx.mode=sparks?-4.f:-3.f;
     fx.nodes[0]=v+V{0,-9.8f*age,0};
     fx.nodes[1]=c.kind==1?V{.8f,.49f,.31f}:c.kind==4||c.kind==7?V{.79f,.95f,1}:V{.84f,.78f,.69f};
@@ -425,8 +534,45 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
   }
   return count;
  }
+ // Render-only stitching for a continuous wall with the grid switched off.
+ // A pin belongs to at most eight cells. Use the original joint endpoints
+ // and their recorded failure times, never the solver's final neighbour list.
+ struct Stitch {
+  int root;V sum;int count;
+ } vertices3d[MAX_N*8];
+ int group(int id)const{
+  while(vertices3d[id].root!=id)id=vertices3d[id].root;
+  return id;
+ }
+ void stitch(const Masonry& graph,const NodeShape* cells,const FractureLog& log,float time,int count){
+  for(int i=0;i<8*count;i++)vertices3d[i]={i,{},0};
+  for(int k=0;k<graph.count;k++){
+   const auto& j=graph.joints[k];
+   if((cells[j.a].broken|cells[j.b].broken)&NodeShape::rubble)continue;
+   if(log.marks[j.a].face[2*j.axis]<=time)continue;
+   for(int q=0;q<4;q++){
+    if(log.lost[j.a][2*j.axis][q]<=time)continue;
+    int a=NodeLattice::corner(j.axis,q),b=a^(1<<j.axis);
+    V gap=cells[j.a].p[a]-cells[j.b].p[b];
+    if(dot(gap,gap)>.024f*.024f)continue;
+    int left=group(8*j.a+a),right=group(8*j.b+b);
+    vertices3d[right].root=left;
+   }
+  }
+  for(int i=0;i<count;i++){
+   V center=cells[i].center();
+   for(int q=0;q<8;q++){
+    auto& vertex=vertices3d[group(8*i+q)];
+    V p=cells[i].p[q];
+    vertex.sum+=p+(p-center)*((pitch-blockSide)/blockSide);
+    vertex.count++;
+   }
+  }
+ }
  void draw(Camera& cam,Pose* pose,const Scene& scene,int selected,int w,int h,MapEditor* edit=nullptr,const NodeShape* cells=nullptr,const ShardWorld* d=nullptr,float time=0,bool hideGrid=false,
-           const Flight* flights=nullptr,const Options* settings=nullptr){
+           const Flight* flights=nullptr,const Options* settings=nullptr,const Masonry* graph=nullptr){
+  bool joined=hideGrid&&cells&&d&&graph;
+  if(joined)stitch(*graph,cells,d->log,time,scene.n);
   Instance balls[MAX_SHOTS];int shots=0;rimCount=0;
   if(settings)for(int k=0;k<scene.count;k++){
    const auto& e=scene.events[k];if(!e.projectile)continue;
@@ -445,8 +591,7 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
    float tone=scene.surface[i].kind+((scene.home[i].y>(scene.preset==2?9.6f:scene.preset==1?17.4f:50.f)||scene.home[i].y<.56f)?.5f:0.f);
    float shade=.94f+.12f*rnd(i*7547);
    if(cells&&(cells[i].broken&NodeShape::rubble)){
-    if(d&&d->enabled)continue;
-    for(V p:cells[i].p)all[n++]={{p,{0,0,0,1}},NodeLattice::chip,shade,highlight,tone};
+    continue; // draw loose chips in the fragment batch
    }else{
     all[n]={pose[i],cells?-1.f:.5f*blockSide,shade,highlight,tone};
     int mask=d?(d->log.exposed(i,time)|(d->log.marks[i].crackFaces<<6)):0;
@@ -454,48 +599,55 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
     if(hideGrid){all[n].shade=1;all[n].mode=float(scene.surface[i].kind);if(!cells)all[n].half=.3f;}
     if(cells)for(int j=0;j<8;j++){
      V p=cells[i].p[j];
-     if(hideGrid)p+=(p-pose[i].p)*((pitch-blockSide)/blockSide);
+     if(joined){
+      const auto& vertex=vertices3d[group(8*i+j)];
+      p=vertex.sum*(1.f/vertex.count);
+     }
      all[n].nodes[j]=p;
     }
-    int rim=d&&d->enabled?d->log.rim(i,time):0;
+    int rim=d?d->log.rim(i,time):0;
     float rough=laws[scene.surface[i].kind].roughness;
-    if(rim&&rough>=.20f){
+    int opened=0;
+    if(cells&&d&&rough>=.20f){
+     for(int side=0;side<6;side++){
+      int bits=d->log.profile(i,side,time);
+      auto& v=all[n].splits[side&1];
+      (side<2?v.x:side<4?v.y:v.z)=float(bits);
+      opened|=bits;
+     }
+    }
+    if(opened){
      auto& edge=rims[rimCount++];edge=all[n];
      edge.detail.y=float(mask|(rim<<12));
-     edge.half=-2-minv(.48f,1.35f*rough);
+     edge.half=-2;
+     V home=scene.home[i]*(2.f/pitch);
+     edge.pose.q={float(fl(home.x+.5f)),float(fl(home.y+.5f)),float(fl(home.z+.5f)),minv(1.f,rough*3.f)};
     }else n++;
    }
   }
+  all[n]={{{},{0,0,0,1}},0,1,0,-1};
+  // This scratch range is reused for particles after both solid passes.
+  int fragments=0;
+  auto piece=[&](int owner,Pose at,V half,u32 seed,int missing){
+   int kind=scene.surface[owner].kind;
+   auto& obj=all[n+1+fragments++];
+   obj={at,-1.25f,.83f+.21f*rnd(seed),selected==owner?1.f:0.f,float(kind)};
+   obj.detail={0,63,1,rnd(seed+1)};
+   if(kind==4||kind==7)half.z*=.38f+.62f*rnd(seed+31);
+   obj.nodes[0]=half;
+   obj.nodes[1]=unit({rnd(seed+2)-.5f,rnd(seed+3)-.5f,rnd(seed+4)-.5f});
+   obj.nodes[2]={minv(1.25f,laws[kind].roughness*3.2f),float(missing),0};
+  };
   if(d&&d->enabled){
    for(int k=0;k<d->track.visible;k++){
     const auto& sample=d->track.view[k];auto& a=d->parts[sample.id];
-    int kind=scene.surface[a.owner].kind;
-    float rough=laws[kind].roughness;u32 seed=a.seed*97;
-    auto& obj=all[n++];
-    obj={sample.pose,-1.f,.82f+.23f*rnd(seed),selected==a.owner?1.f:0.f,float(kind)};
-    obj.detail={0,63,1,rnd(seed+1)};
-    for(int u=0;u<8;u++){
-     V p={u&1?a.half.x:-a.half.x,u&2?a.half.y:-a.half.y,u&4?a.half.z:-a.half.z};
-     // Chip each corner inward within the oriented contact envelope.
-     p.x*=1-rough*rnd(seed+3*u+2);
-     p.y*=1-rough*rnd(seed+3*u+3);
-     p.z*=1-rough*rnd(seed+3*u+4);
-     // Taper one end to create irregular cleavage instead of a grid
-     // of identical miniatures. Stay inside the physical contact hull.
-     int cut=int(rnd(seed+37)*5.999f);
-     if((u&(1<<(cut/2)))==((cut&1)<<(cut/2))){
-      float taper=1-minv(.68f,rough*(.6f+1.3f*rnd(seed+33)));
-      if(cut/2!=0)p.x*=taper;
-      if(cut/2!=1)p.y*=taper;
-      if(cut/2!=2)p.z*=taper;
-     }
-     if(kind==4||kind==7)p.z*=.38f+.62f*rnd(seed+31);
-     if(a.cornerBit&(1<<u))p=p*.48f;
-     obj.nodes[u]=sample.pose.p+rotate(sample.pose.q,p);
-    }
+    piece(a.owner,sample.pose,a.half,u32(a.seed)*97,a.cornerBit);
    }
+  }else if(cells){
+   constexpr float r=NodeLattice::chip;
+   for(int i=0;i<scene.n;i++)if(cells[i].broken&NodeShape::rubble)
+    for(int j=0;j<8;j++)piece(i,{cells[i].p[j],{0,0,0,1}},{r,r,r},(8*i+j)*97,0);
   }
-  all[n]={{{},{0,0,0,1}},0,1,0,-1};
   int pending=0;
   if(edit){
    if(edit->level>0&&(!edit->onSurface||edit->slice))
@@ -511,6 +663,10 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
    if(rimCount){
     glBufferData(0x8892,sizeof(Instance)*rimCount,rims,0x88e0);
     glDrawArraysInstanced(4,0,36*64,rimCount);
+   }
+   if(fragments){
+    glBufferData(0x8892,sizeof(Instance)*fragments,all+n+1,0x88e0);
+    glDrawArraysInstanced(4,0,36*4,fragments);
    }
    if(!shots)return;
    glBufferData(0x8892,sizeof(Instance)*shots,balls,0x88e0);

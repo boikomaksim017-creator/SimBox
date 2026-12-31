@@ -142,7 +142,11 @@ struct NodeLattice {
     else if(demand>1)pin.damage+=dt*18.f*(demand-1)*(demand-1);
     if(options.detail.fatigue)pin.damage+=fatigueStep(demand,pin.damage,
       .5f*(laws[scene->surface[i].kind].creep+laws[scene->surface[j].kind].creep),dt);
-    if(pin.damage>=1){pin.damage=1;continue;}
+    if(pin.damage>=1){
+     pin.damage=1;
+     if(!debris.scanning)debris.log.losePin(i,j,e.axis,q,debris.time);
+     continue;
+    }
     force+=f;moment+=cross(x[u]-center-axis*(blockSide*.5f),f);
    }
    alive++;
@@ -278,8 +282,10 @@ struct NodeLattice {
    if(debris.enabled){
     if(!debris.retire(i,s,b.v,load,collision))return;
     if(c.wear>=1)debris.wearBreaks++;
-    // Only the neighbours touching this cell at failure acquire a chipped
-    // rim. A seam opening by itself does not cut into the exposed surface.
+   }
+   // Contact and fracture are independent of the mesh used to display
+   // debris. Keep records for coarse nodal chips too, even at depth zero.
+   if(!debris.scanning){
     for(int side=0;side<6;side++){
      int id=g.link[i][side];if(id<0)continue;
      auto& joint=g.joints[id];int other=joint.a==i?joint.b:joint.a;
@@ -287,13 +293,11 @@ struct NodeLattice {
       debris.log.marks[other].rim[side^1]=debris.time;
      if(!joint.broken)expose(g,id);
     }
-    fractures+=28-broken;s.broken=(NodeShape::rubble<<1)-1;
-    g.separate(i,*scene);return;
    }
-   // Once too many struts are gone, release the eight nodal masses,
-   // centre the chips inside the old envelope before the next contact.
    fractures+=28-broken;s.broken=(NodeShape::rubble<<1)-1;
    g.separate(i,*scene);
+   if(debris.enabled)return;
+   // Centre the eight loose chips inside the old contact envelope.
    V center=s.center();
    for(int a=0;a<8;a++){
     b.inv[a]=8.f/scene->kg[i];

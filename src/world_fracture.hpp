@@ -57,10 +57,14 @@ struct FractureLog {
  ImpactCue cues[capacity];int count,dropped;
  struct Marks {float cracks[4],face[6],rim[6],nextSound;int crackFaces;};
  Marks marks[MAX_N];
+ // Four corner links per joint can fail on different substeps. Both
+ // incident cells use the same tangent-axis order as NodeLattice::corner.
+ float lost[MAX_N][6][4];
  void reset(int n){
   count=dropped=0;
   for(int i=0;i<n;i++){
    for(float& t:marks[i].cracks)t=1000;
+   for(auto& side:lost[i])for(float& t:side)t=1000;
    for(float& t:marks[i].face)t=1000;
    for(float& t:marks[i].rim)t=1000;
    marks[i].nextSound=0;marks[i].crackFaces=0;
@@ -92,6 +96,20 @@ struct FractureLog {
  }
  float crack(int i,float time)const{
   float f=0;for(float t:marks[i].cracks)if(t<=time)f+=.25f;return f;
+ }
+ void losePin(int a,int b,int axis,int q,float time){
+  lost[a][2*axis][q]=lost[b][2*axis+1][q]=time;
+ }
+ // Four 6-bit fade weights in one exactly representable float per face.
+ // A complete tear or a shattered neighbour releases all four corners.
+ int profile(int i,int face,float time)const{
+  float all=minv(marks[i].face[face],marks[i].rim[face]);
+  int bits=0;
+  for(int q=0;q<4;q++){
+   float age=time-minv(lost[i][face][q],all);
+   bits|=int(63*clamp(60*age,0.f,1.f)+.5f)<<(6*q);
+  }
+  return bits;
  }
  int rim(int i,float time)const{
   int mask=0;for(int k=0;k<6;k++)if(marks[i].rim[k]<=time)mask|=1<<k;return mask;

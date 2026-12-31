@@ -446,6 +446,55 @@ static int smokeTest(){
    app.scene.n,sites,d.live,maxLeavesUsed,d.deepest);
   if(sites<2||maxLeavesUsed>detail.limit/2)return 134;
  }
+ // A weaker row in a solid wall lets a joint unzip from the right.
+ // Playback uses the recorded pin times, including after a backward seek.
+ key(27);app.load(0);app.scene.make(3);app.options.defaults();
+ app.options.nodes=true;app.options.duration=2;detail.scan=0;detail.dust=0;detail.grid=0;
+ for(int x=-7;x<=7;x++)for(int y=0;y<12;y++)for(int z=-1;z<=1;z++){
+  app.scene.add(x,y,z);
+  if(y==5)app.scene.surface[app.scene.n-1].bond=.45f;
+ }
+ app.scene.events[0]={{2.4f,3.55f,.45f},{},22,3.6f,.45f,0,0,0};app.scene.count=1;
+ app.edit();
+ if(app.scene.n!=540||!app.file.encode(app.scene,app.options))return 143;
+ if(getenv("SIMBOX_PACKAGE_EXAMPLES")){
+  const char* name="Crack-Wall.sbx";int i=0;do{app.file.path[i]=PathChar(name[i]);}while(name[i++]);
+  if(app.file.exists()||!app.file.write()||!app.file.read())return 144;
+ }
+ app.file.unpack(app.scene,app.options);
+ key(32);while(app.mode==BAKE)app.work();
+ if(app.mode!=PLAYBACK||!d.live)return 145;
+ app.cam.yaw=-.35f;app.cam.tilt=-.14f;app.cam.basis();
+ app.cam.p=V{-1.35f,3.65f,.9f}-app.cam.d*4.7f;
+ app.playing=false;app.hidden=true;
+ auto fingerprint=[](){
+  static byte pixels[640*256*3];
+  glReadPixels(320,270,640,256,0x1907,0x1401,pixels);
+  u32 hash=0;for(auto p:pixels)hash=hash*31+p;return hash;
+ };
+ app.t=.39;frame();shot("crack-before");
+ if(app.renderer.rimCount)return 146;
+ u32 before=fingerprint();
+ app.t=.76;frame();shot("crack-open");
+ int edges=app.renderer.rimCount;u32 opened=fingerprint();
+ if(!edges||opened==before)return 147;
+ key('G');shot("crack-grid");if(!detail.grid||fingerprint()==opened)return 148;
+ key('G');app.t=.39;frame();if(app.renderer.rimCount||fingerprint()!=before)return 149;
+ app.t=.76;frame();if(app.renderer.rimCount!=edges||fingerprint()!=opened)return 150;
+ printf("Crack wall: %d blocks, %d torn meshes, grid toggle and identical rewind PASS\n",app.scene.n,edges);
+ if(getenv("SIMBOX_CAPTURE_FRACTURE")){
+  FILE* pcm=fopen("cracks.pcm","wb");if(!pcm)return 151;
+  for(int k=0;k<180;k++){
+   char name[64];formatText(name,"cracks-%03d",k);
+   constexpr float speed=.10f;
+   app.t=.39+k*speed/30.;frame();shot(name);
+   for(int a=0;a<800;a+=400){
+    short samples[800];ImpactAudio::mix(samples,400,d.log,app.t+a*speed/24000.,speed,app.cam.p,app.cam.r);
+    if(fwrite(samples,2,800,pcm)!=800)return 152;
+   }
+  }
+  if(fclose(pcm))return 153;
+ }
  printf("Rendering, input, edit, cancel, playback, scrubbing, event tools: PASS\n");
  return 0;
 }

@@ -60,6 +60,23 @@ int main(){
  d.log.mark(0,.3f,{},0,.7f,0,1);
  assert(!d.log.crack(0,.25f)&&d.log.crack(0,.31f)>0);
  assert(d.log.marks[0].crackFaces==((1<<3)|(1<<5)));
+ // The two lips use the same substep. A partially torn joint must
+ // not show any of its later failed corners after rewinding.
+ for(int axis=0;axis<3;axis++){
+  int face=2*axis;
+  for(int pin=0;pin<4;pin++){
+   float t=.1f*(pin+1);
+   d.log.losePin(0,1,axis,pin,t);
+   assert(d.log.profile(0,face,t+.008f)==d.log.profile(1,face+1,t+.008f));
+   assert(d.log.profile(0,face,t+.02f)==(1<<(6*(pin+1)))-1);
+  }
+  assert(!d.log.profile(0,face,.09f)&&!d.log.profile(1,face,.7f));
+  assert(d.log.profile(1,face+1,.22f)==4095);
+ }
+ d.log.reset(s.n);
+ assert(!d.log.profile(0,0,.8f));
+ d.log.marks[0].rim[1]=.42f;
+ assert(!d.log.profile(0,1,.4f)&&d.log.profile(0,1,.45f)==0xffffff);
  w.stop();
  o.detail.adaptive=1;o.detail.scan=0;o.detail.limit=128;
  assert(w.begin(s,o));
