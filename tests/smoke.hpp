@@ -8,6 +8,7 @@ static void shot(const char* name){
  fclose(file);
 }
 #include "studio_smoke.hpp"
+#include "cuboids_smoke.hpp"
 static int smokeTest(){
  app.audio.muteDevice=true;
  auto frame=[](){app.frame(1440,840,.016);if(glGetError()!=0){report("GL error");exit(2);} };
@@ -769,6 +770,7 @@ static int smokeTest(){
   printf("Persistent error, 584/600 partial replay and disk retry after 100%% PASS\n");
  }
  int studioResult=studioSmoke();if(studioResult)return studioResult;
+ int barResult=cuboidSmoke();if(barResult)return barResult;
  printf("Panel house, density brush, material authoring, map limits, custom ball and undo PASS\n");
  printf("Rendering, input, edit, cancel, playback, event tools, Nodes+ and energy: PASS\n");
  return 0;

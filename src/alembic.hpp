@@ -93,8 +93,8 @@ struct Geometry {
    if(m)box(pane[0].nodes);
   }else if(cell)box(cell->p);
   else if(s.form[i]==SPHERE)ball(pose,blockSide*.5f);
-  else if(s.form[i]>=PRISM)prism(pose,s.form[i]==PRISM_X);
-  else rigid(pose,{blockSide*.5f,blockSide*.5f,blockSide*.5f});
+  else if(prismForm(s.form[i]))prism(pose,s.form[i]==PRISM_X);
+  else rigid(pose,s.halfSize(i));
  }
  bool store(Archive& out,Track& track,double time){
   if(!ok||!points.n)return false;

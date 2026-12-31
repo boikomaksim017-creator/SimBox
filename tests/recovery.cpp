@@ -61,6 +61,9 @@ int main(int argc,char** argv){
   o.disk=model%2;o.detail.depth=1;o.detail.limit=256;o.spatialMM=150;
   scene.make(3);for(int i=-1;i<=1;i++)for(int j=0;j<4;j++)scene.add(float(i),float(j),0);
   scene.count=1;scene.events[0]={{.035f,1.42f,2},{0,0,-1},0,0,.1f,50,100,1,.3f};
+  if(!model){
+   scene.add(-4,6,0);scene.form[scene.n-1]=CUBOID;scene.span[scene.n-1]={4.75f,.2f,.45f};
+  }
   Recovery a={};a.inspect(true);a.discard();
   assert(sim.begin(scene,o));while(sim.busy)assert(sim.step());
   u32 ref=snapshot();sim.stop();
@@ -71,14 +74,14 @@ int main(int argc,char** argv){
    while(sim.tick<27)assert(sim.step());
    assert(a.save(sim,file,scene,o));sim.stop();
    Recovery boot={};assert(boot.inspect(true));scene.make(0);o.defaults();
-   assert(boot.restore(sim,file,scene,o));assert(sim.tick==27&&scene.n==12&&sim.busy);
+   assert(boot.restore(sim,file,scene,o));assert(sim.tick==27&&scene.n==(model?12:13)&&sim.busy);
    a=boot;
    if(sim.scanning){while(sim.scanning)assert(sim.step());}
   }
   while(sim.busy)assert(sim.step());
   assert(ref==snapshot());sim.stop();
   {Disk corrupt={};assert(corrupt.open(a.framesPath(),true,true));}
-  assert(!a.restore(sim,file,scene,o)&&!sim.busy&&scene.n==12);
+  assert(!a.restore(sim,file,scene,o)&&!sim.busy&&scene.n==(model?12:13));
   a.discard();assert(!a.inspect(true));
   printf("Checkpoint model %d, restored tick 27, identical playback and rejected truncated data PASS\n",model);
  }

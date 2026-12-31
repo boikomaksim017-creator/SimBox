@@ -47,6 +47,8 @@ static void rigid(){
  kept=fopen("SimBox-Replay-001.abc","rb");assert(kept&&fgetc(kept)=='p');
  fclose(kept);remove("SimBox-Replay-001.abc");
  save("rigid.abc");assert(writer.total==3);
+ sim.scene.form[0]=CUBOID;sim.scene.span[0]={2.25f,.25f,.6f};
+ save("cuboid.abc");assert(writer.total==3);
  sim.stop();
 }
 static void broken(bool fine){

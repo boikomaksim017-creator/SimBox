@@ -259,6 +259,8 @@ void main(){
   vec3 side=k<3?cornerAt(n+a-b):cornerAt(n-a+b);
   vec3 faceNormal=k<3?cross(side-start,end-start):cross(end-start,side-start);
   normal=dot(faceNormal,faceNormal)>1.e-14?normalize(faceNormal):n;
+ }else if(detail.z==4.){
+  world=position+rot(p*nodes[0]);normal=rot(n);
  }else if(detail.z>=2.){
   // Collapse the two upper corners of each end face to its apex.
   p.x*=.5*(1.-p.y);
@@ -806,8 +808,8 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
    if(edit){
     Cell c=gridCell(scene.home[i],scene.phase);
     if(edit->slice&&c.y>edit->level)continue;
-    if(edit->selection.has(c))highlight=2.f;
-    if(edit->tool==FIXTURE&&!edit->overflow&&edit->object<5&&inside(c)&&edit->planned[address(c)])continue;
+    if(edit->selected(scene,i))highlight=2.f;
+    if(edit->tool==FIXTURE&&!edit->blocked&&!edit->overflow&&edit->object<5&&inside(c)&&edit->planned[address(c)])continue;
    }
    if(scene.part[i]&&!(cells&&(cells[i].broken&NodeShape::rubble))){
     drawFixture(all,n,panes,glass,scene.part[i],pose[i],cells?cells+i:nullptr,highlight);
@@ -832,7 +834,8 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
     bool metal=cells&&scene.surface[i].kind==3;
     if(metal)all[n].detail.z=1;
     if(hideGrid||metal){all[n].shade=1;all[n].mode=float(scene.surface[i].kind);if(!cells)all[n].half=.3f;}
-    if(scene.form[i]>=PRISM){all[n].detail.z=float(scene.form[i]);all[n].half=.5f*blockSide;}
+    if(scene.form[i]==CUBOID){all[n].detail.z=4;all[n].nodes[0]=scene.halfSize(i);}
+    else if(prismForm(scene.form[i])){all[n].detail.z=float(scene.form[i]);all[n].half=.5f*blockSide;}
     if(cells)for(int j=0;j<8;j++){
      V p=cells[i].p[j];
      if(joined&&(hideGrid||metal)){
@@ -908,18 +911,22 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
    if(edit->level>0&&(!edit->onSurface||edit->slice))
     all[n+1+pending++]={{{0,edit->level*pitch+.002f,0},{0,0,0,1}},0,1,0,-2};
    for(int k=0;k<edit->amount;k++){
-    if(edit->tool==FIXTURE&&!edit->overflow&&!edit->removeAt(k))continue;
-    if(!edit->action(scene,k)&&!edit->overflow)continue;
+    if(edit->tool==FIXTURE&&!edit->blocked&&!edit->overflow&&!edit->removeAt(k))continue;
+    if(!edit->action(scene,k)&&!edit->overflow&&!edit->blocked)continue;
     V p=position(edit->plan[k],scene.phase);
-    Paint ink=edit->tool==ERASE&&!edit->overflow?scene.paint(edit->at(edit->plan[k])):edit->inks[k];
-    float highlight=(edit->removeAt(k)||edit->overflow)?4.f:3.f;
+    int id=edit->at(edit->plan[k]);
+    Paint ink=edit->tool==ERASE&&id>=0?scene.paint(id):edit->inks[k];
+    if(id>=0&&scene.form[id]==CUBOID&&(edit->tool==ERASE||edit->tool==COAT||edit->tool==FILL))
+     p=scene.home[id];
+    float highlight=(edit->removeAt(k)||edit->blocked||edit->overflow)?4.f:3.f;
     if(ink.form==SPHERE){
      auto& obj=balls[shots+ghosts++];
      obj={{p,{0,0,0,1}},.299f,1.f,highlight,float(9+ink.surface.kind)};
      obj.tint=tint(ink.recipe);
     }else{
-     if(ink.form>=PRISM)p.y-=blockSide/6;
+     p=solidCenter(p,ink);
      all[n+1+pending++]={{p,{0,0,0,1}},.299f,1.f,highlight,float(ink.surface.kind)};
+     if(ink.form==CUBOID)all[n+pending].nodes[0]=ink.span*.5f;
      all[n+pending].detail.z=float(ink.form);all[n+pending].tint=tint(ink.recipe);
     }
    }

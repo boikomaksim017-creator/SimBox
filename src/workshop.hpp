@@ -8,7 +8,7 @@ inline void Application::readRecipe(int slot){
  if(slot)w.recipe=scene.recipes.get(slot);
  else{
   w.recipe={};w.recipe.surface=ink.surface;
-  w.recipe.rho=clamp(ink.kg/partVolume(ink.form,scene.dims.edge,ink.part),.1f,50000.f);
+  w.recipe.rho=clamp(ink.kg/paintVolume(ink,scene.dims.edge),.1f,50000.f);
   w.recipe.color=scene.recipes.has(ink.recipe)?scene.recipes.get(ink.recipe).color:palette[ink.surface.kind].rgb;
   formatText(w.recipe.name,"Материал %d",scene.recipes.count+1);
  }
@@ -16,7 +16,9 @@ inline void Application::readRecipe(int slot){
 }
 inline void Application::useRecipe(int slot){
  auto& r=scene.recipes.get(slot);int form=map.brush.form;
- map.brush={r.surface,r.rho*volume(form,scene.dims.edge),form,slot};
+ V span=map.brush.span;
+ map.brush={r.surface,0,form,slot,0,span};
+ map.brush.kg=clamp(r.rho*paintVolume(map.brush,scene.dims.edge),.000001f,1.e9f);
  meter.densityInput=true;
 }
 inline void Application::syncTools(){
@@ -33,7 +35,7 @@ inline void Application::syncTools(){
   if(!p.recipe)continue;
   if(!scene.recipes.has(p.recipe)){map.copied=0;break;}
   auto& r=scene.recipes.get(p.recipe);
-  p.surface=r.surface;p.kg=r.rho*volume(p.form,scene.dims.edge);
+  p.surface=r.surface;p.kg=clamp(r.rho*paintVolume(p,scene.dims.edge),.000001f,1.e9f);
  }
 }
 inline void Application::openWorkshop(int page){
@@ -145,7 +147,9 @@ inline void Application::materialsPanel(float x,float y){
  for(int k=0;k<3;k++)integer(x+139*k,y+391,132,k==0?"R":k==1?"G":"B",w.rgb[k],0,255);
  r.color=u32((w.rgb[0]<<16)|(w.rgb[1]<<8)|w.rgb[2]);
  box(x,y+431,68,24,r.color|0xff000000,5);
- formatText(msg,"%s     %.6g кг     /     %.4g м",formTitle(map.brush.form),double(volume(map.brush.form,scene.dims.edge)*r.rho),double(scene.dims.edge));
+ formatText(msg,"%s     %.6g кг     /     %.4g м",formTitle(map.brush.form),double(paintVolume(map.brush,scene.dims.edge)*r.rho),double(scene.dims.edge));
+ if(map.brush.form==CUBOID)formatText(msg,"Брус     %.6g кг     /     %.4g м³",
+  double(paintVolume(map.brush,scene.dims.edge)*r.rho),double(paintVolume(map.brush,scene.dims.edge)));
  label(x+81,y+443,msg,14,0x86e5e8);
 }
 inline void Application::limitsPanel(float x,float y){

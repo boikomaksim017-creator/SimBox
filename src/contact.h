@@ -25,9 +25,13 @@ typedef struct {
  Axis axis[3],omega;
  int struck,form;
  float strike,kg,mu,bounce,normalImpulse;
+ Axis radii; // form 4: local half-lengths
+ float cellScale;
 } Particle;
+#define RECT_FORM 4
 #define BUCKETS 16384
 FUNC int cellcoord(float x){float v=x*.96f;return (int)v-(v<(int)v);}
+FUNC int bodyCell(float x,const Particle* a){return cellcoord(x*(a->cellScale>0.f?a->cellScale:1.f));}
 FUNC int bucket(int x,int y,int z){
  return (int)(((unsigned)x*73856093u ^ (unsigned)y*19349663u ^ (unsigned)z*83492791u)&(BUCKETS-1));
 }
@@ -84,7 +88,30 @@ FUNC Axis prismVertex(const Particle* a,int k){
  float x=k==0?-.296f:k==1?.296f:0.f,y=k==2?.394666667f:-.197333333f;
  return plus3(mul3(prismAxis(a,0),x),mul3(prismAxis(a,1),y));
 }
+FUNC float boxSize(const Particle* a,int k){
+ return a->form==RECT_FORM?(k==0?a->radii.x:k==1?a->radii.y:a->radii.z):.296f;
+}
+FUNC Axis boxFeature(const Particle* a,Axis direction,Axis target){
+ Axis r=ax(0,0,0);
+ for(int k=0;k<3;k++){
+  float t=product(direction,a->axis[k]),m=product(target,a->axis[k]),h=boxSize(a,k);
+  float s=mag1(t)<.035f?(m< -h?-h:lesser(m,h)):(t>0?h:-h);
+  r=plus3(r,mul3(a->axis[k],s));
+ }
+ return r;
+}
+FUNC int candidate(const Particle* a,const Particle* b,Axis d){
+ if(a->form!=RECT_FORM&&b->form!=RECT_FORM)return product(d,d)<=1.052f;
+ float r=(a->form==RECT_FORM?(float)sqrt(product(a->radii,a->radii)):.52f)
+        +(b->form==RECT_FORM?(float)sqrt(product(b->radii,b->radii)):.52f)+.026f;
+ return product(d,d)<=r*r;
+}
 FUNC float reach(const Particle* a,Axis dir){
+ if(a->form==RECT_FORM){
+  float r=0.f;
+  for(int k=0;k<3;k++)r+=boxSize(a,k)*mag1(product(dir,a->axis[k]));
+  return r;
+ }
  if(!a->form)return extent3(a->axis,dir);
  if(a->form==1)return .296f;
  float m=-1.f;
@@ -92,6 +119,7 @@ FUNC float reach(const Particle* a,Axis dir){
  return m+.296f*mag1(product(dir,prismAxis(a,2)));
 }
 FUNC Axis supportPoint(const Particle* a,Axis dir,Axis target){
+ if(a->form==RECT_FORM)return boxFeature(a,dir,target);
  if(!a->form)return feature3(a->axis,dir,target);
  if(a->form==1)return mul3(dir,.296f);
  Axis z=prismAxis(a,2),sum=ax(0,0,0);
@@ -104,12 +132,13 @@ FUNC Axis supportPoint(const Particle* a,Axis dir,Axis target){
  return plus3(mul3(sum,1.f/count),mul3(z,mag1(dz)<.0001f?(tz<-.296f?-.296f:lesser(tz,.296f)):(dz>0?.296f:-.296f)));
 }
 FUNC Axis shapeAxis(const Particle* a,int k,int edge){
- if(!a->form)return a->axis[k];
+ if(!a->form||a->form==RECT_FORM)return a->axis[k];
  if(k<2)return prismAxis(a,k==0?(edge?0:1):2);
  float sign=k==2?1.f:-1.f;
  return plus3(mul3(prismAxis(a,0),sign*(edge?1.f:2.f)),mul3(prismAxis(a,1),edge?2.f:1.f));
 }
 FUNC Axis closestSolid(const Particle* a,Axis p){
+ if(a->form==RECT_FORM)return boxFeature(a,ax(0,0,0),p);
  if(!a->form)return feature3(a->axis,ax(0,0,0),p);
  Axis z=prismAxis(a,2);float t=product(z,p);
  Axis d=minus3(p,mul3(z,t)),best=d;
@@ -138,8 +167,9 @@ FUNC int solidContact(const Particle* a,const Particle* b,Axis d,Axis* normal,fl
  }
  // Facet normals and edge cross-products. Test both translation signs
  // separately because a triangle is not centrally symmetric.
- int na=a->form==1?0:a->form?4:3,nb=b->form==1?0:b->form?4:3;
- *depth=2.f;
+ int na=a->form==1?0:(a->form==2||a->form==3)?4:3;
+ int nb=b->form==1?0:(b->form==2||b->form==3)?4:3;
+ *depth=1.e6f;
  for(int k=0;k<na+nb+na*nb;k++){
   int pair=k-na-nb;
   Axis v=k<na?shapeAxis(a,k,0):k<na+nb?shapeAxis(b,k-na,0):
@@ -158,6 +188,14 @@ FUNC int solidContact(const Particle* a,const Particle* b,Axis d,Axis* normal,fl
 }
 // Inverse principal inertia times mass, transformed to world coordinates.
 FUNC Axis inverseTurn(const Particle* a,Axis v){
+ if(a->form==RECT_FORM){
+  Axis sum=ax(0,0,0);
+  for(int k=0;k<3;k++){
+   float u=boxSize(a,(k+1)%3),w=boxSize(a,(k+2)%3);
+   sum=plus3(sum,mul3(a->axis[k],3.f*product(v,a->axis[k])/(u*u+w*w)));
+  }
+  return sum;
+ }
  if(a->form<2)return mul3(v,a->form?28.5336f:17.12f);
  Axis x=prismAxis(a,0),y=prismAxis(a,1),z=prismAxis(a,2);
  return mul3(plus3(plus3(mul3(x,7.2f*product(v,x)),mul3(y,8.f*product(v,y))),
@@ -172,7 +210,7 @@ FUNC void contact(int i,MEM const Particle* state,MEM Particle* out,MEM const in
  // Bonded neighbours, including pairs in the same moving assembly, can
  // still collide. Only foundation constraints have zero inverse mass.
  if(a.pinned){out[i]=a;return;}
- int ix=cellcoord(a.x),iy=cellcoord(a.y),iz=cellcoord(a.z);
+ int ix=bodyCell(a.x,&a),iy=bodyCell(a.y,&a),iz=bodyCell(a.z,&a);
  Axis dp=ax(0,0,0),dv=dp,dw=dp,v=ax(a.vx,a.vy,a.vz);
  float normalSum=0;int touches=0;
  for(int x=ix-1;x<=ix+1;x++)for(int y=iy-1;y<=iy+1;y++)for(int z=iz-1;z<=iz+1;z++){
@@ -180,14 +218,20 @@ FUNC void contact(int i,MEM const Particle* state,MEM Particle* out,MEM const in
    if(j==i)continue;
    Particle b=state[j];
    Axis d=ax(a.x-b.x,a.y-b.y,a.z-b.z);
-   if(product(d,d)>1.052f)continue;
-   if(cellcoord(b.x)!=x||cellcoord(b.y)!=y||cellcoord(b.z)!=z)continue;
+   if(!candidate(&a,&b,d))continue;
+   if(bodyCell(b.x,&b)!=x||bodyCell(b.y,&b)!=y||bodyCell(b.z,&b)!=z)continue;
    Axis n;float depth;
    if(!solidContact(&a,&b,d,&n,&depth,0.f))continue;
    float share=!b.pinned?b.kg/(a.kg+b.kg):1.f;
    dp=plus3(dp,mul3(n,.75f*share*depth));
    Axis ra=supportPoint(&a,mul3(n,-1),mul3(d,-.5f));
    Axis rb=supportPoint(&b,n,mul3(d,.5f));
+   // On a wide face clamp the common point to the smaller support
+   // too. Averaging the two face centres can put it outside the overlap.
+   if((a.form==RECT_FORM||b.form==RECT_FORM)&&a.form!=1&&b.form!=1){
+    ra=supportPoint(&a,mul3(n,-1),minus3(rb,d));
+    rb=supportPoint(&b,n,plus3(ra,d));
+   }
    if(a.form==1)rb=plus3(ra,d);
    else if(b.form==1)ra=minus3(rb,d);
    // Use one point on both bodies to keep angular impulses consistent.
@@ -251,6 +295,7 @@ KERNEL void solve(MEM const Particle* state,MEM Particle* out,MEM const int* gri
  int i=INDEX;if(i<n)contact(i,state,out,grid,b,f,dt);
 }
 #endif
+#undef RECT_FORM
 #undef FUNC
 #undef MEM
 #undef HOSTCONTACT

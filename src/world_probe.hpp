@@ -8,7 +8,13 @@ struct ProbeTrack {
  static double rigidEnergy(const Particle& a){
   Axis w=a.omega;
   double spin=product(w,w)/(a.form==SPHERE?28.5336:17.12);
-  if(a.form>=PRISM){
+  if(a.form==CUBOID){
+   spin=0;
+   for(int k=0;k<3;k++){
+    double u=boxSize(&a,(k+1)%3),v=boxSize(&a,(k+2)%3),speed=product(w,a.axis[k]);
+    spin+=(u*u+v*v)*speed*speed/3.;
+   }
+  }else if(prismForm(a.form)){
    // Reciprocal principal coefficients of inverseTurn in contact.h.
    double x=product(w,prismAxis(&a,0)),y=product(w,prismAxis(&a,1)),z=product(w,prismAxis(&a,2));
    spin=blockSide*blockSide*(x*x/7.2+y*y/8.+z*z*7./72.);
@@ -16,6 +22,10 @@ struct ProbeTrack {
   return .5*a.kg*(a.vx*a.vx+a.vy*a.vy+a.vz*a.vz+spin);
  }
  static float area(const Scene& scene,int i){
+  // Reference area for a cuboid is its initial XZ footprint.
+  if(scene.form[i]==CUBOID){
+   V size=scene.span[i]*scene.dims.unit();return size.x*size.z;
+  }
   return scene.dims.edge*scene.dims.edge*(scene.form[i]==SPHERE?.7853981634f:1.f);
  }
  void reset(int n){

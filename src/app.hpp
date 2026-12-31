@@ -64,7 +64,7 @@ static float sphereEntry(V a,V d,float radius){
 }
 // Ray in body coordinates, with origin at the centre of mass. Also return
 // the dominant cell direction for placing a neighbour on a curved face.
-static float solidEntry(V a,V d,int form,int& axis,int& sign,float half){
+static float solidEntry(V a,V d,int form,int& axis,int& sign,float half,V bar={}){
  V normal={0,1,0};
  float near=0,far=300;
  if(form==SPHERE){
@@ -77,13 +77,14 @@ static float solidEntry(V a,V d,int form,int& axis,int& sign,float half){
    else if(gap/speed>near){near=gap/speed;normal=n;}
   };
   if(form==PRISM_X){a={a.z,a.y,a.x};d={d.z,d.y,d.x};}
-  plane({0,0,1},half);plane({0,0,-1},half);
-  if(form>=PRISM){
+    V h=form==CUBOID?bar:V{half,half,half};
+  plane({0,0,1},h.z);plane({0,0,-1},h.z);
+  if(prismForm(form)){
    plane({0,-1,0},2*half/3);plane({2,1,0},4*half/3);plane({-2,1,0},4*half/3);
    if(form==PRISM_X)normal={normal.z,normal.y,normal.x};
   }else{
-   plane({1,0,0},half);plane({-1,0,0},half);
-   plane({0,1,0},half);plane({0,-1,0},half);
+   plane({1,0,0},h.x);plane({-1,0,0},h.x);
+   plane({0,1,0},h.y);plane({0,-1,0},h.y);
   }
  }
  axis=ab(normal.y)>=maxv(ab(normal.x),ab(normal.z))?1:ab(normal.x)>ab(normal.z)?0:2;
@@ -96,7 +97,7 @@ static int pick(Pose* ps,int n,V p,V dir,const Scene* scene=nullptr,float* dista
   if(slice>=0&&scene&&scene->home[i].y>(slice+1)*pitch)continue;
   Q q=ps[i].q;q.w=-q.w;int axis,sign,form=scene?scene->form[i]:0;
   float t=solidEntry(rotate(q,p-ps[i].p),rotate(q,dir),form,axis,sign,
-                      seamless&&!form?.3f:blockSide*.5f);
+                      seamless&&!form?.3f:blockSide*.5f,scene?scene->halfSize(i):V{});
   if(t<best){best=t;found=i;}
  }
  if(distance)*distance=best;
@@ -255,7 +256,7 @@ struct Application {
   if(input.blurred||p[27]){
    bool density=field.real==&meter.rho;
    field.finish(false);p[27]=false;
-   if(density)map.brush.kg=meter.rho*volume(map.brush.form,scene.dims.edge);
+   if(density)map.brush.kg=meter.rho*paintVolume(map.brush,scene.dims.edge);
    return;
   }
   if(input.amount){
@@ -270,7 +271,7 @@ struct Application {
   float* real=field.real;int* whole=field.whole;
   if(done)field.finish(true);
   if(environment.open||workshop.page)return;
-  if(real==&meter.rho)map.brush.kg=clamp(meter.rho*volume(map.brush.form,scene.dims.edge),.000001f,1.e9f);
+  if(real==&meter.rho)map.brush.kg=clamp(meter.rho*paintVolume(map.brush,scene.dims.edge),.000001f,1.e9f);
   if(real==&meter.draft.edge||real==&meter.draft.grid)return;
   if(before!=(real?*real:float(*whole))){
    modified=true;sim.estimate=0;
@@ -458,7 +459,7 @@ struct Application {
    if(btn(W-335,11,139,35,"Экспорт    V",2,14))showVideo();
    if(btn(W-186,11,166,35,"В редактор    Esc"))edit();
   }
-  else{label(W-108,29,"v0.9.1",13,muted,2);if(btn(W-94,12,74,34,"Tab",0,14))hidden=true;}
+  else{label(W-108,29,"v0.10.0",13,muted,2);if(btn(W-94,12,74,34,"Tab",0,14))hidden=true;}
  }
  void sidebar(){
   float x=17,y=76,w=213;
@@ -540,7 +541,7 @@ struct Application {
    int model=options.nodes?1+options.impact.enabled:0;
    const char* names[]={"Блоки","Узлы","Узлы+","Узлы++"};
    for(int i=0;i<4;i++)if(btn(x+i*75,y,71,30,names[i],model==i,13)&&i!=model){
-    if(i&&scene.freeForms()){notify("Шары и призмы на карте работают в модели Блоки");continue;}
+    if(i&&scene.freeForms()){notify("Брусья, шары и призмы работают в модели Блоки");continue;}
     options.nodes=i!=0;options.impact.enabled=i>=2?i-1:0;showImpact=i>=2;
     if(i){options.device=0;options.video=false;}
     modified=true;
@@ -989,7 +990,8 @@ struct Application {
   }
   if(e.projectile){
    float advance=maxv(2.f,e.diameter*5/scene.dims.unit());
-   if(index>=0)advance=clamp(dot(scene.home[index]-cam.p,dir)-.53f-e.ballRadius()/scene.dims.unit(),0.f,advance);
+   if(index>=0)advance=clamp((scene.form[index]==CUBOID?entry-.01f:dot(scene.home[index]-cam.p,dir)-.53f)
+      -e.ballRadius()/scene.dims.unit(),0.f,advance);
    e.p=cam.p+dir*advance;
   }
   if(tool==1){e.p=cam.p+dir*entry;e.ball={};e.material=0;e.mass=0;e.speed=0;e.diameter=0;}

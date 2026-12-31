@@ -22,6 +22,14 @@ int main(){
  const float piers[]={-4.2f,4.2f,13.5f};
  for(float x:piers)scene.events[scene.count++]={{x,1.5f,1.5f},{},36.f,4.7f,.25f,0,0,0};
  assert(world.begin(scene,opt));
+ {
+  Particle a[2]={},b[2]={};
+  for(auto& p:a){p.kg=20;p.y=5;p.cellScale=.15f;orient(p,{0,0,0,1});}
+  a[0].form=CUBOID;a[0].radii=ax(3.f,.1f,.2f);a[1].x=2.8f;a[1].y=5.35f;
+  world.n=2;world.hash(a);world.n=scene.n;
+  assert(compute.run({a,b,world.grid,2,0,0,.01f}));
+  assert(b[0].y<5&&b[1].y>5.35f);
+ }
  for(int part=0;part<2;part++){
   Particle a[2]={},b[2]={};
   for(int i=0;i<2;i++){

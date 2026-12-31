@@ -6,15 +6,18 @@ inline bool Application::overInstruments()const{
 }
 inline void Application::setForm(int shape){
  Paint& ink=map.brush;
- float density=ink.kg/partVolume(ink.form,scene.dims.edge,ink.part);
- ink.part=0;ink.form=shape;ink.kg=density*volume(shape,scene.dims.edge);
+ float density=ink.kg/paintVolume(ink,scene.dims.edge);
+ ink.part=0;ink.form=shape;
+ ink.span=shape==CUBOID?map.meters*(1.f/scene.dims.unit()):V{};
+ ink.kg=clamp(density*paintVolume(ink,scene.dims.edge),.000001f,1.e9f);
  if(shape)notify("Свободное тело   /   Модель Блоки   /   Без сварки");
 }
 inline void Application::setMaterial(int kind){
  meter.densityInput=true;
- int form=map.brush.form;
+ int form=map.brush.form;V span=map.brush.span;
  map.brush=palette[kind].paint;map.brush.form=form;
- map.brush.kg=densities[kind]*volume(form,scene.dims.edge);
+ map.brush.span=span;
+ map.brush.kg=clamp(densities[kind]*paintVolume(map.brush,scene.dims.edge),.000001f,1.e9f);
 }
 inline void Application::instruments(){
  const bool studio=mode==EDIT&&building;
@@ -77,7 +80,7 @@ inline void Application::instruments(){
   Event e=ball?scene.events[shot]:Event{};
   int kind=ball?e.material-1:scene.surface[id].kind;
   float mass=ball?e.massKg():studio?scene.kg[id]:scene.bakeMass(id,options);
-  float rho=ball?e.density():mass/partVolume(scene.form[id],scene.dims.edge,scene.part[id]);
+  float rho=ball?e.density():mass/paintVolume(scene.paint(id),scene.dims.edge);
   float infoX=input.x+24,infoY=clamp(input.y+16,169.f,Ht-353);
   if(infoX+284>W-(studio?315:mode==EDIT?354:315))infoX=input.x-306;
   box(infoX,infoY,282,202,0xfa131c25,8);
@@ -86,7 +89,11 @@ inline void Application::instruments(){
   formatText(msg,"%s %d    /    %s",ball?"Снаряд":fractured?"Исх. блок":formTitle(scene.form[id]),(ball?shot:id)+1,ball?scene.ballTitle(e):scene.title(id));
   label(infoX+14,infoY+23,msg,minv(15.f,15.f*251/maxv(1.f,width(msg,15))),white);
   formatText(msg,"%s   %.4g м      /      %.5g кг",ball||scene.form[id]==SPHERE?"Диаметр":scene.form[id]?"Габарит":"Ребро",double(ball?2*e.ballRadius():scene.dims.edge),double(mass));
-  label(infoX+14,infoY+51,msg,14,white);
+  if(!ball&&scene.form[id]==CUBOID){
+   V v=scene.span[id]*scale;
+   formatText(msg,"%.4g × %.4g × %.4g м   /   %.5g кг",v.x,v.y,v.z,mass);
+  }
+  label(infoX+14,infoY+51,msg,minv(14.f,14.f*254/maxv(1.f,width(msg,14))),white);
   formatText(msg,"Плотность      %.6g кг/м³",double(rho));label(infoX+14,infoY+77,msg,14,0x86e5e8);
   Probe stats=ball||!replay?Probe{}:readings[id];
   if(ball){

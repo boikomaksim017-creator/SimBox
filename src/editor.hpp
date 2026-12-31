@@ -81,34 +81,61 @@ struct MapEditor {
  bool dragging,strokeChanged,overflow,dirty;
  int normal;bool negative;Cell anchor,tip,last;
  Paint brush;
+ V meters;
+ bool blocked;
+ bool placingBar()const{return tool==BRUSH&&brush.form==CUBOID;}
+ void resizeBar(const Scene& s,bool keepDensity){
+  float prev=paintVolume(brush,s.dims.edge);
+  brush.span=meters*(1.f/s.dims.unit());
+  if(keepDensity&&prev>0)
+   brush.kg=clamp(brush.kg/prev*paintVolume(brush,s.dims.edge),.000001f,1.e9f);
+ }
+ void indexBlock(const Scene& s,int i,int value){
+  visitCells(gridCell(s.home[i],s.phase),footprint(s.paint(i)),[&](Cell c){
+   grid[address(c)]=value;return true;
+  });
+ }
+ // A selection through either end selects the complete object.
+ bool selected(const Scene& s,int i)const{
+  Cell c=gridCell(s.home[i],s.phase),end=lastCell(c,footprint(s.paint(i)));
+  return selection.active&&c.x<=selection.b.x&&end.x>=selection.a.x&&
+   c.y<=selection.b.y&&end.y>=selection.a.y&&c.z<=selection.b.z&&end.z>=selection.a.z;
+ }
+ Paint repaint(const Scene& s,int i)const{
+  Paint p=brush;
+  if(s.form[i]==CUBOID||p.form==CUBOID){
+   float rho=p.kg/paintVolume(p,s.dims.edge);
+   p.form=s.form[i];p.part=s.part[i];p.span=s.span[i];
+   p.kg=clamp(rho*paintVolume(p,s.dims.edge),.000001f,1.e9f);
+  }
+  return p;
+ }
  Region selection;
  void defaults(){
-  brush=palette[1].paint;tool=BRUSH;radius=0;height=1;slot=1;
+  meters={2.4f,.3f,.3f};brush=palette[1].paint;tool=BRUSH;radius=0;height=1;slot=1;
   round=true;onSurface=true;fullHeight=true;
  }
  void clearPlan(){
   for(int i=0;i<amount;i++)planned[address(plan[i])]=0;
-  amount=0;overflow=openContour=false;
+  amount=0;overflow=openContour=blocked=false;
  }
  void cancel(){dragging=false;strokeChanged=false;clearPlan();}
  void reset(const Scene& s){
   cancel();selection.active=false;level=0;slice=false;
   memset(grid,0,sizeof(grid));
-  for(int i=0;i<s.n;i++){
-   Cell c=gridCell(s.home[i],s.phase);
-   if(inside(c))grid[address(c)]=i+1;
-  }
+  for(int i=0;i<s.n;i++)indexBlock(s,i,i+1);
  }
  int at(Cell c)const{return inside(c)?grid[address(c)]-1:-1;}
  void erase(Scene& s,int i){
-  grid[address(gridCell(s.home[i],s.phase))]=0;
+  indexBlock(s,i,0);
   s.erase(i);
-  if(i<s.n)grid[address(gridCell(s.home[i],s.phase))]=i+1;
+  if(i<s.n)indexBlock(s,i,i+1);
  }
  void put(Scene& s,Cell c,Paint ink){
   int i=at(c);
-  if(i<0){i=s.n++;s.home[i]=position(c,s.phase);grid[address(c)]=i+1;}
-  s.set(i,ink);
+  if(i<0){i=s.n++;s.home[i]=position(c,s.phase);}
+  else indexBlock(s,i,0);
+  s.set(i,ink);indexBlock(s,i,i+1);
  }
  bool undo(Scene& s,bool redo,Options& options){
   if(!history.swap(s,redo,options))return false;
@@ -188,18 +215,40 @@ struct MapEditor {
  }
  void preview(const Scene& s,Cell a,Cell b){
   clearPlan();
-  if(tool==FIXTURE)placeObject(s,b);
+  if(placingBar())add(b,brush);
+  else if(tool==FIXTURE)placeObject(s,b);
   else if(tool==STAMP){
    for(int i=0;i<copied;i++){
     Cell p=clipboard[i].offset;
-    for(int r=0;r<turns;r++)p={-p.z,p.y,p.x};
     Paint ink=clipboard[i].ink;ink.part=rotatedPart(ink.part,turns);
-    if((turns&1)&&ink.form>=PRISM)ink.form=ink.form==PRISM?PRISM_X:PRISM;
+    for(int r=0;r<turns;r++){
+     p={-p.z-footprint(ink).z+1,p.y,p.x};
+     if(ink.form==CUBOID)ink.span={ink.span.z,ink.span.y,ink.span.x};
+    }
+    if((turns&1)&&prismForm(ink.form))ink.form=ink.form==PRISM?PRISM_X:PRISM;
     add({b.x+p.x,b.y+p.y,b.z+p.z},ink);
    }
   }else if(tool==BOX||tool==FRAME)rectangle(a,b,s.phase);
   else if(tool==FILL)fill(s,b);
   else if(tool!=PICK&&tool!=SELECT)path(a,b,s.phase);
+  // A cuboid is indivisible, including under a multi-cell erase or coat.
+  // Reserve every cell before changing history or mutating the scene.
+  for(int k=0;k<amount&&!overflow;k++){
+   int id=at(plan[k]);
+   if(tool==ERASE)continue;
+   if(id>=0&&s.form[id]==CUBOID){
+    if(tool==COAT||tool==FILL){inks[k]=repaint(s,id);continue;}
+    if(!(replace&&placingBar()&&equal(plan[k],gridCell(s.home[id],s.phase))))
+     blocked=true;
+   }
+   if(inks[k].form!=CUBOID)continue;
+   if(!inks[k].validSpan()||!inside(lastCell(plan[k],footprint(inks[k])))){overflow=true;break;}
+   bool fits=visitCells(plan[k],footprint(inks[k]),[&](Cell c){
+    int other=at(c);
+    return other<0||(placingBar()&&replace&&other==id);
+   });
+   if(!fits)blocked=true;
+  }
  }
  bool action(const Scene& s,int k)const{
   int i=at(plan[k]);
@@ -217,13 +266,17 @@ struct MapEditor {
  }
  bool apply(Scene& s){
   int edits=changes(s);
-  if(overflow||!edits)return false;
+  if(overflow||blocked||!edits)return false;
   if(!strokeChanged)history.mark(s);
   strokeChanged=dirty=true;s.preset=3;
   for(int k=0;k<amount;k++)if(action(s,k)){
    if(removeAt(k))erase(s,at(plan[k]));
   }
-  for(int k=0;k<amount;k++)if(!removeAt(k)&&action(s,k))put(s,plan[k],inks[k]);
+  for(int k=0;k<amount;k++)if(!removeAt(k)&&action(s,k)){
+   int i=at(plan[k]);
+   if(i>=0&&s.form[i]==CUBOID&&(tool==COAT||tool==FILL))s.set(i,inks[k]);
+   else put(s,plan[k],inks[k]);
+  }
   return true;
  }
  void select(Cell a,Cell b){
@@ -232,14 +285,14 @@ struct MapEditor {
   lo=upper(lo,{-40,0,-40});selection.set(lo,upper(lo,lower(hi,{39,mapHeight-1,39})));
  }
  int selectionCount(const Scene& s)const{
-  int n=0;if(selection.active)for(int i=0;i<s.n;i++)n+=selection.has(gridCell(s.home[i],s.phase));
+  int n=0;if(selection.active)for(int i=0;i<s.n;i++)n+=selected(s,i);
   return n;
  }
  bool editSelected(Scene& s,bool remove,bool bondOnly=false){
   if(!selection.active)return false;
   bool changed=false;
-  for(int i=s.n-1;i>=0;i--)if(selection.has(gridCell(s.home[i],s.phase))){
-   Paint ink=brush;
+  for(int i=s.n-1;i>=0;i--)if(selected(s,i)){
+   Paint ink=repaint(s,i);
    if(bondOnly){if(s.form[i])continue;ink=s.paint(i);ink.surface.bond=brush.surface.bond;}
    if(!remove&&samePaint(s.paint(i),ink))continue;
    if(!changed)history.mark(s);
@@ -255,14 +308,17 @@ struct MapEditor {
   Cell lo={39,63,39},hi={-40,0,-40};
   for(int i=0;i<s.n;i++){
    Cell src=gridCell(s.home[i],s.phase);
-   if(!selection.has(src))continue;
+   if(!selected(s,i))continue;
    Cell dst={src.x+d.x,src.y+d.y,src.z+d.z};
-   if(!inside(dst)||(at(dst)>=0&&!selection.has(dst))){clearPlan();return false;}
-   lo=lower(lo,dst);hi=upper(hi,dst);add(dst,s.paint(i));
+   Cell size=footprint(s.paint(i));
+   if(!visitCells(dst,size,[&](Cell c){int j=at(c);return j<0||selected(s,j);})){
+    clearPlan();return false;
+   }
+   lo=lower(lo,dst);hi=upper(hi,lastCell(dst,size));add(dst,s.paint(i));
   }
   if(!amount)return false;
   history.mark(s);
-  for(int i=s.n-1;i>=0;i--)if(selection.has(gridCell(s.home[i],s.phase)))erase(s,i);
+  for(int i=s.n-1;i>=0;i--)if(selected(s,i))erase(s,i);
   for(int i=0;i<amount;i++)put(s,plan[i],inks[i]);
   selection.set(lo,hi);s.preset=3;dirty=true;clearPlan();return true;
  }
@@ -271,8 +327,8 @@ struct MapEditor {
   Cell origin={39,63,39},end={-40,0,-40};
   copied=turns=0;
   for(int i=0;i<s.n;i++){
-   Cell c=gridCell(s.home[i],s.phase);if(!selection.has(c))continue;
-   origin=lower(origin,c);end=upper(end,c);clipboard[copied++]={c,s.paint(i)};
+   Cell c=gridCell(s.home[i],s.phase);if(!selected(s,i))continue;
+   origin=lower(origin,c);end=upper(end,lastCell(c,footprint(s.paint(i))));clipboard[copied++]={c,s.paint(i)};
   }
   origin.x+=(end.x-origin.x)/2;origin.z+=(end.z-origin.z)/2;
   for(int j=0;j<copied;j++){

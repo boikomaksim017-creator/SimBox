@@ -231,9 +231,10 @@ constexpr float defaultDiameter=.36f;
 // Reference densities in kg/m³. Legacy block masses are deliberately
 // independent, so opening an existing experiment never changes its load.
 constexpr float densities[]={2400,1800,650,7850,2500,1100,2700,917};
-enum BodyForm {BLOCK,SPHERE,PRISM,PRISM_X};
+enum BodyForm {BLOCK,SPHERE,PRISM,PRISM_X,CUBOID};
+inline bool prismForm(int form){return form==PRISM||form==PRISM_X;}
 inline const char* formTitle(int shape){
- return shape==BLOCK?"Куб":shape==SPHERE?"Шар":shape==PRISM?"Призма Z":"Призма X";
+ return shape==CUBOID?"Брус":shape==BLOCK?"Куб":shape==SPHERE?"Шар":shape==PRISM?"Призма Z":"Призма X";
 }
 inline float volume(int shape,float size){
  return size*size*size*(shape==BLOCK?1.f:shape==SPHERE?.5235987756f:.5f);
@@ -280,6 +281,11 @@ struct Paint {
  Surface surface;
  // Maps v9 and earlier had a 32-bit recipe slot, always in 0..12.
  float kg;int form;int recipe:16,part:16;
+ V span; // Full cuboid dimensions in solver units. Other forms ignore these.
+ bool validSpan()const{
+  return form!=CUBOID||(!part&&span.x>=.0099f&&span.x<=80*pitch&&
+   span.y>=.0099f&&span.y<=64*pitch&&span.z>=.0099f&&span.z<=80*pitch);
+ }
 };
 constexpr int materialCount=8;
 struct Material {const char* title;u32 rgb;Paint paint;};
@@ -295,6 +301,7 @@ constexpr Material palette[materialCount]={
 };
 inline bool samePaint(Paint a,Paint b){
  Surface x=a.surface,y=b.surface;
+ if(a.form==CUBOID&&(a.span.x!=b.span.x||a.span.y!=b.span.y||a.span.z!=b.span.z))return false;
  return a.recipe==b.recipe&&a.part==b.part&&a.form==b.form&&a.kg==b.kg&&x.kind==y.kind&&x.bond==y.bond&&x.hardness==y.hardness&&x.friction==y.friction&&x.restitution==y.restitution;
 }
 // Slots are local to the map. Physics always indexes the eight base
@@ -376,7 +383,31 @@ inline float fillRatio(int part){
  return ratios[part&15];
 }
 inline float partVolume(int form,float edge,int part){return volume(form,edge)*fillRatio(part);}
+inline float paintVolume(Paint p,float edge){
+ if(p.form!=CUBOID)return partVolume(p.form,edge,p.part);
+ V size=p.span*(edge/blockSide);
+ return size.x*size.y*size.z;
+}
+// Each solid owns a rectangular range of editor cells. Only the reservation
+// rounds up. Centre the cross-section, and rest the base on the layer.
+inline int cellsFor(float size){return maxv(1,-fl(-size/pitch+.00001f));}
+inline Cell footprint(Paint p){
+ return p.form==CUBOID?Cell{cellsFor(p.span.x),cellsFor(p.span.y),cellsFor(p.span.z)}:Cell{1,1,1};
+}
+inline Cell lastCell(Cell c,Cell size){return {c.x+size.x-1,c.y+size.y-1,c.z+size.z-1};}
+template<class F> bool visitCells(Cell origin,Cell size,F visit){
+ if(!inside(origin)||!inside(lastCell(origin,size)))return false;
+ for(int y=0;y<size.y;y++)for(int z=0;z<size.z;z++)for(int x=0;x<size.x;x++)
+  if(!visit(Cell{origin.x+x,origin.y+y,origin.z+z}))return false;
+ return true;
+}
+inline V solidCenter(V anchor,Paint p){
+ if(p.form!=CUBOID)return anchor-V{0,prismForm(p.form)?blockSide/6:0,0};
+ Cell size=footprint(p);
+ return anchor+V{(size.x-1)*pitch,p.span.y-blockSide,(size.z-1)*pitch}*.5f;
+}
 struct Scene {
+ V span[MAX_N];
  Dimensions dims;
  Limits limits;
  Recipes recipes;
@@ -384,18 +415,19 @@ struct Scene {
  float referenceDensity(int i)const{
   return recipes.has(recipe[i])?recipes.get(recipe[i]).rho:densities[surface[i].kind];
  }
- void fromDensity(int i){kg[i]=referenceDensity(i)*partVolume(form[i],dims.edge,part[i]);}
+ void fromDensity(int i){kg[i]=referenceDensity(i)*paintVolume(paint(i),dims.edge);}
  const char* title(int i)const{return recipes.has(recipe[i])?recipes.get(recipe[i]).name:palette[surface[i].kind].title;}
  const char* ballTitle(Event e)const{
   return recipes.has(e.ball.recipe)?recipes.get(e.ball.recipe).name:e.material?palette[e.material-1].title:"Свой шар";
  }
  bool freeForms()const{for(int i=0;i<n;i++)if(form[i])return true;return false;}
- V center(int i)const{return home[i]-V{0,form[i]>=PRISM?blockSide/6:0,0};}
+ V center(int i)const{return solidCenter(home[i],paint(i));}
+ V halfSize(int i)const{return form[i]==CUBOID?span[i]*.5f:V{1,1,1}*(blockSide*.5f);}
  float bakeMass(int i,const Options& settings)const{
   return settings.adaptive()&&settings.impact.byDensity?
-   referenceDensity(i)*partVolume(form[i],dims.edge,part[i]):kg[i];
+   referenceDensity(i)*paintVolume(paint(i),dims.edge):kg[i];
  }
- float density(int i)const{return kg[i]/partVolume(form[i],dims.edge,part[i]);}
+ float density(int i)const{return kg[i]/paintVolume(paint(i),dims.edge);}
  Event inWorld(Event e)const{
   float u=dims.unit();
   if(e.projectile){e.mass=e.massKg();e.diameter=2*e.ballRadius()/u;e.speed/=u;}
@@ -404,8 +436,8 @@ struct Scene {
  }
  Options inWorld(Options o)const{o.unitScale=dims.unit();o.gravity/=o.unitScale;return o;}
  int preset,n,count,phase; V home[MAX_N];float kg[MAX_N];Surface surface[MAX_N];Event events[MAX_SHOTS];
- Paint paint(int i)const{return {surface[i],kg[i],form[i],recipe[i],part[i]};}
- void set(int i,Paint m){part[i]=m.part;recipe[i]=m.recipe;form[i]=m.form;surface[i]=m.surface;kg[i]=m.kg;}
+ Paint paint(int i)const{return {surface[i],kg[i],form[i],recipe[i],part[i],span[i]};}
+ void set(int i,Paint m){span[i]=m.form==CUBOID?m.span:V{};part[i]=m.part;recipe[i]=m.recipe;form[i]=m.form;surface[i]=m.surface;kg[i]=m.kg;}
  void add(float x,float y,float z,float mass=blockKg){if(!limits.blocks)limits=Limits::standard();if(n>=limits.blocks)return;if(!n&&!dims.edge)dims=Dimensions::standard();set(n,palette[0].paint);kg[n]=mass;home[n++]={x*pitch,(y+.5f)*pitch,z*pitch};}
  void erase(int i){--n;home[i]=home[n];set(i,paint(n));}
  void make(int type){

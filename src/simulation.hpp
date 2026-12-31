@@ -102,7 +102,7 @@ inline V pos(Particle a){return {a.x,a.y,a.z};}
 inline V vel(Particle a){return {a.vx,a.vy,a.vz};}
 inline V vector3(Axis a){return {a.x,a.y,a.z};}
 inline Axis axis3(V a){return {a.x,a.y,a.z};}
-static_assert(sizeof(Particle)==116);
+static_assert(sizeof(Particle)==132&&CUBOID==4);
 inline void orient(Particle& a,Q q){
  a.axis[0]=axis3(rotate(q,{1,0,0}));
  a.axis[1]=axis3(rotate(q,{0,1,0}));
@@ -214,7 +214,7 @@ struct Simulation {
  }
  void hash(const Particle* b){
   memset(grid,255,BUCKETS*sizeof(int));
-  for(int i=0;i<n;++i){int k=bucket(cellcoord(b[i].x),cellcoord(b[i].y),cellcoord(b[i].z));
+  for(int i=0;i<n;++i){int k=bucket(bodyCell(b[i].x,&b[i]),bodyCell(b[i].y,&b[i]),bodyCell(b[i].z,&b[i]));
    grid[BUCKETS+i]=grid[k];grid[k]=i;}
  }
  bool begin(const Scene& src,Options opts,bool test=false){
@@ -237,8 +237,8 @@ struct Simulation {
    opt.duration<1||opt.duration>60||opt.sub<1||opt.sub>8||opt.iterations<1||opt.iterations>8||
    opt.threads<1||opt.threads>MAX_THREADS)return fail("Проверьте параметры расчёта");
   for(int i=0;i<n;++i)if(scene.surface[i].kind<0||scene.surface[i].kind>=materialCount||!(scene.surface[i].hardness>0)||!(scene.kg[i]>0&&scene.kg[i]<1.e12f))return fail("Проверьте массу блока");
-  for(int i=0;i<n;i++)if(scene.form[i]<0||scene.form[i]>PRISM_X||
-    (scene.form[i]&&opt.nodes))return fail("Шары и призмы доступны в модели твёрдых тел");
+  for(int i=0;i<n;i++)if(scene.form[i]<0||scene.form[i]>CUBOID||!scene.paint(i).validSpan()||
+    (scene.form[i]&&opt.nodes))return fail("Проверьте габариты. Для свободных тел выберите Блоки");
   if(opt.adaptive()&&opt.impact.byDensity)
    for(int i=0;i<n;i++)scene.kg[i]=src.bakeMass(i,opt);
   if(!test&&!opt.disk&&!opt.video&&opt.bytes(n)>u64(opt.ramMB)*1048576)return fail("Кэш больше лимита RAM");
@@ -255,7 +255,14 @@ struct Simulation {
   local.reset();for(auto& path:flights)path.reset();
   moving=tick=0;memset(fired,0,sizeof(fired));memset(damage,0,sizeof(damage));
   pieceCount=linksLost=0;awake=false;recheck=true;
-  for(int i=0;i<n;i++){V p=scene.center(i);body[i]={};body[i].form=scene.form[i];body[i].kg=scene.kg[i];
+  // A contact can span the whole diagonal of the largest body. Use the
+  // same hash width for CPU, accelerator and the final projection pass.
+  float width=0;
+  for(int i=0;i<n;i++)if(scene.form[i]==CUBOID)width=maxv(width,len(scene.span[i]));
+  float scale=width>0?1.f/(maxv(1.04f,width)+.026f):1.f;
+  for(int i=0;i<n;i++){V p=scene.center(i);body[i]={};
+   body[i].radii=axis3(scene.halfSize(i));body[i].cellScale=scale;
+   body[i].form=scene.form[i];body[i].kg=scene.kg[i];
    body[i].mu=scene.surface[i].friction;body[i].bounce=scene.surface[i].restitution;
    body[i].pinned=!scene.form[i]&&p.y<pitch&&scene.surface[i].bond>0;
    body[i].x=p.x;body[i].y=p.y;body[i].z=p.z;now[i]={p,{0,0,0,1}};orient(body[i],now[i].q);}
@@ -355,7 +362,9 @@ struct Simulation {
   // must not depend on which end of an edge was enumerated first.
   float shock[MAX_N]={};V kick[MAX_N];
   for(int i=0;i<n;++i){
-   V d=pos(body[i])-center;float dist=len(d);
+   V d=pos(body[i])-center;
+   if(body[i].form==CUBOID)d+=vector3(closestSolid(&body[i],axis3(d*(-1))));
+   float dist=len(d);
    if(dist>=e.radius)continue;
    float strength=e.power*(1-dist/e.radius)*(.84f+.32f*rnd(i+79));
    damage[i]+=strength;shock[i]=strength;
@@ -384,7 +393,10 @@ struct Simulation {
    V d=pos(a)-center;
    float span=maxv(.001f,maxv(ab(d.x),maxv(ab(d.y),ab(d.z))));
    V point=d*(-.5f*blockSide/span);
-   a.omega=axis3(vector3(a.omega)+cross(point,impulse)*Joint::invInertia);
+   if(a.form==CUBOID){
+    point=vector3(closestSolid(&a,axis3(d*(-1))));
+    a.omega=plus3(a.omega,inverseTurn(&a,axis3(cross(point,impulse))));
+   }else a.omega=axis3(vector3(a.omega)+cross(point,impulse)*Joint::invInertia);
   }
   awake=recheck=true;
  }
@@ -405,7 +417,8 @@ struct Simulation {
    V drift=vel(body[i])*h,center=now[i].p;
    BallSweep sweep{p,displacement-drift,drift,r,i,-1,-1,&hit};
    if(!opt.nodes){
-    sweep.solid(center,now[i].q,scene.form[i]);
+    if(scene.form[i]==CUBOID)sweep.box(center,now[i].q,scene.halfSize(i));
+    else sweep.solid(center,now[i].q,scene.form[i]);
    }else if(lattice.shape[i].broken&NodeShape::rubble){
     for(int k=0;k<8;k++){
      constexpr float a=NodeLattice::chip;
@@ -760,12 +773,12 @@ struct Simulation {
   for(int sweep=0;sweep<6;sweep++){
    hash(body);int count=0;float worst=0;
    for(int i=0;i<n;i++){
-    auto& a=body[i];int ix=cellcoord(a.x),iy=cellcoord(a.y),iz=cellcoord(a.z);
+    auto& a=body[i];int ix=bodyCell(a.x,&a),iy=bodyCell(a.y,&a),iz=bodyCell(a.z,&a);
     for(int x=ix-1;x<=ix+1;x++)for(int y=iy-1;y<=iy+1;y++)for(int z=iz-1;z<=iz+1;z++){
      for(int j=grid[bucket(x,y,z)];j>i;j=grid[BUCKETS+j]){
       auto& b=body[j];if(a.pinned&&b.pinned)continue;
-      V d=pos(a)-pos(b);if(dot(d,d)>1.052f)continue;
-      if(cellcoord(b.x)!=x||cellcoord(b.y)!=y||cellcoord(b.z)!=z)continue;
+      V d=pos(a)-pos(b);if(!candidate(&a,&b,axis3(d)))continue;
+      if(bodyCell(b.x,&b)!=x||bodyCell(b.y,&b)!=y||bodyCell(b.z,&b)!=z)continue;
       Axis normal;float depth;
       if(!solidContact(&a,&b,axis3(d),&normal,&depth,.025f))continue;
       worst=maxv(worst,depth);
