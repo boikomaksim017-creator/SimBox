@@ -333,13 +333,55 @@ static int smokeTest(){
    app.audio.muteDevice=true;printf("Audio queue, speed change and pause PASS\n");
   }
 #endif
+ }
+ // Exercise manual input and actual placement before baking a shot.
+ key(27);app.load(0);app.options.defaults();app.scene.count=0;
+ app.options.duration=2;app.options.nodes=true;
+ detail.depth=4;detail.minCM=3.75f;detail.grid=0;
+ app.cam.yaw=app.cam.tilt=0;app.cam.basis();app.cam.p={0,3,16.8f};
+ key('3');click(1350,364);enter("0,56");key(13);
+ click(1350,280);enter("62");key(13);click(1350,322);enter("130");key(13);
+ click(1350,406);enter("0.4");key(13);
+ click(709,420);frame();shot("projectile-settings");
+ auto& shotEvent=app.scene.events[0];
+ if(app.scene.count!=1||!shotEvent.projectile||shotEvent.diameter!=.56f||
+    shotEvent.speed!=130||shotEvent.mass!=62||ab(shotEvent.p.z-14.f)>.001f)return 123;
+ click(1350,364);enter("0.62");key(13);if(shotEvent.diameter!=.62f)return 124;
+ click(1350,364);enter("0.56");key(13);
+ if(!app.file.encode(app.scene,app.options))return 125;
+ if(getenv("SIMBOX_PACKAGE_EXAMPLES")){
+  const char* name="Projectile-Wall.sbx";int i=0;do{app.file.path[i]=PathChar(name[i]);}while(name[i++]);
+  if(app.file.exists()||!app.file.write()||!app.file.read())return 126;
+ }
+ key(32);while(app.mode==BAKE)app.work();
+ if(app.mode!=PLAYBACK)return 127;
+ auto& flight=app.sim.flights[0];
+ if(flight.first<=0||!d.live||d.live>=detail.limit)return 128;
+ double impactTime=flight.keys[flight.first].time;
+ key('J');frame();shot("projectile-flight");
+ if(app.playing||app.speedIndex!=1||app.t>=impactTime||app.t<shotEvent.delay)return 129;
+ auto pointOnScreen=app.cam.project(flight.sample(app.t,app.options).p,W,Ht);
+ if(pointOnScreen.x<0||pointOnScreen.x>W||pointOnScreen.y<0||pointOnScreen.y>Ht)return 130;
+ app.t=impactTime+.085;frame();shot("projectile-impact");
+ if(!d.track.visible)return 131;
+ click(308,740);if(app.t>=impactTime||d.track.visible)return 132;
+ printf("Projectile: diameter %.2f m, impact %.6f s, %d fragments of %d, L%d, jump and rewind PASS\n",
+  double(shotEvent.diameter),impactTime,d.live,detail.limit,d.deepest);
+ auto exitView=[&](){
+  app.cam.yaw=2.40f;app.cam.tilt=-.13f;app.cam.basis();
+  app.cam.p=V{0,2.60f,-1.7f}-app.cam.d*8.f;
+ };
+ exitView();app.t=impactTime+.09;frame();shot("projectile-exit");
+ if(getenv("SIMBOX_CAPTURE_FRACTURE")){
   FILE* pcm=fopen("fracture.pcm","wb");if(!pcm)return 118;
-  app.hidden=true;app.cam.p=V{0,6.6f,0}-app.cam.d*22.f;
-  for(int k=0;k<150;k++){
+  app.hidden=true;app.jumpToShot();
+  for(int k=0;k<180;k++){
    char name[64];formatText(name,"fracture-%03d",k);
-   app.t=(24+k)/60.;frame();shot(name);
+   if(k==90)exitView();
+   float speed=k<90?.025f:.08f;
+   app.t=impactTime+(k<90?-.034:-.015)+(k%90)*speed/30.;frame();shot(name);
    for(int a=0;a<800;a+=400){
-    short samples[800];ImpactAudio::mix(samples,400,d.log,app.t+a/48000.,.5f,app.cam.p,app.cam.r);
+    short samples[800];ImpactAudio::mix(samples,400,d.log,app.t+a*speed/24000.,speed,app.cam.p,app.cam.r);
     if(fwrite(samples,2,800,pcm)!=800)return 119;
    }
   }

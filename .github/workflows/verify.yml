@@ -27,13 +27,13 @@ jobs:
       - name: Capture the regression scene
         run: |
           cd build
-          for image in bridge-before bridge-fall bridge-after tower-start tower-tilt tower-after map-editor map-selection map-brush fill-preview flex-sway flex-impact flex-tilt flex-end recoil-start recoil-load recoil-return wall-contact nodes-settings nodes-drop numeric-input fracture-settings fracture-scan fracture-final fracture-before fracture-impact fracture-after; do
+          for image in bridge-before bridge-fall bridge-after tower-start tower-tilt tower-after map-editor map-selection map-brush fill-preview flex-sway flex-impact flex-tilt flex-end recoil-start recoil-load recoil-return wall-contact nodes-settings nodes-drop numeric-input fracture-settings fracture-scan fracture-final fracture-before fracture-impact fracture-after projectile-settings projectile-flight projectile-impact projectile-exit; do
             convert "$image.ppm" "$image.png"
           done
-          ffmpeg -loglevel error -framerate 30 -i fracture-%03d.ppm -f s16le -ar 24000 -ac 2 -i fracture.pcm -c:a aac -b:a 128k -c:v libx264 -preset veryfast -crf 16 -pix_fmt yuv420p -movflags +faststart SimBox-0.4.0-Bridge.mp4
+          ffmpeg -loglevel error -framerate 30 -i fracture-%03d.ppm -f s16le -ar 24000 -ac 2 -i fracture.pcm -c:a aac -b:a 128k -c:v libx264 -preset veryfast -crf 16 -pix_fmt yuv420p -movflags +faststart SimBox-0.4.1-Projectile.mp4
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: SimBox-0.4.0-frames
+          name: SimBox-0.4.1-frames
           path: |
             build/*.png
             build/*.mp4
@@ -73,15 +73,15 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Path dist | Out-Null
-          Copy-Item build/Release/SimBox.exe, build/Tower-Sway.sbx, build/Tower-Side.sbx, build/Tower-Recoil.sbx, build/Node-Drop.sbx, build/Bridge-Fracture.sbx, README.md, assets/LICENSE-OpenSans.txt, assets/OpenSans-NOTICE.txt dist/
-          Rename-Item dist/SimBox.exe SimBox-0.4.0.exe
-          $sha = (Get-FileHash dist/SimBox-0.4.0.exe -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$sha  SimBox-0.4.0.exe" | Set-Content dist/SHA256SUMS.txt -Encoding ascii
+          Copy-Item build/Release/SimBox.exe, build/Tower-Sway.sbx, build/Tower-Side.sbx, build/Tower-Recoil.sbx, build/Node-Drop.sbx, build/Bridge-Fracture.sbx, build/Projectile-Wall.sbx, README.md, assets/LICENSE-OpenSans.txt, assets/OpenSans-NOTICE.txt dist/
+          Rename-Item dist/SimBox.exe SimBox-0.4.1.exe
+          $sha = (Get-FileHash dist/SimBox-0.4.1.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$sha  SimBox-0.4.1.exe" | Set-Content dist/SHA256SUMS.txt -Encoding ascii
           "Commit $env:GITHUB_SHA" | Set-Content dist/BUILD.txt -Encoding ascii
           Write-Host "SimBox.exe SHA256 $sha"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: SimBox-0.4.0-windows-x64
+          name: SimBox-0.4.1-windows-x64
           path: dist/
           if-no-files-found: error
           retention-days: 30

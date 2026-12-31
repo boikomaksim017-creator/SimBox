@@ -184,7 +184,7 @@ struct Application {
  void enterStudio();
  ImpactAudio audio;
  Renderer renderer;Simulation sim;Scene scene;Options options;Pose poses[MAX_N];NodeShape recorded[MAX_N];bool wires;
- Camera cam;Mode mode;int tool,selected,eventIndex,tab,speedIndex,dragItem,item,threads;
+ Camera cam;Mode mode;int tool,selected,eventIndex,tab,speedIndex,focusFlight,dragItem,item,threads;
  bool showMass,playing,scrub,hidden,quit,measure,started,modified;double t,clock,noticeUntil;
  const char* notice;float dragX,startValue;Event brush;
  float mouseX,mouseY;int widthPx,heightPx;
@@ -195,7 +195,7 @@ struct Application {
  }
  void load(int k){
   if(scene.n||scene.preset==3)map.history.mark(scene);
-  building=false;map.dirty=false;scene.make(k);scene.demo();eventIndex=0;brush=scene.events[0];brush.mass=18;brush.speed=100;
+  building=false;map.dirty=false;scene.make(k);scene.demo();eventIndex=0;brush=scene.events[0];brush.mass=18;brush.speed=100;brush.diameter=defaultDiameter;
   sim.estimate=0;tool=0;tab=0;cam.frame(k);edit();
  }
  bool init(){
@@ -223,7 +223,7 @@ struct Application {
   while(sim.busy&&seconds()<end)if(!sim.step()){edit();notify(sim.error);return;}
   if(!sim.busy){
    if(measure){mode=EDIT;notify("Проба завершена. Оценка указана внизу");}
-   else{mode=PLAYBACK;playing=true;speedIndex=4;t=0;selected=-1;sim.cache.sample(0,options.rate,poses,recorded);}
+   else{mode=PLAYBACK;focusFlight=-1;playing=true;speedIndex=4;t=0;selected=-1;sim.cache.sample(0,options.rate,poses,recorded);}
   }
  }
  void numeric(float x,float y,float w,const char* name,float* real,int* whole,float lo,float hi,float step,const char* fmt){
@@ -270,7 +270,7 @@ struct Application {
    if(i<2){line(x+62,24,x+67,29,2,inactive);line(x+67,29,x+62,34,2,inactive);}x+=91;
   }
   if(mode==PLAYBACK){if(btn(W-186,11,166,35,"В редактор    Esc"))edit();}
-  else{label(W-108,29,"v0.4.0",13,muted,2);if(btn(W-94,12,74,34,"Tab",0,14))hidden=true;}
+  else{label(W-108,29,"v0.4.1",13,muted,2);if(btn(W-94,12,74,34,"Tab",0,14))hidden=true;}
  }
  void sidebar(){
   float x=17,y=76,w=213;
@@ -421,6 +421,7 @@ struct Application {
    if(e.projectile){
     number(x,y,w,"Масса, кг",e.mass,1,100,1,"%.0f");y+=42;
     number(x,y,w,"Скорость, м/с",e.speed,5,300,5,"%.0f");y+=42;
+    number(x,y,w,"Диаметр, м",e.diameter,.05f,3.f,.05f,"%.2f");y+=42;
    }else{
     number(x,y,w,"Импульс",e.power,1,80,1,"%.0f");y+=42;
     number(x,y,w,"Радиус, м",e.radius,.5f,12,.1f,"%.1f");y+=42;
@@ -432,9 +433,14 @@ struct Application {
      scene.count--;eventIndex=scene.count-1;modified=true;
     }
    }else label(x,y+15,"ЛКМ по сцене добавит событие",14,muted);
-   label(x,y+72,"Новый заряд или выстрел получает",13,muted);
-   label(x,y+93,"значения текущего инструмента.",13,muted);
-   if(btn(x,y+124,w,33,"Настроить новый инструмент",0,13)){eventIndex=-1;if(!tool)tool=1;}
+   if(e.projectile){
+    label(x,y+60,"Диаметр от 0,05 до 3 м. Масса отдельно.",13,muted);
+    label(x,y+82,"После запекания   J    К удару",13,orange);
+   }else{
+    label(x,y+72,"Новый заряд получает значения",13,muted);
+    label(x,y+93,"текущего инструмента.",13,muted);
+   }
+   if(btn(x,y+(e.projectile?105:124),w,33,"Настроить новый инструмент",0,13)){eventIndex=-1;if(!tool)tool=1;}
   }
  }
  void summary(){
@@ -463,8 +469,17 @@ struct Application {
   for(int k=0;k<scene.count;k++){
    Event e=scene.events[k];Point p=cam.project(e.p, W,Ht);
    if(e.projectile){
-    p=cam.project(e.p+e.dir*9,W,Ht);Point q=cam.project(e.p+e.dir*26,W,Ht);
-    line(p.x,p.y,q.x,q.y,2,orange);
+    auto origin=launch(e);p=cam.project(origin.p,W,Ht);Point last=p;
+    for(int j=1;j<=48;j++){
+     V a=origin.at(e.delay+j*.65/e.speed,options).p;
+     if(a.y<e.ballRadius())break;
+     Point q=cam.project(a,W,Ht);
+     if(j%2&&last.x>=0&&last.x<W&&q.x>=0&&q.x<W&&last.y>=0&&last.y<Ht&&q.y>=0&&q.y<Ht)
+      line(last.x,last.y,q.x,q.y,1.5f,orange);
+     last=q;
+    }
+    float z=dot(origin.p-cam.p,cam.d);
+    if(z>0)p.y-=17+cam.focal*Ht*e.ballRadius()/z;
    }
    if(p.x<0||p.y<0||p.x>W||p.y>Ht)continue;
    circle(p.x,p.y,12,0x121820);circle(p.x,p.y,10,k==eventIndex?orange:white);
@@ -593,10 +608,28 @@ struct Application {
    if(a&&b){formatText(s,"Скорость    %.2f м/с",double(len(a[selected].p-b[selected].p)*options.rate));label(x+17,y+243,s,14,muted);}
   }
  }
+ void jumpToShot(){
+  for(int j=1;j<=scene.count;j++){
+   int k=(focusFlight+j)%scene.count;
+   auto& f=sim.flights[k];if(!f.count)continue;
+   focusFlight=k;playing=scrub=false;speedIndex=1;selected=-1;
+   auto& e=scene.events[k];int hit=f.impactKey();
+   double target=hit>=0?f.keys[hit].time:minv(double(options.duration),e.delay+3./e.speed);
+   t=maxv(double(e.delay),target-maxv(1.7,double(e.diameter)*1.6)/e.speed);
+   V center=f.sample(target,options).p;
+   V dir=unit(V{e.dir.x,0,e.dir.z});
+   cam.yaw=(dir.x<0?-1.f:1.f)*float(acos(clamp(-dir.z,-1.f,1.f)))+.99f;
+   cam.tilt=-.21f;cam.basis();
+   cam.p=center-e.dir*maxv(.65f,e.diameter*.7f)-cam.d*maxv(5.5f,e.diameter*5.f);
+   return;
+  }
+ }
  void timeline(){
   float y=Ht-134;rect(0,y,W,134,0x11171e);rect(0,y,W,1,0x3e4955);
   char s[96];formatText(s,"%05.2f",t);label(26,y+35,s,28,orange);
   formatText(s,"/   %d.00 с",options.duration);label(116,y+37,s,16,muted);
+  int shots=0;for(int k=0;k<scene.count;k++)shots+=sim.flights[k].count>0;
+  if(shots&&btn(238,y+18,172,32,shots>1?"След. снаряд    J":"К удару    J",1,14))jumpToShot();
   float x=W*.5f-136;
   for(int i=0;i<5;i++){
    float b=x+56*i;u32 c=hover(b,y+12,44,44)?orange:white;
@@ -625,6 +658,11 @@ struct Application {
    if(!(i%10)){formatText(s,options.duration%seg?"%.1f":"%.0f",double(options.duration)*i/(10*seg));label(u,y+76,s,13,muted,1);}
   }
   rect(left,y+108,w,6,border);float z=left+float(t/options.duration)*w;rect(left,y+108,z-left,6,orange);
+  for(int k=0;k<scene.count;k++){
+   auto& f=sim.flights[k];int hit=f.impactKey();if(hit<0)continue;
+   float x=left+float(f.keys[hit].time/options.duration)*w;
+   circle(x,y+111,5,0x151d27);circle(x,y+111,3,white);
+  }
   tri({z-7,y+85},{z+7,y+85},{z,y+93},orange);rect(z-1,y+87,2,32,orange);
  }
  void overlay(){
@@ -659,7 +697,12 @@ struct Application {
   Event e=brush;e.projectile=tool==2;e.dir=dir;e.p=cam.p;
   if(eventIndex>=0&&scene.events[eventIndex].projectile==e.projectile){
    Event old=scene.events[eventIndex];e.delay=old.delay;
-   if(e.projectile){e.mass=old.mass;e.speed=old.speed;}else{e.power=old.power;e.radius=old.radius;}
+   if(e.projectile){e.mass=old.mass;e.speed=old.speed;e.diameter=old.diameter;}else{e.power=old.power;e.radius=old.radius;}
+  }
+  if(e.projectile){
+   float advance=maxv(2.f,e.diameter*5);
+   if(index>=0)advance=clamp(dot(scene.home[index]-cam.p,dir)-.53f-e.ballRadius(),0.f,advance);
+   e.p=cam.p+dir*advance;
   }
   if(tool==1){
    V a=scene.home[index]-cam.p;float entry=0;
@@ -696,6 +739,7 @@ struct Application {
     for(int i=0;i<3;i++)if(p['1'+i]){tool=i;if(tool){tab=2;eventIndex=-1;}}
     if(p[32])start(false);
    }else{
+    if(p['J'])jumpToShot();
     if(p['G'])options.detail.grid=!options.detail.grid;
     if(p['M'])showMass=!showMass;
     if(p['N']&&options.nodes)wires=!wires;
@@ -738,7 +782,8 @@ struct Application {
   if(modified){sim.estimate=0;map.dirty=true;}
   if(notice&&clock<noticeUntil){float w=width(notice,15)+52;box((W-w)*.5f,120,w,43,panel);label(W*.5f,141,notice,15,orange,1);}
   renderer.draw(cam,poses,scene,selected,winW,winH,nullptr,mode==PLAYBACK&&options.nodes?recorded:nullptr,
-   mode==PLAYBACK&&options.nodes?&sim.lattice.debris:nullptr,float(t),!options.detail.grid);renderer.overlay();input.reset();
+   mode==PLAYBACK&&options.nodes?&sim.lattice.debris:nullptr,float(t),!options.detail.grid,
+   mode==PLAYBACK?sim.flights:nullptr,&options);renderer.overlay();input.reset();
  }
 };
 #include "sandbox.hpp"

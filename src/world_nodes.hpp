@@ -142,10 +142,6 @@ struct NodeLattice {
     else if(demand>1)pin.damage+=dt*18.f*(demand-1)*(demand-1);
     if(options.detail.fatigue)pin.damage+=fatigueStep(demand,pin.damage,
       .5f*(laws[scene->surface[i].kind].creep+laws[scene->surface[j].kind].creep),dt);
-    if(pin.damage>.1f){
-     debris.cells[i].damage=maxv(debris.cells[i].damage,.64f*pin.damage);
-     debris.cells[j].damage=maxv(debris.cells[j].damage,.64f*pin.damage);
-    }
     if(pin.damage>=1){pin.damage=1;continue;}
     force+=f;moment+=cross(x[u]-center-axis*(blockSide*.5f),f);
    }
@@ -204,7 +200,7 @@ struct NodeLattice {
    debris.log.marks[i].nextSound=debris.time+.05f;
   }
   c.peak=c.slide=c.shock=0;
-  int k=0,broken=0;bool unsafe=false;
+  int k=0,broken=0,from=-1,to=-1;float peakDamage=0;bool unsafe=false;
   bool capacity=!debris.enabled||debris.room(8);
   for(int x=0;x<7;x++)for(int y=x+1;y<8;y++,k++){
    if(s.broken&(1u<<k)){broken++;continue;}
@@ -234,6 +230,7 @@ struct NodeLattice {
    if(options.fine()&&!options.detail.fatigue){if(ratio>1.6f)l.damage=1;}
    else if(ratio>1)l.damage+=dt*42*(ratio-1)*(ratio-1);
    l.damage=minv(1.f,l.damage);
+   if(l.damage>peakDamage){peakDamage=l.damage;from=x;to=y;}
    c.damage=maxv(c.damage,l.damage);
    if(capacity&&(ratio>3||l.damage>=1)){
     s.broken|=1u<<k;fractures++;broken++;continue;
@@ -257,11 +254,18 @@ struct NodeLattice {
    load=maxv(load,local*.72f);
   }
   c.damage=maxv(c.damage,maxv(c.wear,float(broken)/8.f));
-  if(!debris.scanning)debris.log.mark(i,debris.time,s.center(),kind,c.damage);
+  if(!debris.scanning)debris.log.mark(i,debris.time,s.center(),kind,peakDamage,from,to);
   bool crushed=debris.enabled&&(c.wear>=1||load>=1.8f||impact>debris.threshold(i));
   if(!capacity&&(crushed||c.damage>=1)){
-   if(c.damage<2)debris.blocked++;
-   c.damage=2;return;
+   // No leaf slots remain. Release the cell as a coarse body so the
+   // budget cannot turn the rest of the damaged wall into a rigid slab.
+   if(!c.coarse&&crushed){
+    c.coarse=true;debris.blocked++;
+    for(int id:g.link[i])if(id>=0&&!g.joints[id].broken)expose(g,id);
+    g.separate(i,*scene);
+    for(float& inv:b.inv)inv=8.f/scene->kg[i];
+   }
+   return;
   }
   if(!broken&&!crushed)return;
   for(int a=0;a<7;a++)for(int z=a+1;z<8;z++)

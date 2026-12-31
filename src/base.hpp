@@ -168,7 +168,12 @@ struct Options{
  int steps()const{return duration*hz*sub;}
  u64 bytes(int n)const{return u64(n)*frames()*(sizeof(Pose)+(nodes?sizeof(NodeShape):0));}
 };
-struct Event {V p,dir;float power,radius,delay,mass,speed;int projectile;};
+constexpr float defaultDiameter=.36f;
+struct Event {
+ V p,dir;float power,radius,delay,mass,speed;int projectile;
+ float diameter;
+ float ballRadius()const{return (diameter>0?diameter:defaultDiameter)*.5f;}
+};
 // Per-block properties are copied when a brush touches the map. A preset
 // is only a starting point. The material id controls its visual finish.
 struct Surface {

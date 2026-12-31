@@ -71,25 +71,26 @@ m.turns=1;
  assert(file.read());file.data.blocks[1].paint.kg=300;assert(!file.verify(file.size()));
  assert(file.read());file.data.blocks[1].paint.surface.kind=100;
  file.data.checksum=file.checksum();assert(!file.verify(file.size()));
- // Reconstruct the legacy header without the two solver settings.
- assert(file.read());
- auto* raw=(byte*)&file.data;u32 bytes=file.size()-52;
- for(u32 i=68;i<bytes;i++)raw[i]=raw[i+52];
- file.data.version=1;file.data.checksum=2166136261u;
- for(u32 i=12;i<bytes;i++)file.data.checksum=(file.data.checksum^raw[i])*16777619u;
- FILE* out=fopen("SimBox-Map-99.sbx","wb");assert(out);
- assert(fwrite(raw,1,bytes,out)==bytes);assert(!fclose(out));
- assert(file.read());file.unpack(loaded,playback);
- assert(!playback.nodes&&playback.quality==1&&playback.gravity==3.7f);
- assert(loaded.n==s.n&&loaded.events[0].delay==.75f);
- for(int i=0;i<s.n;i++)assert(samePaint(loaded.paint(i),s.paint(i)));
- assert(file.encode(s,opt));bytes=file.size()-44;
- for(u32 i=76;i<bytes;i++)raw[i]=raw[i+44];
- file.data.version=2;file.data.checksum=2166136261u;
- for(u32 i=12;i<bytes;i++)file.data.checksum=(file.data.checksum^raw[i])*16777619u;
- out=fopen("SimBox-Map-99.sbx","wb");assert(out&&fwrite(raw,1,bytes,out)==bytes);assert(!fclose(out));
- assert(file.read());file.unpack(loaded,playback);
- assert(playback.nodes&&playback.quality==2&&playback.detail.depth==0&&loaded.n==s.n);
+ // Exercise all three previous disk layouts including a shot and a C4.
+ assert(file.read());s.events[s.count++]={{2,2,7},{0,0,-1},0,5,.25f,18,44,1,.84f};
+ assert(file.encode(s,opt)&&file.write()&&file.read());file.unpack(loaded,playback);
+ assert(loaded.events[1].diameter==.84f);
+ file.data.events[1].diameter=0;file.data.checksum=file.checksum();assert(!file.verify(file.size()));
+ for(int version=1;version<=3;version++){
+  assert(file.encode(s,opt));
+  u32 at=version==1?68:version==2?76:120,delta=120-at+4*MAX_SHOTS;
+  auto* raw=(byte*)&file.data;u32 bytes=file.size()-delta;
+  for(int k=0;k<MAX_SHOTS;k++)for(int j=0;j<48;j++)raw[at+48*k+j]=raw[120+52*k+j];
+  for(u32 i=at+48*MAX_SHOTS;i<bytes;i++)raw[i]=raw[i+delta];
+  file.data.version=version;file.data.checksum=2166136261u;
+  for(u32 i=12;i<bytes;i++)file.data.checksum=(file.data.checksum^raw[i])*16777619u;
+  FILE* out=fopen("SimBox-Map-99.sbx","wb");assert(out&&fwrite(raw,1,bytes,out)==bytes);assert(!fclose(out));
+  assert(file.read());file.unpack(loaded,playback);
+  assert(playback.nodes==(version>1)&&playback.quality==(version==1?1:2)&&playback.gravity==3.7f);
+  assert(playback.detail.depth==(version==3?4:0)&&loaded.n==s.n&&loaded.events[0].delay==.75f);
+  assert(loaded.events[1].diameter==defaultDiameter&&loaded.events[1].speed==44);
+  for(int i=0;i<s.n;i++)assert(samePaint(loaded.paint(i),s.paint(i)));
+ }
  remove("SimBox-Map-99.sbx");
  s.make(3);m.reset(s);m.mirrorX=false;m.radius=0;m.height=2;
  assert(draw(BOX,{-32,0,-32},{31,0,31}));assert(s.n==MAX_N);

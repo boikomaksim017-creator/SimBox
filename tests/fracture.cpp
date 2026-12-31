@@ -48,6 +48,19 @@ int main(){
  V p={};for(int k=0;k<d.used;k++)if(!d.parts[k].dead)p+=d.parts[k].v*(d.parts[k].mass/s.kg[0]);
  assert(len(p-speeds[0])<.001f);
  w.stop();
+ // One cube cannot claim the full scene budget before its neighbours
+ // reach their failure threshold. Check cumulative mass at mixed levels.
+ s.add(2,8,0);s.add(4,8,0);s.add(6,8,0);o.detail.limit=256;
+ assert(w.begin(s,o));
+ for(int i=0;i<4;i++){
+  assert(d.retire(i,w.lattice.shape[i],speeds,5));
+  assert(d.cells[i].leaves==64);
+ }
+ assert(d.deepest==2&&d.live==256);checkMass();
+ d.log.mark(0,.3f,{},0,.7f,0,1);
+ assert(!d.log.crack(0,.25f)&&d.log.crack(0,.31f)>0);
+ assert(d.log.marks[0].crackFaces==((1<<3)|(1<<5)));
+ w.stop();s.n=1;o.detail.limit=4096;
  o.detail.adaptive=1;o.detail.minCM=15;o.duration=2;o.disk=true;
  o.hz=67;o.rate=31;run();checkMass();
  assert(d.hot>0&&d.deepest==2&&d.track.diskBytes>0&&d.live>8);

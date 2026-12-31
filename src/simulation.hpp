@@ -1,6 +1,7 @@
 #pragma once
 #include "compute.hpp"
 #include "world_nodes.hpp"
+#include "world_projectile.hpp"
 // Playback tracks only the heaviest coherent assembly. Cache the measured
 // centres with the poses so scrubbing never consults the final physics state.
 struct MassFrame {
@@ -116,6 +117,7 @@ struct Piece {
  }
 };
 struct Simulation {
+ Flight flights[MAX_SHOTS];
  Options opt;Scene scene;Compute compute;Cache cache;
  int n,tick,moving,grid[BUCKETS+MAX_N],pieceCount;
  Masonry structure;NodeLattice lattice;
@@ -169,6 +171,13 @@ struct Simulation {
  }
  bool begin(const Scene& src,Options opts,bool test=false){
   stop();scene=src;opt=opts;n=scene.n;trial=test;error=nullptr;
+  if(scene.count<0||scene.count>MAX_SHOTS)return fail("Проверьте события");
+  for(int k=0;k<scene.count;k++){
+   const auto& e=scene.events[k];
+   if(e.projectile&&(!(e.mass>=1&&e.mass<=100&&e.speed>=5&&e.speed<=300&&
+     e.ballRadius()>=.025f&&e.ballRadius()<=1.5f&&e.delay>=0&&e.delay<=5&&ab(len(e.dir)-1)<.001f)))
+     return fail("Проверьте параметры снаряда");
+  }
   if(!opt.detail.valid())return fail("Проверьте детализацию");
   if(opt.nodes&&(opt.device||opt.video))return fail("Для узлов выберите CPU и RAM или диск");
   if(opt.quality<0||opt.quality>2)return fail("Проверьте точность");
@@ -187,6 +196,7 @@ struct Simulation {
   return resetStage(false);
  }
  bool resetStage(bool retain){
+  for(auto& path:flights)path.reset();
   moving=tick=0;memset(fired,0,sizeof(fired));memset(damage,0,sizeof(damage));
   pieceCount=linksLost=0;awake=false;recheck=true;
   for(int i=0;i<n;i++){V p=scene.home[i];body[i]={};body[i].kg=scene.kg[i];
@@ -313,28 +323,121 @@ struct Simulation {
   }
   awake=recheck=true;
  }
- void triggers(float t,float dt){
+ void triggers(float t){
   for(int k=0;k<scene.count;k++){
-   Event e=scene.events[k];if(fired[k]||t+.000001f<e.delay)continue;
-   if(!e.projectile){impact(e,e.p);fired[k]=true;continue;}
-   // Sweep the entire segment so a fast shot cannot skip a block.
-   V p=e.p+e.dir*((t-e.delay)*e.speed);
-   int hit=-1;float best=dt*e.speed;
-   for(int i=0;i<n;++i){
-    if(opt.nodes&&lattice.debris.cells[i].retired)continue;
-    V d=pos(body[i])-p;float u=dot(d,e.dir),s=.22f-dot(d,d)+u*u;
-    if(s<0||u+root(s)<0)continue;
-    float enter=maxv(0.f,u-root(s));
-    if(enter<=best){best=enter;hit=i;}
+   const Event& e=scene.events[k];if(fired[k]||e.projectile||t+.000001f<e.delay)continue;
+   impact(e,e.p);fired[k]=true;
+  }
+ }
+ BallHit sweepBall(V p,V displacement,float h,float r){
+  BallHit hit;
+  if(displacement.y<0&&p.y+displacement.y<=r+.004f){
+   float t=clamp((r+.004f-p.y)/displacement.y,0.f,1.f);
+   hit={t,maxv(0.f,r+.004f-p.y),-1,-1,-1,{0,1,0},p+displacement*t-V{0,r,0}};
+  }
+  for(int i=0;i<n;i++){
+   if(opt.nodes&&lattice.debris.cells[i].retired)continue;
+   V drift=vel(body[i])*h,center=now[i].p;
+   BallSweep sweep{p,displacement-drift,drift,r,i,-1,-1,&hit};
+   if(!opt.nodes){
+    constexpr float b=blockSide*.5f;
+    sweep.box(center,now[i].q,{b,b,b});
+   }else if(lattice.shape[i].broken&NodeShape::rubble){
+    for(int k=0;k<8;k++){
+     constexpr float a=NodeLattice::chip;
+     sweep.chip=k;sweep.translation=lattice.state[i].v[k]*h;sweep.travel=displacement-sweep.translation;
+     sweep.box(lattice.shape[i].p[k],{0,0,0,1},{a,a,a});
+    }
+   }else if(sweep.near(center,1.3f))sweep.surface(lattice.shape[i].p,center);
+  }
+  if(opt.nodes)for(int j=0;j<lattice.debris.used;j++){
+   auto& f=lattice.debris.parts[j];if(f.dead)continue;
+   BallSweep sweep{p,displacement-f.v*h,f.v*h,r,f.owner,j,-1,&hit};
+   sweep.box(f.pose.p,f.pose.q,f.half);
+  }
+  return hit;
+ }
+ // Resolve the impulse at the actual patch. The ball loses exactly the
+ // momentum applied to the support, loose body, fragment or nodal face.
+ void ballResponse(const Event& e,FlightPoint& ball,BallHit hit){
+  V nrm=hit.normal;int id=hit.id;
+  Surface mat=id<0?palette[0].paint.surface:scene.surface[id];
+  float inv=0;V at={},arm={};float weight[8]={};
+  auto& shards=lattice.debris;
+  if(hit.fragment>=0){
+   auto& f=shards.parts[hit.fragment];arm=hit.point-f.pose.p;
+   inv=f.mobility(arm,nrm);at=f.v+cross(f.spin,arm);
+  }else if(id>=0&&opt.nodes){
+   auto& cell=lattice.shape[id];auto& b=lattice.state[id];float sum=0;
+   // A narrow hit loads the nearest vertices. A broad hit distributes
+   // force across the face. The squared weights give point mobility.
+   float patch=.13f+e.ballRadius()*.5f;
+   for(int a=0;a<8;a++){
+    V d=cell.p[a]-hit.point;
+    float w=1/(dot(d,d)+patch*patch);
+    weight[a]=hit.chip>=0?float(a==hit.chip):w*w*clamp(1+dot(d,nrm)/(.54f+patch),0.f,1.f);
+    sum+=weight[a];
    }
-   if(opt.nodes)for(int j=0;j<lattice.debris.used;j++){
-    auto& a=lattice.debris.parts[j];if(a.dead)continue;
-    V d=a.pose.p-p;float u=dot(d,e.dir),s=a.radius*a.radius-dot(d,d)+u*u;
-    if(s<0||u+root(s)<0)continue;
-    float enter=maxv(0.f,u-root(s));if(enter<=best){best=enter;hit=a.owner;}
+   for(int a=0;a<8;a++){
+    weight[a]/=maxv(sum,1.e-9f);at+=b.v[a]*weight[a];
+    inv+=weight[a]*weight[a]*b.inv[a];
    }
-   if(hit!=-1){e.power=e.mass*e.speed/blockKg;e.radius=clamp(1.05f+e.power*.055f,1.1f,4.2f);
-    impact(e,p+e.dir*best);fired[k]=true;}
+  }else if(id>=0){
+   auto& a=body[id];arm=hit.point-pos(a);
+   at=vel(a)+cross(vector3(a.omega),arm);
+   V torque=cross(arm,nrm);
+   inv=a.pinned?0:(1.f+dot(torque,torque)*Joint::invInertia)/a.kg;
+  }
+  V relative=ball.v-at;float approach=-dot(relative,nrm);
+  ball.p=hit.point+nrm*(e.ballRadius()+.00015f);
+  if(approach<=0)return;
+  float bounce=approach<.65f?0:clamp(opt.restitution*mat.restitution/.24f,0.f,.92f);
+  float mobility=1/e.mass+inv,j=approach*(1+bounce)/mobility;
+  V tangent=relative+nrm*approach;
+  V impulse=nrm*j-tangent*minv(1/mobility,opt.friction*mat.friction*j/maxv(1.e-6f,len(tangent)));
+  ball.v+=impulse*(1/e.mass);
+  if(id<0){
+   if(ball.v.y<.09f&&len(ball.v)<.19f){ball.v={};ball.resting=true;}
+   return;
+  }
+  if(hit.fragment>=0){
+   auto& f=shards.parts[hit.fragment];
+   f.kick(arm,impulse*(-1));f.peak=maxv(f.peak,j/f.mass);
+  }else if(opt.nodes){
+   auto& b=lattice.state[id];
+   for(int k=0;k<8;k++)b.v[k]+=impulse*(-weight[k]*b.inv[k]);
+   shards.observe(id,j/scene.kg[id],len(tangent));
+  }else{
+   auto& a=body[id];
+   float speed=j/a.kg;
+   if(speed>opt.strength*(2*mat.hardness+structure.degree[id]*.55f))release(id,{});
+   if(!a.pinned){
+    V dv=impulse*(-1/a.kg);a.vx+=dv.x;a.vy+=dv.y;a.vz+=dv.z;
+    a.omega=axis3(vector3(a.omega)+cross(arm,dv)*Joint::invInertia);
+   }
+   awake=true;
+  }
+  if(opt.nodes&&approach>1.f)shards.event(id,hit.point,nrm,approach*.04f,mat.kind==3?SPARK:STRIKE);
+ }
+ void fly(int slice,int slices,int frequency){
+  double beginTime=(double(tick)+double(slice)/slices)/frequency;
+  double endTime=(double(tick)+double(slice+1)/slices)/frequency;
+  for(int k=0;k<scene.count;k++){
+   auto& e=scene.events[k];if(!e.projectile||endTime<e.delay)continue;
+   auto& track=flights[k];
+   if(!track.count){track.record(launch(e));fired[k]=true;}
+   double time=maxv(beginTime,double(e.delay));
+   for(int retry=0;retry<6&&time<endTime;retry++){
+    FlightPoint key=track.keys[track.count-1];if(key.resting)break;
+    auto a=key.at(time,opt),b=key.at(endTime,opt);
+    auto hit=sweepBall(a.p,b.p-a.p,float(endTime-time),e.ballRadius());
+    if(hit.fraction>1)break;
+    time+=(endTime-time)*hit.fraction;
+    auto point=key.at(time,opt);ballResponse(e,point,hit);
+    track.record(point,hit.id<0);
+    if(retry==5||point.resting)break;
+    time+=.0000001;
+   }
   }
  }
  void solveJoints(float h){
@@ -461,7 +564,7 @@ struct Simulation {
   bool save=!trial&&!scanning&&(tick+1)*opt.rate>=cache.frames*frequency;
   if(save)memcpy(last,now,n*sizeof(Pose));
   // Align the variable population and the source lattice to the same clock.
-  triggers(float(tick)/frequency,dt);
+  triggers(float(tick)/frequency);
   if(opt.nodes){
    int before=structure.broken;
    int slices=lattice.options.slices();
@@ -474,6 +577,7 @@ struct Simulation {
      memcpy(lattice.previous,lattice.shape,n*sizeof(NodeShape));
      if(opt.fine())before=lattice.debris.capture();
     }
+    fly(s,slices,frequency);
     if(!lattice.advance(structure,compute.cpu,body,now))return fail("Нестабильный шаг. Увеличьте точность");
     if(record){
      float fraction=float(offset)/opt.rate;
@@ -484,15 +588,15 @@ struct Simulation {
    linksLost+=structure.broken-before;labelComponents();
   }else{
    if(recheck)supports();
-   if(awake){
    int slices=opt.slices();
    for(int s=0;s<slices;s++){
+    fly(s,slices,frequency);
+    if(!awake)continue;
     if(!integrate(dt/slices,s+1==slices?opt.iterations:1))
      return fail("Ошибка вычислителя. Расчёт прерван");
     if(recheck)supports();
    }
-   projectContacts();
-   }
+   if(awake)projectContacts();
   }
   MassFrame measured=heaviest();
   if(save){

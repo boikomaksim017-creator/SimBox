@@ -54,13 +54,13 @@ out vec3 localPos,world,normal,lightpos;
 flat out vec4 meta;
 vec3 rot(vec3 p){return p+2.*cross(rotation.xyz,cross(rotation.xyz,p)+rotation.w*p);}
 void main(){
- int face=gl_VertexID/6,k=gl_VertexID%6;
+ int face=(gl_VertexID/6)%6,k=gl_VertexID%6;
  float x=(k==1||k==2||k==4)?1.:-1., y=(k==2||k>=4)?1.:-1.;
  vec3 n=vec3(0);n[face/2]=(face%2==0?1.:-1.);
  vec3 a=n.yzx,b=cross(n,a);
  vec3 p=n+x*a+y*b;
  meta=stone;
- fractureData=vec4(detail.x,float((int(detail.y)>>face)&1),detail.zw);
+ fractureData=vec4((int(detail.y)&(64<<face))!=0?detail.x:0.,float((int(detail.y)>>face)&1),detail.zw);
  particleTint=nodes[1];
  if(stone.w< -2.5){
   vec3 r=rightAxis.xyz,u=upAxis.xyz;
@@ -72,6 +72,13 @@ void main(){
   world=position+stone.x*(x*r+y*u);normal=forward.xyz;p=vec3(x,y,0.);
  }
  else if(stone.w<0.){world=vec3(x*180.,position.y,y*180.);normal=vec3(0.,1.,0.);}
+ else if(stone.w>=8.){
+  int tile=gl_VertexID/6;
+  float az=(float(tile%40)+.5*(1.+x))*6.28318531/40.;
+  float lat=((float(tile/40)+.5*(1.+y))/24.-.5)*3.14159265;
+  p=vec3(cos(az)*cos(lat),sin(lat),sin(az)*cos(lat));
+  world=position+stone.x*p;normal=p;
+ }
  else if(stone.x<0.){
   world=cornerAt(p);
   vec3 start=cornerAt(n-a-b),end=cornerAt(n+a+b);
@@ -149,6 +156,16 @@ void main(){
    if(a<.03||max(abs(uv.x),abs(uv.y))>40.)discard;
    color=vec4(.15,.43,.58,a);return;
   }
+ }else if(meta.w>=8.){
+  vec3 viewDir=normalize(eye.xyz-world);
+  float ring=abs(n.y),aa=max(.004,fwidth(ring)*.55);
+  vec3 coat=mix(vec3(.085,.096,.117),vec3(1.,.235,.035),smoothstep(.185-aa,.185+aa,ring));
+  coat=mix(coat,vec3(1.,.91,.73),1.-smoothstep(.075-aa,.075+aa,ring));
+  float rim=pow(1.-clamp(dot(viewDir,n),0.,1.),3.);
+  vec3 h=normalize(sun+viewDir);
+  c=coat*(.43+.64*lighting+.15*n.y)+vec3(.31,.43,.58)*rim;
+  c+=vec3(1.,.90,.69)*lighting*pow(max(0.,dot(n,h)),68.)*.84;
+  c*=mix(.70,1.,smoothstep(0.,meta.x,world.y));
  }else{
   vec3 p=abs(localPos);
   float e=min(max(p.x,p.y),min(max(p.x,p.z),max(p.y,p.z)));
@@ -176,31 +193,25 @@ void main(){
   c+=.038*max(dot(n,vec3(-1.,0.,0.)),0.);
   if(fractureData.z<.5)c*=1.-.27*smoothstep(.89,1.,e);
   if(fractureData.y>.5){
-   float rough=sbStoneHash(floor(localPos*31.));
-   c=c*(.89+.19*rough)+vec3(.07,.061,.05)+grain*1.8;
+   float closeUp=1.-smoothstep(.035,.16,length(fwidth(localPos)));
+   float rough=(sbStoneHash(floor(localPos*22.))-.5)*closeUp;
+   c=c*(.96+.09*rough)+vec3(.037,.032,.024)+grain*closeUp;
   }
   if(fractureData.x>0.){
    vec2 xy=p.z>.9999?localPos.xy:p.x>.9999?localPos.zy:localPos.xz;
-   float seed=fractureData.w*54.;
-   float severity=fractureData.x;
-   float a=mat==2?1.57:seed;
-   mat2 twist=mat2(cos(a),-sin(a),sin(a),cos(a));
-   vec2 st=twist*xy;
-   float wobble=.054*sin(11.*st.y+seed)+.027*sin(23.*st.y)+.014*sin(51.*st.y+seed);
-   float path=abs(st.x+.22*sin(seed)+wobble);
-   if(mat==4||mat==7){
-    float angle=atan(st.y,st.x+.00001);
-    path=abs(sin(4.*angle+seed+wobble*4.))*length(st)*.25;
-   }else if(severity>.45){
-    path=min(path,abs(st.x+.65*abs(st.y+.12)+wobble*1.5+.22*sin(seed)));
-   }
-   float stroke=.009+.022*severity;
-   // Subpixel line coverage prevents the distant crack from degenerating
-   // into isolated black dots on the deck.
-   float aa=clamp(.65*length(fwidth(xy)),.008,.24);
-   float cover=min(1.,1.65*stroke/aa)*(1.-smoothstep(max(0.,stroke-aa*.45),stroke+aa,path));
-   c*=1.-(.34+.52*severity)*cover*
-       (1.-smoothstep(.16+severity,.27+severity,abs(st.y)));
+   float seed=fractureData.w,severity=fractureData.x;
+   if(mat!=2&&seed<.5)xy=xy.yx;
+   if(fract(seed*13.)<.5)xy.y=-xy.y;
+   float t=(xy.y+1.)*.5;
+   float start=fract(seed*17.)*1.6-.8;
+   float slope=mat==2?.04:fract(seed*61.)*1.8-.9;
+   float zig=.045*abs(fract(t*5.+seed)-.5)+.028*sin(35.*t+seed*15.)+.009*sin(t*74.);
+   float path=abs(xy.x-start-t*slope-zig);
+   float fade=1.-smoothstep(.05,.21+severity*.63,t);
+   float stroke=(.004+.013*severity)*fade;
+   float aa=clamp(.52*length(fwidth(xy)),.004,.26);
+   float cover=min(1.,stroke/aa)*(1.-smoothstep(max(0.,stroke-aa),stroke+aa,path));
+   c*=1.-.56*cover*fade;
   }
   c*=mix(.72,1.,smoothstep(0.,.78,world.y));
   if(meta.z==1.)c=mix(c,vec3(1.,.405,.035),.23+.77*smoothstep(.78,.93,e));
@@ -352,11 +363,12 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
   int end=log.first(time+.000001f);
   for(int j=maxv(log.first(time-2.25f),end-2400);j<end;j++){
    auto& c=log.cues[j];float age=time-c.time;
+   if(c.type==CRACK)continue; // a seam opening is not a dust emitter
    bool sparks=c.type==SPARK;
    if(!sparks&&(!d.opt.detail.dust||c.kind==3||c.kind==5))continue;
    if(!sparks&&c.type==STRIKE&&c.power<.2f)continue;
    if(age<0||age>(sparks?.46f:2.25f))continue;
-   float strength=c.power*(c.type==CRACK?.42f:c.type==STRIKE?.45f:1.f);
+   float strength=c.power*(c.type==STRIKE?.45f:1.f);
    int amount=sparks?12:2+int(9*strength);
    for(int a=0;a<amount&&count<10000;a++){
     u32 seed=j*2371479u+a*61u;
@@ -365,11 +377,11 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
     float t=age/life,fade=1-t;
     V v={2*rnd(seed+1)-1,2*rnd(seed+2)-.75f,2*rnd(seed+3)-1};
     v=(v+c.normal*.32f)*(sparks?3+4*rnd(seed+4):.25f+1.5f*strength);
-    V p=c.p+v*(sparks?age:age/(1+age*1.6f));
+    V p=c.p+v*(sparks?age:(.075f+.10f*rnd(seed+9)+age/(1+age*1.6f)));
     p.y+=sparks?-4.9f*age*age:.35f*age;
     if(p.y<0&&sparks)continue;
     float size=sparks?.013f+.008f*fade:(.09f+.52f*strength)*(.5f+1.25f*t)*(.68f+.6f*rnd(seed+5));
-    float opacity=sparks?fade:minv(.19f,.032f+.13f*strength)*fade*fade;
+    float opacity=sparks?fade:minv(.11f,.016f+.083f*strength)*fade*fade;
     auto& fx=out[count++];fx={};fx.pose.p=p;fx.half=size;fx.shade=opacity;fx.mode=sparks?-4.f:-3.f;
     fx.nodes[0]=v+V{0,-9.8f*age,0};
     fx.nodes[1]=c.kind==1?V{.8f,.49f,.31f}:c.kind==4||c.kind==7?V{.79f,.95f,1}:V{.84f,.78f,.69f};
@@ -377,7 +389,15 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
   }
   return count;
  }
- void draw(Camera& cam,Pose* pose,const Scene& scene,int selected,int w,int h,MapEditor* edit=nullptr,const NodeShape* cells=nullptr,const ShardWorld* d=nullptr,float time=0,bool hideGrid=false){
+ void draw(Camera& cam,Pose* pose,const Scene& scene,int selected,int w,int h,MapEditor* edit=nullptr,const NodeShape* cells=nullptr,const ShardWorld* d=nullptr,float time=0,bool hideGrid=false,
+           const Flight* flights=nullptr,const Options* settings=nullptr){
+  Instance balls[MAX_SHOTS];int shots=0;
+  if(settings)for(int k=0;k<scene.count;k++){
+   const auto& e=scene.events[k];if(!e.projectile)continue;
+   if(flights&&(!flights[k].count||time<e.delay))continue;
+   V center=flights?flights[k].sample(time,*settings).p:launch(e).p;
+   balls[shots++]={{center,{0,0,0,1}},e.ballRadius(),1,0,8};
+  }
   int n=0;
   for(int i=0;i<scene.n;i++){
    float highlight=selected==i?1.f:0.f;
@@ -393,7 +413,7 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
     for(V p:cells[i].p)all[n++]={{p,{0,0,0,1}},NodeLattice::chip,shade,highlight,tone};
    }else{
     all[n]={pose[i],cells?-1.f:.5f*blockSide,shade,highlight,tone};
-    int mask=d?d->log.exposed(i,time):0;
+    int mask=d?(d->log.exposed(i,time)|(d->log.marks[i].crackFaces<<6)):0;
     all[n].detail={d?d->log.crack(i,time):0.f,float(mask),hideGrid?1.f:0.f,rnd(87*i+19)};
     if(hideGrid){all[n].shade=1;all[n].mode=float(scene.surface[i].kind);if(!cells)all[n].half=.3f;}
     if(cells)for(int j=0;j<8;j++){
@@ -411,13 +431,22 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
     float rough=laws[kind].roughness;u32 seed=a.seed*97;
     auto& obj=all[n++];
     obj={sample.pose,-1.f,.82f+.23f*rnd(seed),selected==a.owner?1.f:0.f,float(kind)};
-    obj.detail={-1,63,0,rnd(seed+1)};
+    obj.detail={0,63,1,rnd(seed+1)};
     for(int u=0;u<8;u++){
      V p={u&1?a.half.x:-a.half.x,u&2?a.half.y:-a.half.y,u&4?a.half.z:-a.half.z};
      // Chip each corner inward within the oriented contact envelope.
      p.x*=1-rough*rnd(seed+3*u+2);
      p.y*=1-rough*rnd(seed+3*u+3);
      p.z*=1-rough*rnd(seed+3*u+4);
+     // Taper one end to create irregular cleavage instead of a grid
+     // of identical miniatures. Stay inside the physical contact hull.
+     int cut=int(rnd(seed+37)*5.999f);
+     if((u&(1<<(cut/2)))==((cut&1)<<(cut/2))){
+      float taper=1-minv(.68f,rough*(.6f+1.3f*rnd(seed+33)));
+      if(cut/2!=0)p.x*=taper;
+      if(cut/2!=1)p.y*=taper;
+      if(cut/2!=2)p.z*=taper;
+     }
      if(kind==4||kind==7)p.z*=.38f+.62f*rnd(seed+31);
      if(a.cornerBit&(1<<u))p=p*.48f;
      obj.nodes[u]=sample.pose.p+rotate(sample.pose.q,p);
@@ -435,16 +464,23 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
     all[n+1+pending++]={{p,{0,0,0,1}},.303f,1.f,(edit->tool==ERASE||edit->overflow)?4.f:3.f,float(edit->inks[k].surface.kind)};
    }
   }
-  glBindVertexArray(vao);glBindBuffer(0x8892,buffer);glBufferData(0x8892,sizeof(Instance)*(n+1+pending),all,0x88e0);
+  glBindVertexArray(vao);glBindBuffer(0x8892,buffer);
+  auto drawBalls=[&](){
+   if(!shots)return;
+   glBufferData(0x8892,sizeof(Instance)*shots,balls,0x88e0);
+   glDrawArraysInstanced(4,0,40*24*6,shots);
+  };
   glEnable(0x0b71);glDisable(0x0be2);glBindFramebuffer(0x8d40,fb);glViewport(0,0,2048,2048);
   glClear(0x100);glUseProgram(shadow);glUniform1i(glGetUniformLocation(shadow,"pass"),1);
+  drawBalls();
+  glBufferData(0x8892,sizeof(Instance)*(n+1+pending),all,0x88e0);
   glDrawArraysInstanced(4,0,36,n);
   glBindFramebuffer(0x8d40,0);glViewport(0,0,w,h);
   glClearColor(.675f,.801f,.924f,1);glClear(0x4100);glDisable(0xb71);glUseProgram(sky);glDrawArrays(4,0,3);glEnable(0xb71);glUseProgram(main);
   glBindTexture(3553,depth);vec(main,"eye",cam.p,cam.xoff);vec(main,"forward",cam.d,0);
   vec(main,"rightAxis",cam.r,2.f*cam.focal*h/w);vec(main,"upAxis",cam.u,2.f*cam.focal);
   V shift=lattice(scene.phase);vec(main,"workspace",{shift.x,shift.z,0},edit?1.f:0.f);
-  glDrawArraysInstanced(4,0,36,n+1);
+  glDrawArraysInstanced(4,0,36,n+1);drawBalls();
   if(d){
    int particles=effects(all+n+1,*d,time);
    if(particles){

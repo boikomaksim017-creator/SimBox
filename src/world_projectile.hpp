@@ -1,0 +1,112 @@
+#pragma once
+#include "base.hpp"
+
+// Free flight has a closed form under gravity and linear drag. Record the
+// changes of velocity at contact, independently of the scene snapshot rate.
+struct FlightPoint {
+ V p,v;double time;bool resting;
+ FlightPoint at(double t,const Options& settings)const{
+  if(resting||t<=time)return {p,v,t,resting};
+  double h=t-time,k=settings.drag;
+  double decay=k*h>.00001?exp(-k*h):1.-k*h+.5*k*k*h*h;
+  double length=k*h>.00001?(1.-decay)/k:h*(1.-.5*k*h);
+  double fall=k*h>.00001?(h-length)/k:.5*h*h;
+  V g={0,-settings.gravity,0};
+  return {p+v*float(length)+g*float(fall),v*float(decay)+g*float(length),t,false};
+ }
+};
+struct Flight {
+ // Only impulse times need keys. Impacts at 0.01x can still be inspected
+ // between two cache frames. A bounded tape guards pathological contact.
+ static constexpr int limit=12002;
+ FlightPoint keys[limit];
+ int count,first,ground;
+ void reset(){count=0;first=ground=-1;}
+ void record(FlightPoint point,bool floor=false){
+  if(count==limit-1){point.resting=true;point.v={};}
+  if(count>0&&!floor&&first<0)first=count;
+  if(floor&&ground<0)ground=count;
+  keys[count++]=point;
+ }
+ FlightPoint sample(double t,const Options& options)const{
+  int a=0,b=count;
+  while(a+1<b){int mid=(a+b)/2;if(keys[mid].time>t)b=mid;else a=mid;}
+  return keys[a].at(t,options);
+ }
+ int impactKey()const{return first>=0?first:ground;}
+};
+inline FlightPoint launch(const Event& e){
+ V p=e.p;p.y=maxv(p.y,e.ballRadius()+.004f);
+ return {p,e.dir*e.speed,e.delay,false};
+}
+
+// Sweep a sphere over the actual surface triangles, including rounded
+// edge and corner contacts. Coordinates use the target's translating frame.
+struct BallHit {
+ float fraction=2,depth=0;
+ int id=-1,fragment=-1,chip=-1;
+ V normal={},point={};
+};
+struct BallSweep {
+ V origin,travel,translation;
+ float radius;
+ int id,fragment,chip;
+ BallHit* best;
+ bool near(V center,float bound)const{
+  V to=center-origin;
+  float u=clamp(dot(to,travel)/maxv(1.e-12f,dot(travel,travel)),0.f,1.f);
+  V d=to-travel*u;return dot(d,d)<=(radius+bound)*(radius+bound);
+ }
+ void accept(float t,V surface){
+  if(t<0||t>1||t>=best->fraction)return;
+  V d=origin+travel*t-surface;float distance=len(d);
+  if(distance<1.e-7f)return;
+  V n=d*(1/distance);
+  if(dot(n,travel)>=-1.e-8f&&distance>radius-.0001f)return;
+  *best={t,maxv(0.f,radius-distance),id,fragment,chip,n,surface+translation*t};
+ }
+ // Earliest root for the distance to a point or an infinite line.
+ float crossing(V d,V v)const{
+  float a=dot(v,v),b=dot(v,d),c=dot(d,d)-radius*radius;
+  if(c<=0)return 0;
+  if(a<1.e-14f||b>=0)return 2;
+  float disc=b*b-a*c;if(disc<0)return 2;
+  return c/(-b+root(disc));
+ }
+ void edge(V a,V b){
+  V d=origin-a,u=b-a;float size=dot(u,u);
+  if(size<1.e-10f)return;
+  V normalD=d-u*(dot(d,u)/size),normalV=travel-u*(dot(travel,u)/size);
+  float t=crossing(normalD,normalV);
+  if(t>1||t>=best->fraction)return;
+  float f=dot(d+travel*t,u)/size;
+  if(f>=0&&f<=1)accept(t,a+u*f);
+ }
+ void triangle(V a,V b,V c,V center){
+  V n=unit(cross(b-a,c-a));if(dot(n,a-center)<0)n=n*(-1);
+  float distance=dot(origin-a,n),speed=dot(travel,n);
+  if(distance<0||(speed>=0&&distance>=radius))return;
+  float t=distance<=radius?0:(radius-distance)/speed;
+  if(t<0||t>1||t>=best->fraction)return;
+  V p=origin+travel*t-n*(distance+t*speed);
+  float x=dot(n,cross(b-a,p-a)),y=dot(n,cross(c-b,p-b)),z=dot(n,cross(a-c,p-c));
+  if(minv(x,minv(y,z))>=-1.e-7f||maxv(x,maxv(y,z))<=1.e-7f)accept(t,p);
+ }
+ void surface(const V* p,V center){
+  for(int axis=0;axis<3;axis++)for(int side=0;side<2;side++){
+   int u=1<<((axis+2)%3),v=1<<((axis+1)%3),a=side?(1<<axis):u;
+   triangle(p[a],p[a^u],p[a^u^v],center);
+   triangle(p[a],p[a^u^v],p[a^v],center);
+   edge(p[a],p[a^u^v]);
+  }
+  for(int j=0;j<8;j++){
+   accept(crossing(origin-p[j],travel),p[j]);
+   for(int k=1;k<=4;k<<=1)if(!(j&k))edge(p[j],p[j^k]);
+  }
+ }
+ void box(V center,Q q,V half){
+  if(!near(center,len(half)))return;
+  V p[8];for(int j=0;j<8;j++)p[j]=center+rotate(q,{j&1?half.x:-half.x,j&2?half.y:-half.y,j&4?half.z:-half.z});
+  surface(p,center);
+ }
+};

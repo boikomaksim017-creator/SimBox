@@ -55,14 +55,14 @@ struct ImpactCue {float time;V p,normal;float power;int kind,type;};
 struct FractureLog {
  static constexpr int capacity=65536;
  ImpactCue cues[capacity];int count,dropped;
- struct Marks {float cracks[4],face[6],nextSound;};
+ struct Marks {float cracks[4],face[6],nextSound;int crackFaces;};
  Marks marks[MAX_N];
  void reset(int n){
   count=dropped=0;
   for(int i=0;i<n;i++){
    for(float& t:marks[i].cracks)t=1000;
    for(float& t:marks[i].face)t=1000;
-   marks[i].nextSound=0;
+   marks[i].nextSound=0;marks[i].crackFaces=0;
   }
  }
  int first(float time)const{
@@ -74,8 +74,15 @@ struct FractureLog {
   if(count==capacity){dropped++;return;}
   cues[count++]={t,p,normal,clamp(power,.03f,1.f),kind,type};
  }
- void mark(int i,float t,V p,int kind,float level){
-  if(level<.12f)return;
+ void mark(int i,float t,V p,int kind,float level,int x,int y){
+  if(level<.30f||x<0)return;
+  // Limit a surface mark to the faces intersected by the damaged strut.
+  if(!marks[i].crackFaces){
+   for(int a=0;a<3;a++)if(!((x^y)&(1<<a)))
+    marks[i].crackFaces|=1<<(2*a+1-((x>>a)&1));
+   // An internal diagonal terminates at the corner, not on all six faces.
+   if(!marks[i].crackFaces)marks[i].crackFaces=1<<(5-(x>>2));
+  }
   int k=clamp(int(4*level),0,3);
   if(marks[i].cracks[k]>t){
    if(marks[i].cracks[0]>t)add(t,p,{0,1,0},level,kind,CRACK);
@@ -107,7 +114,7 @@ inline Q deltaSpin(Q q,V omega,float dt){
 struct ShardWorld {
  struct Fragment {
   Pose pose;V v,spin,axis[3],half;
-  float mass,radius,peak,wear,age,slideWork;
+  float mass,radius,peak,wear,age,slideWork,residual;
   int seed,cornerBit,wornCorner;
   int owner,level,next;bool dead;
   float extent(V d)const{return ab(dot(d,axis[0]))*half.x+ab(dot(d,axis[1]))*half.y+ab(dot(d,axis[2]))*half.z;}
@@ -132,11 +139,11 @@ struct ShardWorld {
   void kick(V r,V impulse){v+=impulse*(1/mass);spin+=invI(cross(r,impulse));}
  } parts[maxPieces];
  struct Cell {
-  float risk,peak,slide,wear,shock,damage,local[8];bool refined,retired;
+  float risk,peak,slide,wear,shock,damage,local[8];bool refined,retired,coarse;int leaves;
   V sum;
  } cells[MAX_N];
  int used,live,hot,splits,secondary,chips,refined,blocked,deepest,wearBreaks,heads[BUCKETS];
- int substep;float time;
+ int substep,quota;float time;
  bool enabled,scanning;
  Options opt;const Scene* scene;
  ShardTrack track;FractureLog log;
@@ -150,6 +157,10 @@ struct ShardWorld {
    auto& c=cells[i];float risk=retain?c.risk:0;c={};c.risk=risk;
    if(risk>.74f){hot++;c.refined=true;refined++;}
   }
+  // Share the leaf budget across predicted damage sites. Without a survey
+  // reserve room for multiple sites even if the first impact is extreme.
+  int sites=minv(src.n,maxv(hot,1+int(root(float(src.n)))));
+  quota=maxv(8,settings.detail.limit/maxv(sites,1));
  }
  int capture(){
   int count=0;
@@ -176,8 +187,9 @@ struct ShardWorld {
  bool room(int cost)const{return live+cost<=opt.detail.limit&&used+cost+1<=maxPieces;}
  // Eight equal-volume children inherit the velocity field about the parent's
  // centre of mass. Grain runs along X: long splinters use one X slab.
- void split(Fragment parent,float energy,const V* nodal=nullptr,float release=0){
+ void splitLayer(Fragment parent,float energy,const V* nodal,float release){
   int i=parent.owner,kind=scene->surface[i].kind,start=used;
+  cells[i].leaves+=parent.level?7:8;
   if(parent.level){live--;splits++;}
   deepest=maxv(deepest,parent.level+1);
   bool fibres=kind==2&&!parent.level;
@@ -206,13 +218,21 @@ struct ShardWorld {
   }
   for(int a=start;a<start+8;a++){
    auto& f=parts[a];f.v+=parent.v-mean;
-   // Refine highly strained octants first in the dynamic fracture zone.
-   float local=(nodal?cells[i].local[a]:0);
-   float residual=energy*.57f+minv(1.f,local)*.45f;
-   if(f.level>=opt.detail.levels())continue;
-   if(opt.detail.adaptive&&residual<1.05f+.48f*rnd(a*117+29))continue;
-   if(!room(7)){blocked++;continue;}
-   f.dead=true;split(f,residual);
+   float local=nodal?cells[i].local[a-start]:0.f;
+   f.residual=energy*.57f+minv(1.f,local)*.45f;
+  }
+ }
+ void split(Fragment parent,float energy,const V* nodal=nullptr,float release=0){
+  int start=used;
+  splitLayer(parent,energy,nodal,release);
+  // Appending children to the end of the range makes this breadth-first.
+  // Never consume the entire scene budget on the first corner encountered.
+  for(int a=start;a<used;a++){
+   auto& f=parts[a];if(f.level>=opt.detail.levels())continue;
+   if(opt.detail.adaptive&&f.residual<1.05f+.48f*rnd(a*117+29))continue;
+   if(!room(7)){blocked++;break;}
+   if(cells[f.owner].leaves+7>quota)break;
+   f.dead=true;splitLayer(f,f.residual,nullptr,0);
   }
  }
  bool retire(int i,NodeShape& s,const V* velocities,float load,float impact=0){
@@ -242,7 +262,8 @@ struct ShardWorld {
  // fails. Allocate two new IDs: seeking backwards restores the old surface.
  void spall(Fragment& a){
   int delta=minv(2,opt.detail.levels()-a.level);
-  if(delta<=0||!room(1))return;
+  if(delta<=0||!room(1)||cells[a.owner].leaves>=quota)return;
+  cells[a.owner].leaves++;
   float scale=1.f/(1<<delta),fraction=scale*scale*scale;
   auto& core=parts[used++];auto& flake=parts[used++];
   core=flake=a;a.dead=true;live++;chips++;
@@ -432,6 +453,7 @@ struct ShardWorld {
     continue;
    }
    if(!room(7)){if(load>=1.f)blocked++;continue;}
+   if(cells[a.owner].leaves+7>quota)continue;
    if(a.wear>=1)wearBreaks++;
    secondary++;
    a.dead=true;split(a,load,nullptr,release);event(a.owner,a.pose.p,{0,1,0},load*.34f,CRUSH);

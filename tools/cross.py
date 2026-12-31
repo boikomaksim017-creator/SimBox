@@ -8,7 +8,7 @@ imports={
  'USER32': 'CreateWindowExA DefWindowProcA DispatchMessageA GetClientRect GetDC LoadCursorA MessageBoxA PeekMessageA RegisterClassA ReleaseCapture SetCapture SetProcessDPIAware ShowWindow TranslateMessage',
  'GDI32': 'ChoosePixelFormat SetPixelFormat SwapBuffers',
  'OPENGL32':'wglCreateContext wglGetProcAddress wglMakeCurrent',
- 'msvcrt': 'acos cos floor free malloc memcpy memset pow sin _snprintf sqrt'
+ 'msvcrt': 'acos cos exp floor free malloc memcpy memset pow sin _snprintf sqrt'
 }
 with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
  def run(*cmd):subprocess.run(cmd,cwd=tmp,check=True)
