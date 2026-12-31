@@ -71,7 +71,7 @@ m.turns=1;
  assert(file.read());file.data.blocks[1].paint.kg=300;assert(!file.verify(file.size()));
  assert(file.read());file.data.blocks[1].paint.surface.kind=100;
  file.data.checksum=file.checksum();assert(!file.verify(file.size()));
- // Exercise all six previous disk layouts including a shot and a C4.
+ // Exercise previous disk layouts including a shot and a C4.
  assert(file.read());s.events[s.count++]={{2,2,7},{0,0,-1},0,5,.25f,18,44,1,.84f};
  assert(file.encode(s,opt)&&file.write()&&file.read());file.unpack(loaded,playback);
  assert(loaded.events[1].diameter==.84f);
@@ -85,6 +85,24 @@ m.turns=1;
  assert(playback.adaptive()&&playback.impact.byDensity&&playback.impact.target()==9600);
  file.data.impact.profile=5;file.data.checksum=file.checksum();assert(!file.verify(file.size()));
  file.data.impact={1,4,0,1};file.data.checksum=file.checksum();assert(!file.verify(file.size()));
+ // The v8 header ended immediately before the new millimetre field.
+ assert(file.encode(s,opt));
+ {
+  auto* raw=(byte*)&file.data;u32 bytes=file.size()-4;
+  for(u32 j=MapFile::header-4;j<bytes;j++)raw[j]=raw[j+4];
+  file.data.version=8;file.data.checksum=2166136261u;
+  for(u32 j=12;j<bytes;j++)file.data.checksum=(file.data.checksum^raw[j])*16777619u;
+  FILE* out=fopen("SimBox-Map-99.sbx","wb");assert(out&&fwrite(raw,1,bytes,out)==bytes);assert(!fclose(out));
+  assert(file.read());file.unpack(loaded,playback);
+  assert(!playback.local()&&playback.adaptive()&&playback.spatialMM==40&&loaded.n==s.n);
+  for(int j=0;j<s.n;j++)assert(samePaint(loaded.paint(j),s.paint(j)));
+ }
+ Options detailed=opt;detailed.spatialMM=27;detailed.impact.enabled=2;
+ assert(file.encode(s,detailed)&&file.data.version==9&&file.write()&&file.read());
+ file.unpack(loaded,playback);
+ assert(playback.local()&&playback.spatialMM==27&&playback.impact.customHz==9600);
+ file.data.spatialMM=0;file.data.checksum=file.checksum();assert(!file.verify(file.size()));
+ file.data.spatialMM=40;file.data.impact.enabled=3;file.data.checksum=file.checksum();assert(!file.verify(file.size()));
  for(int version=1;version<=7;version++){
   assert(file.encode(s,opt));
   u32 at=version==1?68:version==2?76:version>=5?128:120,stride=version<4?48:version==4?52:56,record=version>=5?40:36;

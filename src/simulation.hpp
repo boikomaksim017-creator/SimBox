@@ -1,7 +1,7 @@
 #pragma once
 #include "compute.hpp"
 #include "world_nodes.hpp"
-#include "world_adaptive.hpp"
+#include "world_local.hpp"
 // Playback tracks only the heaviest coherent assembly. Cache the measured
 // centres with the poses so scrubbing never consults the final physics state.
 struct MassFrame {
@@ -133,6 +133,7 @@ struct Piece {
 };
 struct Simulation {
  Flight flights[MAX_SHOTS];
+ LocalTrace local;
  Options opt;Scene scene;Compute compute;Cache cache;
  int n,tick,moving,grid[BUCKETS+MAX_N],pieceCount;
  Masonry structure;NodeLattice lattice;
@@ -190,7 +191,7 @@ struct Simulation {
   if(!scene.limits.valid()||n>scene.limits.blocks||!scene.recipes.valid())return fail("Проверьте лимиты и материалы");
   if(!scene.dims.valid())return fail("Проверьте размер детали и шаг сетки");
   if(!opts.air.valid()||!(opts.drag>=0&&opts.drag<=3))return fail("Проверьте настройки среды");
-  if(!opts.impact.valid()||(!opts.nodes&&opts.impact.enabled))return fail("Проверьте параметры Узлов+");
+  if(!opts.validSpace()||!opts.impact.valid()||(!opts.nodes&&opts.impact.enabled))return fail("Проверьте параметры Узлов+");
   opt=src.inWorld(opts);
   for(int k=0;k<scene.count;k++){
    auto& e=scene.events[k];
@@ -219,7 +220,7 @@ struct Simulation {
   return resetStage(false);
  }
  bool resetStage(bool retain){
-  for(auto& path:flights)path.reset();
+  local.reset();for(auto& path:flights)path.reset();
   moving=tick=0;memset(fired,0,sizeof(fired));memset(damage,0,sizeof(damage));
   pieceCount=linksLost=0;awake=false;recheck=true;
   for(int i=0;i<n;i++){V p=scene.center(i);body[i]={};body[i].form=scene.form[i];body[i].kg=scene.kg[i];
@@ -239,6 +240,7 @@ struct Simulation {
   }
   previous=heaviest();
   if(!scanning&&((opt.fine()&&!lattice.debris.save())||!cache.put(now,previous,opt.nodes?lattice.shape:nullptr)))return fail("Ошибка записи кэша");
+  if(opt.local()&&!scanning&&!trial)local.snapshot(0,flights,lattice,structure);
   busy=true;
   return true;
  }
@@ -358,7 +360,7 @@ struct Simulation {
    impact(e,e.p);fired[k]=true;
   }
  }
- BallHit sweepBall(V p,V displacement,float h,float r){
+ BallHit sweepBall(V p,V displacement,float h,float r,const int* resolved=nullptr,int count=0){
   BallHit hit;
   if(displacement.y<0&&p.y+displacement.y<=r+.004f){
    float t=clamp((r+.004f-p.y)/displacement.y,0.f,1.f);
@@ -380,14 +382,66 @@ struct Simulation {
   }
   if(opt.nodes)for(int j=0;j<lattice.debris.used;j++){
    auto& f=lattice.debris.parts[j];if(f.dead)continue;
+   bool skip=false;
+   for(int a=0;a<count;a++)if(resolved[a]==j){skip=true;break;}
+   if(skip)continue;
    BallSweep sweep{p,displacement-f.v*h,f.v*h,r,f.owner,j,-1,&hit};
    sweep.box(f.pose.p,f.pose.q,f.half);
   }
   return hit;
  }
+ // Subdivision is committed only on an accepted interval. Replay birth,
+ // death and lattice release all use its right endpoint.
+ BallHit refine(BallHit hit){
+  auto& d=lattice.debris;int i=hit.id,start=d.used;
+  double before=0;V momentum={};
+  if(hit.fragment<0){
+   auto& cell=lattice.shape[i];auto& b=lattice.state[i];
+   for(V v:b.v){momentum+=v*(scene.kg[i]/8);before+=scene.kg[i]*dot(v,v)/16.;}
+   int broken=0;for(int k=0;k<28;k++)if(cell.broken&(1u<<k))broken++;
+   d.retire(i,cell,b.v,1,0,true);
+   lattice.releaseCell(i,structure,broken);
+  }else{
+   auto& f=d.parts[hit.fragment];before=f.kinetic();momentum=f.v*f.mass;
+   d.cells[i].localCut=true;
+   f.retireAt(d.substep);d.splitLayer(f,0,nullptr,0);
+  }
+  // Descend only into the child at the actual contact. The other
+  // seven retain their mass, velocity and colliders in the shard world.
+  double after=0;float best=1.e30f;V point=hit.point;
+  for(int j=start;j<d.used;j++){
+   auto& f=d.parts[j];momentum=momentum-f.v*f.mass;after+=f.kinetic();
+   V delta=point-f.pose.p,q=f.pose.p;
+   float h[]={f.half.x,f.half.y,f.half.z};
+   for(int a=0;a<3;a++)q+=f.axis[a]*clamp(dot(delta,f.axis[a]),-h[a],h[a]);
+   float r=dot(q-point,q-point);
+   if(r<best){best=r;hit.fragment=j;hit.point=q;}
+  }
+  double loss=maxv(0.,before-after);
+  d.energy.deform+=loss;
+  local.check(momentum,before-after-loss,opt.unitScale);
+  auto h=d.parts[start].half;
+  float mm=2000*maxv(h.x,maxv(h.y,h.z))*opt.unitScale;
+  if(!local.cuts||mm<local.smallest)local.smallest=mm;
+  ++local.cuts;
+  return hit;
+ }
+ // Read-only sweeps choose the time step before any child or event
+ // exists. Rolling back velocities alone cannot undo a split.
+ bool incoming(double begin,double end){
+  for(int k=0;k<scene.count;k++){
+   auto& e=scene.events[k];if(!e.projectile||end<e.delay)continue;
+   auto& path=flights[k];
+   auto key=path.count?path.keys[path.count-1]:launch(e);
+   if(key.resting)continue;
+   auto a=key.at(maxv(begin,double(e.delay)),opt),b=key.at(end,opt);
+   if(sweepBall(a.p,b.p-a.p,float(end-a.time),e.ballRadius()).fraction<=1)return true;
+  }
+  return false;
+ }
  // Resolve the impulse at the actual patch. The ball loses exactly the
  // momentum applied to the support, loose body, fragment or nodal face.
- void ballResponse(const Event& e,FlightPoint& ball,BallHit hit){
+ void ballResponse(const Event& e,FlightPoint& ball,BallHit& hit,bool child=false){
   V nrm=hit.normal;int id=hit.id;
   Surface mat=id<0?palette[0].paint.surface:scene.surface[id];
   float inv=0;V at={},arm={};float weight[8]={};
@@ -417,7 +471,16 @@ struct Simulation {
    inv=a.pinned?0:(1.f+(a.form?spinMass(&a,axis3(torque)):dot(torque,torque)*Joint::invInertia))/a.kg;
   }
   V relative=ball.v-at;float approach=-dot(relative,nrm);
-  ball.p=hit.point+nrm*(e.ballRadius()+.00015f);
+  if(!child){
+   ball.p=hit.point+nrm*(e.ballRadius()+.00015f);
+   if(opt.local()&&hit.fragment>=0&&hit.depth>0){
+    // Position correction is shared by inverse mass. A speck of debris
+    // must not rewind the entire trajectory of a massive ball.
+    auto& f=shards.parts[hit.fragment];
+    V push=nrm*(hit.depth*e.mass/(e.mass+f.mass));
+    ball.p=ball.p-push;f.pose.p=f.pose.p-push;
+   }
+  }
   if(approach<=0)return;
   if(e.material||e.ball.contact){
    auto ballSurface=e.material?palette[e.material-1].paint.surface:Surface{0,0,1,e.ball.friction,e.ball.restitution};
@@ -428,15 +491,58 @@ struct Simulation {
   float mobility=1/e.mass+inv,j=approach*(1+bounce)/mobility;
   V tangent=relative+nrm*approach;
   V impulse=nrm*j-tangent*minv(1/mobility,opt.friction*mat.friction*j/maxv(1.e-6f,len(tangent)));
+  bool spatial=opt.local()&&!scanning&&id>=0;
+  LocalWork layer={};
+  if(spatial){
+   layer.evaluate(shards,hit,approach,mobility,opt.unitScale);
+   if(layer.cut){
+    // Solve J*u - J^2*(1/m + K)/2 = work, using the smaller root.
+    j=2*layer.cost/(approach+root(maxv(0.f,approach*approach-2*mobility*layer.cost)));
+    impulse=nrm*j;
+   }else if(layer.plastic>0){
+    j=approach*(1+bounce*(1-layer.plastic))/mobility;
+    impulse=nrm*j-tangent*minv(1/mobility,opt.friction*mat.friction*j/maxv(1.e-6f,len(tangent)));
+   }
+  }
+  if(spatial&&!layer.cut&&hit.fragment>=0){
+   // A tangential impulse on a corner changes normal speed through
+   // rotation. Keep the requested separation speed after friction.
+   auto& f=shards.parts[hit.fragment];V slide=impulse-nrm*j;
+   float coupling=dot(cross(arm,nrm),f.invI(cross(arm,slide)))/mobility;
+   float mu=opt.friction*mat.friction;
+   float divisor=len(slide)+mu*coupling;
+   float scale=divisor>0?minv(1.f,mu*j/divisor):1.f;
+   j-=coupling*scale;impulse=nrm*j+slide*scale;
+  }
+  V oldVelocity=ball.v,oldTarget={};double before=0,work=0;
+  if(spatial){
+   if(hit.fragment>=0){
+    auto& f=shards.parts[hit.fragment];before=f.kinetic();oldTarget=f.v;
+   }else for(V v:lattice.state[id].v){before+=scene.kg[id]*dot(v,v)/16.;oldTarget+=v*.125f;}
+  }
   if(opt.adaptive()){
-   // Use actual impulse work, including tangential impulse and fragment
-   // rotation. A moving target may transfer energy back to the ball.
-   double work=dot(relative,impulse);
+   // With anisotropic inertia, a tangential impulse using normal
+   // mobility can overshoot. Bound its work before applying either side.
+   double linear=dot(relative,impulse),quadratic=.5*mobility*dot(impulse,impulse);
    if(hit.fragment>=0){
     auto& f=shards.parts[hit.fragment];V torque=cross(arm,impulse);
-    work+=.5*((1/e.mass+1/f.mass)*dot(impulse,impulse)+dot(torque,f.invI(torque)));
-   }else work+=.5*mobility*dot(impulse,impulse);
-   shards.energy.contacts-=work;
+    quadratic=.5*((1/e.mass+1/f.mass)*dot(impulse,impulse)+dot(torque,f.invI(torque)));
+   }
+   if(spatial&&linear+quadratic>0&&quadratic>0){
+    float factor=clamp(float(-linear/quadratic)*.99f,0.f,1.f);
+    j*=factor;impulse=impulse*factor;linear*=factor;quadratic*=factor*factor;
+   }
+   work=linear+quadratic;
+   if(spatial){
+    auto& cell=shards.cells[id];auto& ledger=shards.energy;
+    float& damage=hit.fragment<0?cell.compaction:shards.parts[hit.fragment].compaction;
+    double irreversible=maxv(0.,-work)*(layer.cut?1.f:layer.plastic);
+    if(!layer.cut)damage=minv(.98f,damage+float(irreversible/maxv(layer.strength,1.e-12f)));
+    double surface=layer.cut?irreversible*(.33-.22*layer.flow):0;
+    double deform=(irreversible-surface)*(.18+.64*layer.flow);
+    ledger.surfaces+=surface;ledger.deform+=deform;ledger.crush+=irreversible-surface-deform;
+    ledger.contacts+=-work-irreversible;
+   }else shards.energy.contacts-=work;
   }
   ball.v+=impulse*(1/e.mass);
   if(id<0){
@@ -464,6 +570,27 @@ struct Simulation {
    }
    awake=true;
   }
+  if(spatial){
+   V dp=(ball.v-oldVelocity)*e.mass;
+   double after=0;
+   if(hit.fragment>=0){
+    auto& f=shards.parts[hit.fragment];after=f.kinetic();dp+=(f.v-oldTarget)*f.mass;
+   }else{
+    auto& b=lattice.state[id];
+    for(int k=0;k<8;k++){
+     after+=scene.kg[id]*dot(b.v[k],b.v[k])/16.;
+     dp+=(b.v[k]-oldTarget)*(scene.kg[id]/8);
+     if(!b.inv[k])dp=dp-impulse*weight[k]; // reaction of fixed corners
+    }
+   }
+   double change=.5*e.mass*dot(ball.v-oldVelocity,ball.v+oldVelocity);
+   local.check(dp,after-before+change-work,opt.unitScale);
+   if(layer.cut){
+    hit=refine(hit);
+    ballResponse(e,ball,hit,true);
+    return;
+   }
+  }
   if(opt.nodes&&approach>1.f)shards.event(id,hit.point,nrm,approach*.04f,mat.kind==3?SPARK:STRIKE);
  }
  void fly(int slice,int slices,int frequency,FlightTrial* journal=nullptr){
@@ -474,19 +601,35 @@ struct Simulation {
    auto& track=flights[k];
    if(!track.count){track.record(launch(e));fired[k]=true;}
    double time=maxv(beginTime,double(e.delay));
-   for(int retry=0;retry<FlightTrial::attempts&&time<endTime;retry++){
+   constexpr int manifold=48;
+   int resolved[manifold],contacts=0;
+   int attempts=opt.local()&&!scanning?manifold:FlightTrial::attempts;
+   for(int retry=0;retry<attempts&&time<endTime;retry++){
     FlightPoint key=track.keys[track.count-1];if(key.resting)break;
     auto a=key.at(time,opt),b=key.at(endTime,opt);
-    auto hit=sweepBall(a.p,b.p-a.p,float(endTime-time),e.ballRadius());
+    auto hit=sweepBall(a.p,b.p-a.p,float(endTime-time),e.ballRadius(),resolved,contacts);
     if(hit.fraction>1)break;
     time+=(endTime-time)*hit.fraction;
     auto point=key.at(time,opt);
     if(journal)journal->touch(lattice,hit,point.v);
+    if(opt.local()&&!scanning)local.contact(k,track,hit,scene,opt.unitScale);
     ballResponse(e,point,hit);
     // Remaining flight into the contact plane is not free space.
     // Wait for the lattice/rigid solver to move the obstruction. The
     // retry limit must never mean "integrate the rest without CCD".
-    bool hold=retry+1==FlightTrial::attempts||dot(point.v,hit.normal)<-1.e-5f;
+    // A separating *relative* speed already clears a moving chip.
+    // Continue sweeping the remaining interval for the next obstacle.
+    float closing=dot(point.v,hit.normal);
+    if(opt.local()&&hit.fragment>=0){
+     auto& f=lattice.debris.parts[hit.fragment];
+     // Resolve a dynamic pair once in this forward sweep. The other
+     // children, further layers and all subsequent steps remain active.
+     V patch=f.v+cross(f.spin,hit.point-f.pose.p);
+     closing-=dot(patch,hit.normal);
+     if(closing<=.001f&&closing>=-.001f)closing=0;
+     if(closing>=0)resolved[contacts++]=hit.fragment;
+    }
+    bool hold=retry+1==attempts||closing<-.00001f;
     if(hold)point.resume=endTime;
     if(hit.id>=0&&track.first<0)track.contact=hit.point;
     track.record(point,hit.id<0);
@@ -615,11 +758,28 @@ struct Simulation {
  }
  // One interval on the integer replay clock. A rejected trial cannot
  // duplicate shots, audio, damage, charge events or energy accounting.
- int adaptiveFlight(int offset,int span,int ticks,int frequency){
+ int adaptiveFlight(int offset,int span,int ticks,int frequency,int sampleOffset=0){
   auto& d=lattice.debris;
   int units=span;
   float required=lattice.requiredHz();
   while(units>1&&(offset%units||required>frequency*(ticks/units)))units/=2;
+  if(opt.local()&&!scanning){
+   double begin=(tick+double(offset)/ticks)/frequency;
+   while(units>1&&incoming(begin,begin+double(units)/(frequency*ticks))){
+    d.energy.retries++;units/=2;
+   }
+   int slices=ticks/units,rate=frequency*slices;
+   lattice.setRate(rate);
+   // A non-aligned snapshot sees the last accepted topology. Do not
+   // expose the next interval's fracture work before its release.
+   if(sampleOffset>0&&sampleOffset<units*opt.rate)
+    local.snapshot(double(cache.frames)/opt.rate,flights,lattice,structure);
+   d.substep+=units;d.time=float(d.substep)/opt.clockHz();
+   fly(offset/units,slices,frequency);
+   d.substep-=units;d.time=float(d.substep)/opt.clockHz();
+   d.energy.steps++;d.energy.peakHz=maxv(d.energy.peakHz,rate);
+   return units;
+  }
   for(;;){
    int slices=ticks/units,rate=frequency*slices;
    FlightTrial journal;
@@ -670,17 +830,23 @@ struct Simulation {
    int ticks=lattice.options.slices()*span;
    int sampleTime=save?(cache.frames*frequency-tick*opt.rate)*ticks:0;
    for(int s=0;s<ticks;){
-    int units=1;
+    int units=1,prior=0;
+    int offset=sampleTime-s*opt.rate;
+    bool preserve=opt.local()&&offset>0&&offset<span*opt.rate;
+    if(preserve){
+     memcpy(lattice.previous,lattice.shape,n*sizeof(NodeShape));
+     prior=lattice.debris.capture();
+    }
     if(opt.adaptive()){
-     units=adaptiveFlight(s,span,ticks,frequency);
+     units=adaptiveFlight(s,span,ticks,frequency,offset);
+     if(local.invalid)return fail("Ошибка баланса при контакте");
      for(int k=0;k<scene.count;k++)if(flights[k].count==Flight::limit)
       return fail("Запись снаряда заполнена. Сократите длительность или частоту");
     }
     else fly(s,ticks,frequency);
-    int offset=sampleTime-s*opt.rate,interval=units*opt.rate;
+    int interval=units*opt.rate;
     bool record=offset>0&&offset<=interval;
-    int prior=0;
-    if(record&&offset<interval){
+    if(record&&offset<interval&&!preserve){
      memcpy(lattice.previous,lattice.shape,n*sizeof(NodeShape));
      if(opt.fine())prior=lattice.debris.capture();
     }
@@ -690,6 +856,7 @@ struct Simulation {
       cache.release[i]={double(lattice.debris.substep)/(frequency*ticks),lattice.shape[i]};
     }
     if(record){
+     if(opt.local()&&offset==interval)local.snapshot(double(cache.frames)/opt.rate,flights,lattice,structure);
      float fraction=float(offset)/interval;
      for(int i=0;i<n;i++)lattice.snap[i]=offset==interval?lattice.shape[i]:interpolate(lattice.previous[i],lattice.shape[i],fraction);
      if(opt.fine()&&!lattice.debris.save(prior,fraction))return fail("Ошибка записи осколков. Проверьте диск");

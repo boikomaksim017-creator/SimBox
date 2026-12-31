@@ -76,5 +76,5 @@ int main(){
  custom.ball.friction=custom.ball.restitution=0;
  world.ballResponse(custom,low,floor);
  assert(high.v.y>low.v.y&&ab(high.v.x)<ab(low.v.x));
- printf("Scale: SI flight, 8 densities, shape sweeps, material bounce and SBX v8 PASS\n");
+ printf("Scale: SI flight, 8 densities, shape sweeps, material bounce and SBX v9 PASS\n");
 }

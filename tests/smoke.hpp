@@ -627,14 +627,14 @@ static int smokeTest(){
  lab.events[0]={{0,2.1f,5},{0,0,-1},0,0,.2f,0,200,1,1,4};lab.count=1;
  app.edit();app.cam.yaw=.36f;app.cam.tilt=-.1f;app.cam.basis();
  app.cam.p=V{0,1.8f,0}-app.cam.d*5.f;
- click(1360,188);frame();
+ click(1295,188);frame();
  if(!app.options.adaptive()||!app.showImpact||app.options.video||app.options.device)return 183;
  click(1160,328);click(1355,545);frame();
  if(app.options.impact.profile!=2||!app.options.impact.byDensity)return 184;
  shot("adaptive-settings");
  click(1355,218);if(app.showImpact)return 185;
  click(1250,188);if(!app.options.nodes||app.options.adaptive())return 186;
- click(1360,188);if(app.options.clockHz()!=3840)return 187;
+ click(1295,188);if(app.options.clockHz()!=3840)return 187;
  if(!app.file.encode(lab,app.options))return 188;
  if(getenv("SIMBOX_PACKAGE_EXAMPLES")){
   const char* name="Impact-Steel.sbx";
@@ -699,6 +699,45 @@ static int smokeTest(){
  key(27);app.load(0);key('B');key('P');click(672,555);click(915,657);
  if(ab(lab.kg[0]-densities[0]*volume(BLOCK,blockSide))>.001f)return 209;
  key('Z');if(lab.kg[0]!=48)return 210;
+ // A five-layer concrete target at the original 592 mm block scale.
+ key(27);app.load(0);lab.make(3);app.options.defaults();
+ app.options.duration=1;app.options.air.vacuum=1;app.options.detail.depth=0;
+ for(int y=0;y<5;y++)for(int x=-2;x<=2;x++)for(int z=0;z<5;z++)lab.add(x,y,-z);
+ lab.count=1;lab.events[0]={{.035f,1.52f,6},{0,0,-1},0,0,.9f,100,300,1,.05f};
+ app.edit();app.cam.yaw=.59f;app.cam.tilt=-.22f;app.cam.basis();
+ app.cam.p=V{0,1.5f,-1.2f}-app.cam.d*6.8f;frame();
+ click(1360,188);frame();
+ if(!app.options.local()||!app.showImpact)return 212;
+ typeAt(1350,509,"27");frame();
+ if(app.options.spatialMM!=27||app.options.clockHz()!=1920)return 213;
+ click(1160,328);frame();
+ if(app.options.spatialMM!=27||app.options.clockHz()!=3840)return 214;
+ click(1350,295);click(1255,545);click(1355,604);frame();
+ if(app.options.clockHz()!=1920||app.options.spatialMM!=40||!app.options.impact.byDensity)return 215;
+ shot("local-settings");
+ if(!app.file.encode(lab,app.options))return 216;
+ if(getenv("SIMBOX_PACKAGE_EXAMPLES")){
+  const char* name="Local-Impact.sbx";
+  int i=0;do{app.file.path[i]=PathChar(name[i]);}while(name[i++]);
+  if(app.file.exists()||!app.file.write()||!app.file.read())return 217;
+ }
+ key(32);while(app.mode==BAKE)app.work();
+ if(app.mode!=PLAYBACK||!app.sim.local.cuts||!app.sim.local.loose)return 218;
+ app.playing=false;app.t=.95;click(1278,101);frame();
+ if(!app.showTrace)return 219;
+ app.cam.yaw=2.57f;app.cam.tilt=-.17f;app.cam.basis();
+ app.cam.p=V{0,1.5f,-2.4f}-app.cam.d*4.8f;frame();
+ shot("local-impact");
+ auto& tape=app.sim.flights[0];auto& report=app.sim.local;
+ auto end=tape.sample(1.,app.sim.opt);
+ auto& balance=app.sim.lattice.debris.energy;
+ printf("Local-Impact: z=%.3f m, speed=%.3f m/s, depth=%.3f m, cuts=%d, debris contacts=%d, residual=%.3f kJ, max dp=%.5g, max dE=%.5g\n",end.p.z,len(end.v),report.distance(0,tape,1),report.cuts,report.loose,balance.residual()/1000,report.maxDeltaP,report.maxDeltaE);
+ if(end.p.z>=-2.75f||end.v.z>=0||len(end.v)>=300||report.distance(0,tape,1)<2.4f)return 220;
+ if(ab(float(balance.residual()))>.12*balance.launch||report.maxDeltaP>.2||report.maxDeltaE>5)return 221;
+ app.t=.5;frame();if(app.sim.lattice.debris.track.visible)return 222;
+ app.t=1.;click(1358,102);frame();click(1358,102);frame();
+ if(app.showTrace||!app.showEnergy)return 223;
+ shot("local-energy");
  printf("Panel house, density brush, material authoring, map limits, custom ball and undo PASS\n");
  printf("Rendering, input, edit, cancel, playback, event tools, Nodes+ and energy: PASS\n");
  return 0;

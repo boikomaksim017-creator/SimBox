@@ -26,11 +26,11 @@ struct MapFile {
   Event events[MAX_SHOTS];
   Atmosphere air;
   ImpactConfig impact;
-  Limits limits;Recipes recipes;
+  Limits limits;Recipes recipes;int spatialMM;
   Record blocks[MAX_N];
  } data;
  static constexpr u32 header=sizeof(Data)-sizeof(Record)*MAX_N;
- static_assert(sizeof(Record)==44&&sizeof(Event)==76&&header==128+76*MAX_SHOTS+36+sizeof(Limits)+sizeof(Recipes));
+ static_assert(sizeof(Record)==44&&sizeof(Event)==76&&header==132+76*MAX_SHOTS+36+sizeof(Limits)+sizeof(Recipes));
  byte used[mapVolume];
  PathChar path[1024],temporary[1032];
  static bool range(float v,float low,float high){return v>=low&&v<=high;}
@@ -49,7 +49,7 @@ struct MapFile {
  }
  bool verify(u32 length){
   const Data& d=data;
-  if(length<sizeof(Data)-sizeof(d.blocks)||d.magic!=0x31584253u||d.version!=8||!d.limits.valid()||d.n>d.limits.blocks||!d.recipes.valid()||!d.impact.valid()||(!d.nodes&&d.impact.enabled)||!d.air.valid()||!d.dims.valid()||!d.detail.valid()||d.nodes<0||d.nodes>1||d.quality<0||d.quality>2||
+  if(length<sizeof(Data)-sizeof(d.blocks)||d.magic!=0x31584253u||d.version!=9||d.spatialMM<10||d.spatialMM>500||!d.limits.valid()||d.n>d.limits.blocks||!d.recipes.valid()||!d.impact.valid()||(!d.nodes&&d.impact.enabled)||!d.air.valid()||!d.dims.valid()||!d.detail.valid()||d.nodes<0||d.nodes>1||d.quality<0||d.quality>2||
     d.n<0||d.n>MAX_N||d.count<0||d.count>MAX_SHOTS||d.phase<0||d.phase>3||
     d.preset<0||d.preset>4||length!=size()||checksum()!=d.checksum)return false;
   if(d.duration<1||d.duration>60||d.hz<10||d.hz>1000||d.rate<1||d.rate>d.hz||
@@ -76,7 +76,7 @@ struct MapFile {
  bool encode(const Scene& scene,const Options& settings){
   if(scene.n<0||scene.n>MAX_N||scene.count<0||scene.count>MAX_SHOTS)return false;
   memset(&data,0,sizeof(data));Data& d=data;
-  d.magic=0x31584253u;d.version=8;d.limits=scene.limits;d.recipes=scene.recipes;d.impact=settings.impact;d.air=settings.air;d.dims=scene.dims;d.detail=settings.detail;d.nodes=settings.nodes;d.quality=settings.quality;d.n=scene.n;d.count=scene.count;d.phase=scene.phase;d.preset=scene.preset;
+  d.magic=0x31584253u;d.version=9;d.spatialMM=settings.spatialMM;d.limits=scene.limits;d.recipes=scene.recipes;d.impact=settings.impact;d.air=settings.air;d.dims=scene.dims;d.detail=settings.detail;d.nodes=settings.nodes;d.quality=settings.quality;d.n=scene.n;d.count=scene.count;d.phase=scene.phase;d.preset=scene.preset;
   d.duration=settings.duration;d.hz=settings.hz;d.rate=settings.rate;d.sub=settings.sub;d.iterations=settings.iterations;
   d.gravity=settings.gravity;d.drag=settings.drag;d.friction=settings.friction;d.restitution=settings.restitution;d.strength=settings.strength;
   for(int i=0;i<d.count;i++){
@@ -93,7 +93,7 @@ struct MapFile {
   scene.dims=d.dims;o.unitScale=d.dims.unit();scene.n=d.n;scene.count=d.count;scene.phase=d.phase;scene.preset=d.preset;
   for(int i=0;i<scene.count;i++)scene.events[i]=d.events[i];
   for(int i=0;i<scene.n;i++){scene.home[i]=position(d.blocks[i].cell,d.phase);scene.set(i,d.blocks[i].paint);}
-  o.impact=d.impact;o.air=d.air;o.detail=d.detail;o.nodes=d.nodes!=0;o.quality=d.quality;
+  o.spatialMM=d.spatialMM;o.impact=d.impact;o.air=d.air;o.detail=d.detail;o.nodes=d.nodes!=0;o.quality=d.quality;
   if(o.nodes){o.video=false;o.device=0;}
   o.duration=d.duration;o.hz=d.hz;o.rate=d.rate;o.sub=d.sub;o.iterations=d.iterations;
   o.gravity=d.gravity;o.drag=d.drag;o.friction=d.friction;o.restitution=d.restitution;o.strength=d.strength;
@@ -165,6 +165,15 @@ struct MapFile {
   bool ok=fread(&extra,1,1,f)==0&&!ferror(f);fclose(f);
 #endif
   // Check legacy bytes before expanding records backwards in place.
+  if(ok&&bytes>=12&&data.version==8){
+   constexpr u32 old=header-4;
+   if(bytes<old||data.n<0||data.n>MAX_N||bytes!=old+sizeof(Record)*data.n||data.impact.enabled>1)return false;
+   byte* p=(byte*)&data;u32 sum=2166136261u;
+   for(u32 i=12;i<bytes;i++)sum=(sum^p[i])*16777619u;
+   if(data.checksum!=sum)return false;
+   for(u32 j=bytes;j>old;j--)p[j+3]=p[j-1];
+   data.spatialMM=40;data.version=9;data.checksum=checksum();bytes=size();
+  }
   if(ok&&bytes>=12&&data.version>=1&&data.version<=7){
    u32 at=data.version==1?68:data.version==2?76:data.version>=5?128:120;
    u32 stride=data.version<4?48:data.version==4?52:56,record=data.version>=5?40:36,blocks=at+stride*MAX_SHOTS+(data.version==7?36:data.version==6?20:0);
@@ -193,7 +202,8 @@ struct MapFile {
    if(data.version<3){
     data.detail=Detail::standard();data.detail.depth=0;data.detail.fatigue=0;
    }
-   data.version=8;data.checksum=checksum();bytes=size();
+   if(data.impact.enabled>1)return false;
+   data.spatialMM=40;data.version=9;data.checksum=checksum();bytes=size();
   }
   return ok&&verify(bytes);
  }

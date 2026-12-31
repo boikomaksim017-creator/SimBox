@@ -310,6 +310,27 @@ struct NodeLattice {
   t=float(debris.time);debris.log.marks[e.b].face[face+1]=t;
   debris.event(e.a,(shape[e.a].center()+shape[e.b].center())*.5f,e.direction(),.35f,CRACK);
  }
+ void releaseCell(int i,Masonry& g,int broken){
+  auto& s=shape[i];
+  // Contact and fracture are independent of the mesh used to display
+  // debris. Keep records for coarse nodal chips too, even at depth zero.
+  if(!debris.scanning){
+   for(int side=0;side<6;side++){
+    int id=g.link[i][side];if(id<0)continue;
+    auto& joint=g.joints[id];int other=joint.a==i?joint.b:joint.a;
+    if(!debris.cells[other].retired&&len(s.center()-shape[other].center())<1.2f*pitch)
+     debris.log.marks[other].rim[side^1]=debris.time;
+    if(!joint.broken)expose(g,id);
+   }
+  }
+  if(options.adaptive()){
+   debris.energy.fracture+=strainEnergy(i);
+   for(int id:g.link[i])if(id>=0&&!g.joints[id].broken)
+    debris.energy.fracture+=seamEnergy(g,id);
+  }
+  fractures+=28-broken;s.broken=(NodeShape::rubble<<1)-1;
+  g.separate(i,*scene);
+ }
  // Plasticity and failure depend on the elastic strain after projection,
  // so increasing the number of iterations does not multiply damage.
  void finishCell(int i,Masonry& g){
@@ -419,24 +440,7 @@ struct NodeLattice {
     if(!debris.retire(i,s,b.v,load,collision))return;
     if(c.wear>=1)debris.wearBreaks++;
    }
-   // Contact and fracture are independent of the mesh used to display
-   // debris. Keep records for coarse nodal chips too, even at depth zero.
-   if(!debris.scanning){
-    for(int side=0;side<6;side++){
-     int id=g.link[i][side];if(id<0)continue;
-     auto& joint=g.joints[id];int other=joint.a==i?joint.b:joint.a;
-     if(!debris.cells[other].retired&&len(s.center()-shape[other].center())<1.2f*pitch)
-      debris.log.marks[other].rim[side^1]=debris.time;
-     if(!joint.broken)expose(g,id);
-    }
-   }
-   if(options.adaptive()){
-    debris.energy.fracture+=strainEnergy(i);
-    for(int id:g.link[i])if(id>=0&&!g.joints[id].broken)
-     debris.energy.fracture+=seamEnergy(g,id);
-   }
-   fractures+=28-broken;s.broken=(NodeShape::rubble<<1)-1;
-   g.separate(i,*scene);
+   releaseCell(i,g,broken);
    if(debris.enabled)return;
    // Centre the eight loose chips inside the old contact envelope.
    V center=s.center();

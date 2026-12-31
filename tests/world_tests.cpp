@@ -163,9 +163,57 @@ static void atmosphere(){
  }
  printf("Atmosphere: vacuum, density, independent fog and gravity in both solvers PASS\n");
 }
+static void localImpact(){
+ Options o;o.defaults();o.nodes=true;o.impact={2,1,9600,1};o.duration=1;
+ o.detail.depth=0;o.gravity=o.drag=0;o.rate=37;
+ bridge.make(3);bridge.add(0,4,0);bridge.count=1;
+ auto& e=bridge.events[0];e={{.032f,2.73f,2},{0,0,-1},0,0,.98f,100,300,1,.05f};
+ auto& trace=world.local;auto& d=world.lattice.debris;
+ auto& flight=world.flights[0];
+ auto bake=[&](){
+  assert(world.begin(bridge,o));
+  while(world.busy)assert(world.step());
+  assert(trace.count==o.frames()&&d.track.frames==o.frames());
+  assert(trace.frames[0].cuts==0&&trace.frames[o.rate].cuts==trace.cuts);
+  assert(d.energy.peakHz<=o.clockHz()&&trace.maxDeltaP<.1&&trace.maxDeltaE<4);
+  assert(!trace.invalid&&flight.first>0&&trace.checks>0);
+  assert(trace.distance(0,flight,.9)==0);
+  double mass=d.cells[0].retired?0:world.scene.kg[0];
+  for(int j=0;j<d.used;j++)if(!d.parts[j].dead)mass+=d.parts[j].mass;
+  assert(ab(float(mass-world.scene.kg[0]))<.01f);
+ };
+ o.spatialMM=9;assert(!world.begin(bridge,o));o.spatialMM=501;assert(!world.begin(bridge,o));
+ o.spatialMM=160;int clock=o.clockHz();bake();
+ assert(trace.cuts>=2&&ab(trace.smallest-148)<.01f&&d.energy.surfaces>0);
+ float coarse=trace.smallest;
+ o.spatialMM=80;assert(o.clockHz()==clock);bake();
+ assert(trace.smallest<coarse&&ab(trace.smallest-74)<.01f&&trace.loose>0);
+ assert(d.energy.crush>0&&d.energy.deform>0);
+ double release=world.cache.release[0].time;
+ assert(release>=flight.keys[flight.first].time);
+ static NodeShape shapes[MAX_N];
+ for(double t:{1.,release-.00001,release+.00001,0.,1.}){
+  assert(d.sample(t,o.rate)&&world.cache.sample(t,o.rate,sample,shapes));
+  assert(bool(shapes[0].broken&NodeShape::rubble)==(t>=release));
+  assert((d.track.visible>0)==(t>=release));
+ }
+ o.impact.profile=0;
+ assert(o.clockHz()<clock&&o.spatialMM==80);
+ o.detail.limit=8;bake();
+ assert(d.live==8&&d.blocked&&trace.cuts==1);
+ o.detail.limit=128;e.delay=.1f;e.speed=4;e.mass=.1f;bake();
+ assert(!trace.cuts&&!d.used&&d.energy.surfaces==0&&flight.keys[flight.first].v.z>0);
+ // A second impact on the same cell uses its remaining work capacity.
+ BallHit hit;hit.id=0;
+ LocalWork fresh={},worn={};fresh.evaluate(d,hit,10,.1f,1);
+ d.cells[0].compaction=.5f;worn.evaluate(d,hit,10,.1f,1);
+ assert(worn.cost==.5f*fresh.cost);
+ world.stop();
+ printf("Nodes++: independent space/time, weak contact, mass, budget and seek PASS\n");
+}
 int main(){
  contacts();
- world.detect();atmosphere();Options opt;opt.defaults();opt.duration=4;
+ world.detect();localImpact();atmosphere();Options opt;opt.defaults();opt.duration=4;
  bridge.make(2);run(opt);
  assert(world.moving==0);
  float initial=eastHeight(0);

@@ -169,7 +169,7 @@ struct ImpactConfig {
  int enabled,profile,customHz,byDensity;
  static ImpactConfig standard(){return {0,1,3840,0};}
  bool valid()const{
-  return (enabled==0||enabled==1)&&profile>=0&&profile<=4&&customHz>=240&&customHz<=16000&&
+  return (enabled>=0&&enabled<=2)&&profile>=0&&profile<=4&&customHz>=240&&customHz<=16000&&
          (byDensity==0||byDensity==1);
  }
  int target()const{
@@ -185,6 +185,14 @@ struct Options{
  float unitScale; // metres per solver unit, supplied by the active scene
  Atmosphere air;
  ImpactConfig impact;
+ int spatialMM; // Target maximum cell edge for projectile contacts only.
+ bool local()const{return nodes&&impact.enabled==2;}
+ bool validSpace()const{return spatialMM>=10&&spatialMM<=500;}
+ int localLevel(float edge)const{
+  int level=0;
+  while(level<8&&edge*1000>spatialMM+.001f){edge*=.5f;++level;}
+  return level;
+ }
  bool adaptive()const{return nodes&&impact.enabled;}
  int baseHz()const{return hz*sub*slices();}
  // Every accepted interval is an integer number of ticks on the same
@@ -198,12 +206,12 @@ struct Options{
  int clockHz()const{return baseHz()*refinement();}
  float airDrag()const{return drag*air.factor();}
  int levels()const{return detail.levels(unitScale);}
- bool fine()const{return nodes&&levels()>0;}
- bool survey()const{return fine()&&detail.adaptive&&detail.scan;}
+ bool fine()const{return nodes&&(levels()>0||local());}
+ bool survey()const{return nodes&&levels()>0&&detail.adaptive&&detail.scan;}
  int minHz()const{return nodes&&!quality?180:120<<quality;}
  int passes()const{return nodes&&!quality?3:2<<quality;}
  int slices()const{return (minHz()+hz*sub-1)/(hz*sub);}
- void defaults(){*this={10,60,60,1,2,1,0,256,9.81f,.12f,.58f,.24f,1.f,false,false,256,false,1,Detail::standard(),1.f,Atmosphere::standard(),ImpactConfig::standard()};}
+ void defaults(){*this={10,60,60,1,2,1,0,256,9.81f,.12f,.58f,.24f,1.f,false,false,256,false,1,Detail::standard(),1.f,Atmosphere::standard(),ImpactConfig::standard(),40};}
  int frames()const{return duration*rate+1;}
  int steps()const{return duration*hz*sub;}
  u64 bytes(int n)const{return u64(n)*frames()*(sizeof(Pose)+(nodes?sizeof(NodeShape):0));}
