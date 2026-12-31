@@ -7,16 +7,16 @@ inline bool Application::overInstruments()const{
 inline void Application::setForm(int shape){
  Paint& ink=map.brush;
  float density=ink.kg/paintVolume(ink,scene.dims.edge);
- ink.part=0;ink.form=shape;
+ ink.part=0;ink.form=shape;ink.member={};
  ink.span=shape==CUBOID?map.meters*(1.f/scene.dims.unit()):V{};
  ink.kg=clamp(density*paintVolume(ink,scene.dims.edge),.000001f,1.e9f);
  if(shape)notify("Свободное тело   /   Модель Блоки   /   Без сварки");
 }
 inline void Application::setMaterial(int kind){
  meter.densityInput=true;
- int form=map.brush.form;V span=map.brush.span;
+ int form=map.brush.form;V span=map.brush.span;Member member=map.brush.member;
  map.brush=palette[kind].paint;map.brush.form=form;
- map.brush.span=span;
+ map.brush.span=span;map.brush.member=member;
  map.brush.kg=clamp(densities[kind]*paintVolume(map.brush,scene.dims.edge),.000001f,1.e9f);
 }
 inline void Application::instruments(){
@@ -86,7 +86,7 @@ inline void Application::instruments(){
   box(infoX,infoY,282,202,0xfa131c25,8);
   int slot=ball?e.ball.recipe:scene.recipe[id];
   rect(infoX,infoY+13,3,22,scene.recipes.has(slot)?scene.recipes.get(slot).color:kind<0?orange:palette[kind].rgb);
-  formatText(msg,"%s %d    /    %s",ball?"Снаряд":fractured?"Исх. блок":formTitle(scene.form[id]),(ball?shot:id)+1,ball?scene.ballTitle(e):scene.title(id));
+  formatText(msg,"%s %d    /    %s",ball?"Снаряд":fractured?"Исх. блок":scene.paint(id).shapeTitle(),(ball?shot:id)+1,ball?scene.ballTitle(e):scene.title(id));
   label(infoX+14,infoY+23,msg,minv(15.f,15.f*251/maxv(1.f,width(msg,15))),white);
   formatText(msg,"%s   %.4g м      /      %.5g кг",ball||scene.form[id]==SPHERE?"Диаметр":scene.form[id]?"Габарит":"Ребро",double(ball?2*e.ballRadius():scene.dims.edge),double(mass));
   if(!ball&&scene.form[id]==CUBOID){
@@ -103,7 +103,9 @@ inline void Application::instruments(){
    formatText(msg,"Скорость      %.4g м/с",double(speed));
   }else{
    auto mat=scene.surface[id];
-   formatText(msg,"Трение  %.2f     Отскок  %.2f",double(mat.friction),double(mat.restitution));
+   if(scene.member[id].profile())
+    formatText(msg,"Стенка  %.4g мм     Ось  %c",1000.*scene.member[id].wall*scale," XYZ"[scene.member[id].axis()]);
+   else formatText(msg,"Трение  %.2f     Отскок  %.2f",double(mat.friction),double(mat.restitution));
   }
   label(infoX+14,infoY+103,msg,13,muted);
   V a=point*scale;

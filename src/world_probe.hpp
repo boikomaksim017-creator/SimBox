@@ -8,7 +8,11 @@ struct ProbeTrack {
  static double rigidEnergy(const Particle& a){
   Axis w=a.omega;
   double spin=product(w,w)/(a.form==SPHERE?28.5336:17.12);
-  if(a.form==CUBOID){
+  if(a.sections){
+   Axis p=a.diagonal,q=a.offDiagonal;
+   double x=product(w,a.axis[0]),y=product(w,a.axis[1]),z=product(w,a.axis[2]);
+   spin=p.x*x*x+p.y*y*y+p.z*z*z+2*(q.x*x*y+q.y*x*z+q.z*y*z);
+  }else if(a.form==CUBOID){
    spin=0;
    for(int k=0;k<3;k++){
     double u=boxSize(&a,(k+1)%3),v=boxSize(&a,(k+2)%3),speed=product(w,a.axis[k]);

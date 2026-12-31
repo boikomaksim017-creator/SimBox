@@ -28,6 +28,10 @@ typedef struct {
  float strike,kg,mu,bounce,normalImpulse;
  Axis radii; // form 4: local half-lengths
  float cellScale;
+ // A member is one body. Its disjoint rectangular parts have no separate
+ // velocities. Offsets and tensor coefficients are in body coordinates.
+ int sections;
+ Axis centers[4],sizes[4],diagonal,offDiagonal;
 } Particle;
 #define RECT_FORM 4
 #define BUCKETS 16384
@@ -138,7 +142,7 @@ FUNC Axis shapeAxis(const Particle* a,int k,int edge){
  float sign=k==2?1.f:-1.f;
  return plus3(mul3(prismAxis(a,0),sign*(edge?1.f:2.f)),mul3(prismAxis(a,1),edge?2.f:1.f));
 }
-FUNC Axis closestSolid(const Particle* a,Axis p){
+FUNC Axis closestPrimitive(const Particle* a,Axis p){
  if(a->form==RECT_FORM)return boxFeature(a,ax(0,0,0),p);
  if(!a->form)return feature3(a->axis,ax(0,0,0),p);
  Axis z=prismAxis(a,2);float t=product(z,p);
@@ -155,12 +159,43 @@ FUNC Axis closestSolid(const Particle* a,Axis p){
  }
  return plus3(best,mul3(z,t<-.296f?-.296f:lesser(t,.296f)));
 }
-FUNC int solidContact(const Particle* a,const Particle* b,Axis d,Axis* normal,float* depth,float skin){
+FUNC Axis worldAxis3(const Particle* a,Axis localVector){
+ return plus3(plus3(mul3(a->axis[0],localVector.x),mul3(a->axis[1],localVector.y)),mul3(a->axis[2],localVector.z));
+}
+FUNC Axis closestSolid(const Particle* a,Axis p){
+ if(!a->sections)return closestPrimitive(a,p);
+ Particle part=*a;part.sections=0;
+ float best=1.e30f;Axis q=ax(0,0,0);
+ for(int i=0;i<a->sections;i++){
+  Axis offset=worldAxis3(a,a->centers[i]);part.radii=a->sizes[i];
+  Axis v=plus3(offset,closestPrimitive(&part,minus3(p,offset))),d=minus3(p,v);
+  float r=product(d,d);if(r<best){best=r;q=v;}
+ }
+ return q;
+}
+// In the flat case average the co-planar support points. A hollow
+// section resting on two walls must not tip toward an arbitrary one.
+FUNC float floorReach(const Particle* a,Axis* at){
+ Axis down=ax(0,-1,0),zero=ax(0,0,0);
+ if(!a->sections){*at=supportPoint(a,down,zero);return reach(a,down);}
+ Particle part=*a;part.sections=0;
+ float best=-1.e6f,count=0.f;Axis total=zero;
+ for(int k=0;k<a->sections;k++){
+  Axis offset=worldAxis3(a,a->centers[k]);part.radii=a->sizes[k];
+  float h=reach(&part,down)-offset.y;
+  if(h<best-.00001f)continue;
+  if(h>best+.00001f){total=zero;count=0.f;}
+  if(h>best)best=h;
+  total=plus3(total,plus3(offset,supportPoint(&part,down,mul3(offset,-1.f))));count+=1.f;
+ }
+ *at=mul3(total,1.f/count);return best;
+}
+FUNC int primitiveContact(const Particle* a,const Particle* b,Axis d,Axis* normal,float* depth,float skin){
  if(!a->form&&!b->form)return separating3(a->axis,b->axis,d,normal,depth,skin);
  if(a->form==1||b->form==1){
   Axis delta=d;
-  if(b->form!=1)delta=minus3(d,closestSolid(b,d));
-  if(a->form!=1)delta=plus3(d,closestSolid(a,mul3(d,-1.f)));
+  if(b->form!=1)delta=minus3(d,closestPrimitive(b,d));
+  if(a->form!=1)delta=plus3(d,closestPrimitive(a,mul3(d,-1.f)));
   float r=a->form==b->form?.592f:.296f,sq=product(delta,delta);
   if(sq>=(r+skin)*(r+skin))return 0;
   if(sq>1.e-12f){*normal=mul3(delta,invlen(sq));*depth=r-(float)sqrt(sq);return 1;}
@@ -187,8 +222,63 @@ FUNC int solidContact(const Particle* a,const Particle* b,Axis d,Axis* normal,fl
  }
  return 1;
 }
+FUNC Axis contactArm(const Particle* a,const Particle* b,Axis d,Axis n){
+ Axis ra=supportPoint(a,mul3(n,-1),mul3(d,-.5f));
+ Axis rb=supportPoint(b,n,mul3(d,.5f));
+ // On a wide face clamp the common point to the smaller support
+ // too. Averaging the two face centres can put it outside the overlap.
+ if((a->form==RECT_FORM||b->form==RECT_FORM)&&a->form!=1&&b->form!=1){
+  ra=supportPoint(a,mul3(n,-1),minus3(rb,d));
+  rb=supportPoint(b,n,plus3(ra,d));
+ }
+ if(a->form==1)rb=plus3(ra,d);
+ else if(b->form==1)ra=minus3(rb,d);
+ // Use one point on both bodies to keep angular impulses consistent.
+ return mul3(plus3(ra,minus3(rb,d)),.5f);
+}
+// Use the deepest overlapping pair for the separation plane. A coincident
+// pair of coplanar flanges shares one resultant impulse.
+FUNC int memberContact(const Particle* a,const Particle* b,Axis d,Axis* normal,float* depth,float skin,Axis* arm){
+ if(!a->sections&&!b->sections){
+  if(!primitiveContact(a,b,d,normal,depth,skin))return 0;
+  if(arm)*arm=contactArm(a,b,d,*normal);
+  return 1;
+ }
+ Particle pa=*a,pb=*b;pa.sections=pb.sections=0;
+ int na=a->sections?a->sections:1,nb=b->sections?b->sections:1;
+ float best=-1.e6f,count=0.f;Axis sum=ax(0,0,0),n=sum;
+ for(int i=0;i<na;i++){
+  Axis ca=ax(0,0,0);
+  if(a->sections){ca=worldAxis3(a,a->centers[i]);pa.radii=a->sizes[i];}
+  for(int j=0;j<nb;j++){
+   Axis cb=ax(0,0,0);
+   if(b->sections){cb=worldAxis3(b,b->centers[j]);pb.radii=b->sizes[j];}
+   Axis delta=plus3(d,minus3(ca,cb)),q;float h;
+   if(!primitiveContact(&pa,&pb,delta,&q,&h,skin)||h<best-.000001f)continue;
+   if(h>best+.000001f){best=h;n=q;count=0.f;sum=ax(0,0,0);}
+   if(product(q,n)<.9999f)continue;
+   if(arm)sum=plus3(sum,plus3(ca,contactArm(&pa,&pb,delta,n)));
+   count+=1.f;
+  }
+ }
+ if(count==0.f)return 0;
+ *depth=best;*normal=n;
+ if(arm)*arm=mul3(sum,1.f/count);
+ return 1;
+}
+FUNC int solidContact(const Particle* a,const Particle* b,Axis d,Axis* normal,float* depth,float skin){
+ return memberContact(a,b,d,normal,depth,skin,0);
+}
 // Inverse principal inertia times mass, transformed to world coordinates.
 FUNC Axis inverseTurn(const Particle* a,Axis v){
+ if(a->sections){
+  Axis p=a->diagonal,q=a->offDiagonal;
+  Axis x=ax(p.x,q.x,q.y),y=ax(q.x,p.y,q.z),z=ax(q.y,q.z,p.z);
+  Axis rhs=ax(product(v,a->axis[0]),product(v,a->axis[1]),product(v,a->axis[2]));
+  Axis u=cross3(y,z);
+  Axis solution=ax(product(u,rhs),product(cross3(z,x),rhs),product(cross3(x,y),rhs));
+  return worldAxis3(a,mul3(solution,1.f/product(x,u)));
+ }
  if(a->form==RECT_FORM){
   Axis sum=ax(0,0,0);
   for(int k=0;k<3;k++){
@@ -198,7 +288,8 @@ FUNC Axis inverseTurn(const Particle* a,Axis v){
   return sum;
  }
  if(a->form<2)return mul3(v,a->form?28.5336f:17.12f);
- Axis x=prismAxis(a,0),y=prismAxis(a,1),z=prismAxis(a,2);
+ Axis x=pr)SIMBOX"
+R"SIMBOX(ismAxis(a,0),y=prismAxis(a,1),z=prismAxis(a,2);
  return mul3(plus3(plus3(mul3(x,7.2f*product(v,x)),mul3(y,8.f*product(v,y))),
   mul3(z,(72.f/7.f)*product(v,z))),1.f/(.592f*.592f));
 }
@@ -221,22 +312,11 @@ FUNC void contact(int i,MEM const Particle* state,MEM Particle* out,MEM const in
    Axis d=ax(a.x-b.x,a.y-b.y,a.z-b.z);
    if(!candidate(&a,&b,d))continue;
    if(bodyCell(b.x,&b)!=x||bodyCell(b.y,&b)!=y||bodyCell(b.z,&b)!=z)continue;
-   Axis n;float depth;
-   if(!solidContact(&a,&b,d,&n,&depth,0.f))continue;
+   Axis n,ra;float depth;
+   if(!memberContact(&a,&b,d,&n,&depth,0.f,&ra))continue;
    float share=!b.pinned?b.kg/(a.kg+b.kg):1.f;
    dp=plus3(dp,mul3(n,.75f*share*depth));
-   Axis ra=supportPoint(&a,mul3(n,-1),mul3(d,-.5f));
-   Axis rb=supportPoint(&b,n,mul3(d,.5f));
-   // On a wide face clamp the common point to the smaller support
-   // too. Averaging the two face centres can put it outside the overlap.
-   if((a.form==RECT_FORM||b.form==RECT_FORM)&&a.form!=1&&b.form!=1){
-    ra=supportPoint(&a,mul3(n,-1),minus3(rb,d));
-    rb=supportPoint(&b,n,plus3(ra,d));
-   }
-   if(a.form==1)rb=plus3(ra,d);
-   else if(b.form==1)ra=minus3(rb,d);
-   // Use one point on both bodies to keep angular impulses consistent.
-   ra=mul3(plus3(ra,minus3(rb,d)),.5f);rb=plus3(ra,d);
+   Axis rb=plus3(ra,d);
    Axis va=plus3(v,cross3(a.omega,ra));
    Axis vb=plus3(ax(b.vx,b.vy,b.vz),cross3(b.omega,rb));
    Axis rel=minus3(va,vb);float vn=product(rel,n);
@@ -267,11 +347,10 @@ FUNC void contact(int i,MEM const Particle* state,MEM Particle* out,MEM const in
  v=plus3(v,mul3(dv,relax));a.omega=plus3(a.omega,mul3(dw,relax));
  // A tilted block touches the ground with a corner or an edge.
  Axis up=ax(0,1,0);
- float h=reach(&a,ax(0,-1,0))+.004f;
+ Axis r;float h=floorReach(&a,&r)+.004f;
  if(a.y<h+.0005f){
   a.y=h;
   bounce=lesser(1.f,bounce*(a.bounce/.24f));friction*=a.mu/.58f;
-  Axis r=supportPoint(&a,ax(0,-1,0),ax(0,0,0));
   Axis pointVelocity=plus3(v,cross3(a.omega,r));
   if(pointVelocity.y<0){
    float closing=-pointVelocity.y;

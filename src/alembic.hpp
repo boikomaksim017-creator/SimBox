@@ -91,6 +91,12 @@ struct Geometry {
    drawFixture(pieces,n,pane,m,s.part[i],pose,cell,0);
    for(int j=0;j<n;j++)box(pieces[j].nodes);
    if(m)box(pane[0].nodes);
+  }else if(s.member[i].profile()){
+   Profile profile=s.paint(i).profile();
+   for(int k=0;k<profile.count;k++){
+    const auto& part=profile.boxes[k];
+    rigid({pose.p+rotate(pose.q,part.center),pose.q},part.half);
+   }
   }else if(cell)box(cell->p);
   else if(s.form[i]==SPHERE)ball(pose,blockSide*.5f);
   else if(prismForm(s.form[i]))prism(pose,s.form[i]==PRISM_X);

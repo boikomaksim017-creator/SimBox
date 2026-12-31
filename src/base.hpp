@@ -277,12 +277,21 @@ struct Surface {
  int kind;
  float bond,hardness,friction,restitution;
 };
+#include "world_members.hpp"
 struct Paint {
  Surface surface;
  // Maps v9 and earlier had a 32-bit recipe slot, always in 0..12.
  float kg;int form;int recipe:16,part:16;
  V span; // Full cuboid dimensions in solver units. Other forms ignore these.
+ Member member;
+ const char* shapeTitle()const{return member.kind?memberName(member.kind):formTitle(form);}
+ Profile profile()const{return Profile::build(member,span);}
+ void yaw(){
+  if(form==CUBOID){span={span.z,span.y,span.x};member.yaw();}
+  else if(prismForm(form))form=form==PRISM?PRISM_X:PRISM;
+ }
  bool validSpan()const{
+  if((member.kind&&form!=CUBOID)||!member.valid(span))return false;
   return form!=CUBOID||(!part&&span.x>=.0099f&&span.x<=80*pitch&&
    span.y>=.0099f&&span.y<=64*pitch&&span.z>=.0099f&&span.z<=80*pitch);
  }
@@ -301,6 +310,7 @@ constexpr Material palette[materialCount]={
 };
 inline bool samePaint(Paint a,Paint b){
  Surface x=a.surface,y=b.surface;
+ if(!(a.member==b.member))return false;
  if(a.form==CUBOID&&(a.span.x!=b.span.x||a.span.y!=b.span.y||a.span.z!=b.span.z))return false;
  return a.recipe==b.recipe&&a.part==b.part&&a.form==b.form&&a.kg==b.kg&&x.kind==y.kind&&x.bond==y.bond&&x.hardness==y.hardness&&x.friction==y.friction&&x.restitution==y.restitution;
 }
@@ -385,6 +395,9 @@ inline float fillRatio(int part){
 inline float partVolume(int form,float edge,int part){return volume(form,edge)*fillRatio(part);}
 inline float paintVolume(Paint p,float edge){
  if(p.form!=CUBOID)return partVolume(p.form,edge,p.part);
+ if(p.member.profile()){
+  float scale=edge/blockSide;return p.profile().volume*scale*scale*scale;
+ }
  V size=p.span*(edge/blockSide);
  return size.x*size.y*size.z;
 }
@@ -404,10 +417,11 @@ template<class F> bool visitCells(Cell origin,Cell size,F visit){
 inline V solidCenter(V anchor,Paint p){
  if(p.form!=CUBOID)return anchor-V{0,prismForm(p.form)?blockSide/6:0,0};
  Cell size=footprint(p);
- return anchor+V{(size.x-1)*pitch,p.span.y-blockSide,(size.z-1)*pitch}*.5f;
+ V center=anchor+V{(size.x-1)*pitch,p.span.y-blockSide,(size.z-1)*pitch}*.5f;
+ return p.member.profile()?center+p.profile().centroid:center;
 }
 struct Scene {
- V span[MAX_N];
+ V span[MAX_N];Member member[MAX_N];
  Dimensions dims;
  Limits limits;
  Recipes recipes;
@@ -436,8 +450,8 @@ struct Scene {
  }
  Options inWorld(Options o)const{o.unitScale=dims.unit();o.gravity/=o.unitScale;return o;}
  int preset,n,count,phase; V home[MAX_N];float kg[MAX_N];Surface surface[MAX_N];Event events[MAX_SHOTS];
- Paint paint(int i)const{return {surface[i],kg[i],form[i],recipe[i],part[i],span[i]};}
- void set(int i,Paint m){span[i]=m.form==CUBOID?m.span:V{};part[i]=m.part;recipe[i]=m.recipe;form[i]=m.form;surface[i]=m.surface;kg[i]=m.kg;}
+ Paint paint(int i)const{return {surface[i],kg[i],form[i],recipe[i],part[i],span[i],member[i]};}
+ void set(int i,Paint m){member[i]=m.member;span[i]=m.form==CUBOID?m.span:V{};part[i]=m.part;recipe[i]=m.recipe;form[i]=m.form;surface[i]=m.surface;kg[i]=m.kg;}
  void add(float x,float y,float z,float mass=blockKg){if(!limits.blocks)limits=Limits::standard();if(n>=limits.blocks)return;if(!n&&!dims.edge)dims=Dimensions::standard();set(n,palette[0].paint);kg[n]=mass;home[n++]={x*pitch,(y+.5f)*pitch,z*pitch};}
  void erase(int i){--n;home[i]=home[n];set(i,paint(n));}
  void make(int type){

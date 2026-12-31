@@ -91,13 +91,24 @@ static float solidEntry(V a,V d,int form,int& axis,int& sign,float half,V bar={}
  sign=(axis==0?normal.x:axis==1?normal.y:normal.z)<0?-1:1;
  return near<=far?near:1.e9f;
 }
+static float profileEntry(V eye,V ray,const Profile& g,int& axis,int& sign){
+ float best=1.e9f;
+ for(int k=0;k<g.count;k++){
+  int a,s;
+  const auto& b=g.boxes[k];
+  float t=solidEntry(eye-b.center,ray,CUBOID,a,s,0,b.half);
+  if(t<best){best=t;axis=a;sign=s;}
+ }
+ return best;
+}
 static int pick(Pose* ps,int n,V p,V dir,const Scene* scene=nullptr,float* distance=nullptr,int slice=-1,bool seamless=false){
  float best=300;int found=-1;
  for(int i=0;i<n;++i){
   if(slice>=0&&scene&&scene->home[i].y>(slice+1)*pitch)continue;
   Q q=ps[i].q;q.w=-q.w;int axis,sign,form=scene?scene->form[i]:0;
-  float t=solidEntry(rotate(q,p-ps[i].p),rotate(q,dir),form,axis,sign,
-                      seamless&&!form?.3f:blockSide*.5f,scene?scene->halfSize(i):V{});
+  V eye=rotate(q,p-ps[i].p),ray=rotate(q,dir);
+  float t=scene&&scene->member[i].profile()?profileEntry(eye,ray,scene->paint(i).profile(),axis,sign):
+    solidEntry(eye,ray,form,axis,sign,seamless&&!form?.3f:blockSide*.5f,scene?scene->halfSize(i):V{});
   if(t<best){best=t;found=i;}
  }
  if(distance)*distance=best;
@@ -459,7 +470,7 @@ struct Application {
    if(btn(W-335,11,139,35,"Экспорт    V",2,14))showVideo();
    if(btn(W-186,11,166,35,"В редактор    Esc"))edit();
   }
-  else{label(W-108,29,"v0.10.0",13,muted,2);if(btn(W-94,12,74,34,"Tab",0,14))hidden=true;}
+  else{label(W-108,29,"v0.11.0",13,muted,2);if(btn(W-94,12,74,34,"Tab",0,14))hidden=true;}
  }
  void sidebar(){
   float x=17,y=76,w=213;

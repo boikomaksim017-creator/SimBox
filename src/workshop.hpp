@@ -17,7 +17,7 @@ inline void Application::readRecipe(int slot){
 inline void Application::useRecipe(int slot){
  auto& r=scene.recipes.get(slot);int form=map.brush.form;
  V span=map.brush.span;
- map.brush={r.surface,0,form,slot,0,span};
+ map.brush={r.surface,0,form,slot,0,span,map.brush.member};
  map.brush.kg=clamp(r.rho*paintVolume(map.brush,scene.dims.edge),.000001f,1.e9f);
  meter.densityInput=true;
 }
@@ -148,7 +148,7 @@ inline void Application::materialsPanel(float x,float y){
  r.color=u32((w.rgb[0]<<16)|(w.rgb[1]<<8)|w.rgb[2]);
  box(x,y+431,68,24,r.color|0xff000000,5);
  formatText(msg,"%s     %.6g кг     /     %.4g м",formTitle(map.brush.form),double(paintVolume(map.brush,scene.dims.edge)*r.rho),double(scene.dims.edge));
- if(map.brush.form==CUBOID)formatText(msg,"Брус     %.6g кг     /     %.4g м³",
+ if(map.brush.form==CUBOID)formatText(msg,"%s     %.6g кг     /     %.4g м³",map.brush.shapeTitle(),
   double(paintVolume(map.brush,scene.dims.edge)*r.rho),double(paintVolume(map.brush,scene.dims.edge)));
  label(x+81,y+443,msg,14,0x86e5e8);
 }

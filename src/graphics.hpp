@@ -802,6 +802,16 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
     balls[shots-1].tint=tint(e.ball.recipe);
    }
   }
+  auto drawProfile=[&](Paint ink,Pose pose,float highlight,int start){
+   Profile g=ink.profile();
+   for(int k=0;k<g.count;k++){
+    const auto& box=g.boxes[k];
+    auto& v=all[start+k];
+    v={{pose.p+rotate(pose.q,box.center),pose.q},.5f,1.f,highlight,float(ink.surface.kind)};
+    v.detail.z=4;v.nodes[0]=box.half;v.tint=tint(ink.recipe);
+   }
+   return g.count;
+  };
   int n=0,glass=0;
   for(int i=0;i<scene.n;i++){
    float highlight=selected==i?1.f:0.f;
@@ -810,6 +820,10 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
     if(edit->slice&&c.y>edit->level)continue;
     if(edit->selected(scene,i))highlight=2.f;
     if(edit->tool==FIXTURE&&!edit->blocked&&!edit->overflow&&edit->object<5&&inside(c)&&edit->planned[address(c)])continue;
+   }
+   if(scene.member[i].profile()){
+    n+=drawProfile(scene.paint(i),pose[i],highlight,n);
+    continue;
    }
    if(scene.part[i]&&!(cells&&(cells[i].broken&NodeShape::rubble))){
     drawFixture(all,n,panes,glass,scene.part[i],pose[i],cells?cells+i:nullptr,highlight);
@@ -919,7 +933,9 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
     if(id>=0&&scene.form[id]==CUBOID&&(edit->tool==ERASE||edit->tool==COAT||edit->tool==FILL))
      p=scene.home[id];
     float highlight=(edit->removeAt(k)||edit->blocked||edit->overflow)?4.f:3.f;
-    if(ink.form==SPHERE){
+    if(ink.member.profile()){
+     pending+=drawProfile(ink,{solidCenter(p,ink),{0,0,0,1}},highlight,n+1+pending);
+    }else if(ink.form==SPHERE){
      auto& obj=balls[shots+ghosts++];
      obj={{p,{0,0,0,1}},.299f,1.f,highlight,float(9+ink.surface.kind)};
      obj.tint=tint(ink.recipe);

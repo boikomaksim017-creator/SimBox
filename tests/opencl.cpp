@@ -3,6 +3,7 @@
 #endif
 #include "../src/simulation.hpp"
 #include <cassert>
+#include <initializer_list>
 
 // CI uses a CPU OpenCL ICD to execute the real accelerator code. This
 // explicit selection is test-only. It does not expose a CPU as a GPU in EDIT.
@@ -29,6 +30,16 @@ int main(){
   world.n=2;world.hash(a);world.n=scene.n;
   assert(compute.run({a,b,world.grid,2,0,0,.01f}));
   assert(b[0].y<5&&b[1].y>5.35f);
+ }
+ // A block fits into the bore, then touches the inside of the right wall.
+ for(float x:{0.f,.31f}){
+  Particle a[2]={},b[2]={};
+  for(auto& p:a){p.kg=20;p.y=5;p.cellScale=.2f;orient(p,{0,0,0,1});}
+  a[0].form=CUBOID;a[0].radii=ax(.6f,.6f,1.8f);a[1].x=x;
+  loadProfile(a[0],Profile::build({TUBE,1,2,.08f},{1.2f,1.2f,3.6f}));
+  world.n=2;world.hash(a);world.n=scene.n;
+  assert(compute.run({a,b,world.grid,2,0,0,.01f}));
+  assert(x==0?b[1].x==0:b[1].x<x&&b[0].x>0);
  }
  for(int part=0;part<2;part++){
   Particle a[2]={},b[2]={};

@@ -81,12 +81,41 @@ struct MapEditor {
  bool dragging,strokeChanged,overflow,dirty;
  int normal;bool negative;Cell anchor,tip,last;
  Paint brush;
- V meters;
+ V meters;float wallMM;
+ bool framing()const{return placingBar()&&brush.member.kind;}
+ void syncSize(const Scene& s){
+  meters=brush.span*s.dims.unit();wallMM=1000*s.dims.unit()*brush.member.wall;
+ }
+ void chooseMember(const Scene& s,int kind){
+  cancel();tool=BRUSH;selection.active=false;
+  constexpr V defaults[]={{},{3.6f,.6f,.3f},{.48f,3,.48f},{3.6f,.18f,2.4f}};
+  int mat=kind==BEAM?2:kind<=SLAB?0:3;
+  brush=palette[mat].paint;brush.form=CUBOID;
+  meters=kind<=SLAB?defaults[kind]:V{3.6f,.6f,.36f};
+  brush.member.kind=kind;brush.member.align(kind==COLUMN||kind==SLAB?2:1);
+  wallMM=kind>=I_BEAM?20.f:0.f;
+  resizeBar(s,false);
+  brush.kg=densities[mat]*paintVolume(brush,s.dims.edge);
+ }
+ void orientMember(int axis,bool quarterTurn){
+  auto& r=brush.member;
+  float l=component(meters,r.axis()),w=component(meters,r.u),h=component(meters,r.v);
+  if(quarterTurn){int prev=r.u;r.u=r.v;r.v=-prev;}
+  else r.align(axis);
+  meters=directionOf(r.axis())*l+directionOf(axisIndex(r.u))*w+directionOf(axisIndex(r.v))*h;
+  cancel();
+ }
  bool blocked;
  bool placingBar()const{return tool==BRUSH&&brush.form==CUBOID;}
- void resizeBar(const Scene& s,bool keepDensity){
-  float prev=paintVolume(brush,s.dims.edge);
-  brush.span=meters*(1.f/s.dims.unit());
+ void resizeBar(const Scene& s,bool keepDensity,float prev=0){
+  if(keepDensity&&prev==0)prev=paintVolume(brush,s.dims.edge);
+  float u=s.dims.unit();
+  brush.span=meters*(1.f/u);
+  brush.span={clamp(brush.span.x,.01f,80*pitch),clamp(brush.span.y,.01f,64*pitch),clamp(brush.span.z,.01f,80*pitch)};
+  if(brush.member.profile()){
+   brush.member.wall=clamp(wallMM/(1000*u),.0005f,brush.member.maxWall(brush.span));
+   wallMM=brush.member.wall*1000*u;
+  }
   if(keepDensity&&prev>0)
    brush.kg=clamp(brush.kg/prev*paintVolume(brush,s.dims.edge),.000001f,1.e9f);
  }
@@ -105,7 +134,7 @@ struct MapEditor {
   Paint p=brush;
   if(s.form[i]==CUBOID||p.form==CUBOID){
    float rho=p.kg/paintVolume(p,s.dims.edge);
-   p.form=s.form[i];p.part=s.part[i];p.span=s.span[i];
+   p.form=s.form[i];p.part=s.part[i];p.span=s.span[i];p.member=s.member[i];
    p.kg=clamp(rho*paintVolume(p,s.dims.edge),.000001f,1.e9f);
   }
   return p;
@@ -223,9 +252,8 @@ struct MapEditor {
     Paint ink=clipboard[i].ink;ink.part=rotatedPart(ink.part,turns);
     for(int r=0;r<turns;r++){
      p={-p.z-footprint(ink).z+1,p.y,p.x};
-     if(ink.form==CUBOID)ink.span={ink.span.z,ink.span.y,ink.span.x};
+     ink.yaw();
     }
-    if((turns&1)&&prismForm(ink.form))ink.form=ink.form==PRISM?PRISM_X:PRISM;
     add({b.x+p.x,b.y+p.y,b.z+p.z},ink);
    }
   }else if(tool==BOX||tool==FRAME)rectangle(a,b,s.phase);

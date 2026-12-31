@@ -90,7 +90,7 @@ struct Recovery {
   f.one(g.broken);f.many(g.degree,n);f.many(g.joints,g.count);
   if(!f.ok)return false;
   if(f.reading){
-   for(int i=0;i<n;i++)if(s.body[i].part<0||s.body[i].part>s.pieceCount||s.owner[i]<0||s.owner[i]>=n)return false;
+   for(int i=0;i<n;i++)if(s.body[i].sections<0||s.body[i].sections>4||s.body[i].part<0||s.body[i].part>s.pieceCount||s.owner[i]<0||s.owner[i]>=n)return false;
    for(int j=0;j<g.count;j++){
     auto& e=g.joints[j];
     if(e.a<0||e.a>=n||e.b<0||e.b>=n||e.axis<0||e.axis>2)return false;

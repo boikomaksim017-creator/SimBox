@@ -15,7 +15,7 @@ using PathChar=char;
 // SBX1, little endian. Persist the experiment, never process state, device
 // identifiers, hidden cells, temporary files, or stale data beyond the counts.
 struct MapFile {
- // Keep the v9/v10 layout and append one V per object only in v11.
+ // v11 appends a size table to v9/v10. v12 appends the section descriptors.
  struct Record {
   Cell cell;
   struct {Surface surface;float kg;int form;int recipe:16,part:16;} paint;
@@ -32,9 +32,9 @@ struct MapFile {
   ImpactConfig impact;
   Limits limits;Recipes recipes;int spatialMM;
   Record blocks[MAX_N];
-  V extension[MAX_N];
+  V extension[MAX_N];Member members[MAX_N];
  } data;
- static constexpr u32 header=sizeof(Data)-(sizeof(Record)+sizeof(V))*MAX_N;
+ static constexpr u32 header=sizeof(Data)-(sizeof(Record)+sizeof(V)+sizeof(Member))*MAX_N;
  static_assert(sizeof(Record)==44&&sizeof(Event)==76&&header==132+76*MAX_SHOTS+36+sizeof(Limits)+sizeof(Recipes));
  byte used[mapVolume];
  PathChar path[1024],temporary[1032];
@@ -45,14 +45,16 @@ struct MapFile {
   return (!p.part||(p.form==BLOCK&&p.part>0&&p.part<2048&&(p.part&15)>=1&&(p.part&15)<=SHELVES))&&s.kind>=0&&s.kind<materialCount&&p.form>=BLOCK&&p.form<=CUBOID&&p.validSpan()&&range(p.kg,.000001f,1.e9f)&&range(s.bond,0,10)
    &&range(s.hardness,.05f,10)&&range(s.friction,0,2)&&range(s.restitution,0,1);
  }
- u32 size()const{return header+data.n*(sizeof(Record)+(data.version==11?sizeof(V):0));}
+ u32 size()const{return header+data.n*(sizeof(Record)+(data.version>=11?sizeof(V):0)+(data.version==12?sizeof(Member):0));}
  // Packed size table begins immediately after the used records, independent
  // of MAX_N. Read it only after checking n and the exact file length.
  u32 spanOffset(int i)const{return header+data.n*sizeof(Record)+i*sizeof(V);}
+ u32 memberOffset(int i)const{return spanOffset(data.n)+i*sizeof(Member);}
  Paint ink(int i)const{
   auto& p=data.blocks[i].paint;
   Paint result={p.surface,p.kg,p.form,p.recipe,p.part};
-  if(data.version==11)memcpy(&result.span,(const byte*)&data+spanOffset(i),sizeof(V));
+  if(data.version==12)memcpy(&result.member,(const byte*)&data+memberOffset(i),sizeof(Member));
+  if(data.version>=11)memcpy(&result.span,(const byte*)&data+spanOffset(i),sizeof(V));
   return result;
  }
  u32 checksum()const{
@@ -63,7 +65,7 @@ struct MapFile {
  }
  bool verify(u32 length){
   const Data& d=data;
-  if(length<header||d.magic!=0x31584253u||(d.version!=9&&d.version!=10&&d.version!=11)||d.spatialMM<10||d.spatialMM>500||!d.limits.valid()||d.n>d.limits.blocks||!d.recipes.valid()||!d.impact.valid()||(!d.nodes&&d.impact.enabled)||!d.air.valid()||!d.dims.valid()||!d.detail.valid()||d.nodes<0||d.nodes>1||d.quality<0||d.quality>2||
+  if(length<header||d.magic!=0x31584253u||(d.version<9||d.version>12)||d.spatialMM<10||d.spatialMM>500||!d.limits.valid()||d.n>d.limits.blocks||!d.recipes.valid()||!d.impact.valid()||(!d.nodes&&d.impact.enabled)||!d.air.valid()||!d.dims.valid()||!d.detail.valid()||d.nodes<0||d.nodes>1||d.quality<0||d.quality>2||
     d.n<0||d.n>MAX_N||d.count<0||d.count>MAX_SHOTS||d.phase<0||d.phase>3||
     d.preset<0||d.preset>4||length!=size()||checksum()!=d.checksum)return false;
   if(d.duration<1||d.duration>60||d.hz<10||d.hz>1000||d.rate<1||d.rate>d.hz||
@@ -76,7 +78,7 @@ struct MapFile {
    int slot=b.paint.recipe;
    if(slot&&(!d.recipes.has(slot)||d.recipes.get(slot).surface.kind!=b.paint.surface.kind))return false;
    Paint p=ink(i);
-   if(!valid(p)||(p.form&&d.nodes)||(p.form==CUBOID&&d.version!=11))return false;
+   if(!valid(p)||(p.form&&d.nodes)||(p.form==CUBOID&&d.version<11))return false;
    if(p.form!=CUBOID&&(p.span.x!=0||p.span.y!=0||p.span.z!=0))return false;
    if(!visitCells(b.cell,footprint(p),[&](Cell c){
     auto& flag=used[address(c)];if(flag)return false;flag=1;return true;
@@ -106,10 +108,13 @@ struct MapFile {
   for(int i=0;i<d.n;i++){
    Paint p=scene.paint(i);
    d.blocks[i]={gridCell(scene.home[i],scene.phase),{p.surface,p.kg,p.form,p.recipe,p.part}};
-   if(p.form==CUBOID)d.version=11;
+   if(p.member.kind)d.version=12;
+   else if(p.form==CUBOID&&d.version<11)d.version=11;
    else if(p.part&&d.version==9)d.version=10;
   }
-  if(d.version==11)for(int i=0;i<d.n;i++)if(scene.form[i]==CUBOID)
+  if(d.version==12)for(int i=0;i<d.n;i++)
+   memcpy((byte*)&data+memberOffset(i),scene.member+i,sizeof(Member));
+  if(d.version>=11)for(int i=0;i<d.n;i++)if(scene.form[i]==CUBOID)
    memcpy((byte*)&data+spanOffset(i),scene.span+i,sizeof(V));
   d.checksum=checksum();return verify(size());
  }

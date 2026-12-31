@@ -49,6 +49,8 @@ static void rigid(){
  save("rigid.abc");assert(writer.total==3);
  sim.scene.form[0]=CUBOID;sim.scene.span[0]={2.25f,.25f,.6f};
  save("cuboid.abc");assert(writer.total==3);
+ sim.scene.member[0]={TUBE,3,2,.04f};
+ save("tube.abc");assert(writer.total==3);
  sim.stop();
 }
 static void broken(bool fine){

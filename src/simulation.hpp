@@ -98,11 +98,21 @@ struct Cache {
   return true;
  }
 };
-inline V pos(Particle a){return {a.x,a.y,a.z};}
-inline V vel(Particle a){return {a.vx,a.vy,a.vz};}
+inline V pos(const Particle& a){return {a.x,a.y,a.z};}
+inline V vel(const Particle& a){return {a.vx,a.vy,a.vz};}
 inline V vector3(Axis a){return {a.x,a.y,a.z};}
 inline Axis axis3(V a){return {a.x,a.y,a.z};}
-static_assert(sizeof(Particle)==132&&CUBOID==4);
+static_assert(sizeof(Particle)==256&&CUBOID==4);
+inline void loadProfile(Particle& a,const Profile& g){
+ a.sections=g.count;
+ for(int k=0;k<g.count;k++){
+  a.centers[k]=axis3(g.boxes[k].center);
+  a.sizes[k]=axis3(g.boxes[k].half);
+ }
+ V diag,off;g.tensor(diag,off);
+ a.diagonal=axis3(diag);a.offDiagonal=axis3(off);
+ a.radii=plus3(a.radii,ax(ab(g.centroid.x),ab(g.centroid.y),ab(g.centroid.z)));
+}
 inline void orient(Particle& a,Q q){
  a.axis[0]=axis3(rotate(q,{1,0,0}));
  a.axis[1]=axis3(rotate(q,{0,1,0}));
@@ -258,14 +268,17 @@ struct Simulation {
   // A contact can span the whole diagonal of the largest body. Use the
   // same hash width for CPU, accelerator and the final projection pass.
   float width=0;
-  for(int i=0;i<n;i++)if(scene.form[i]==CUBOID)width=maxv(width,len(scene.span[i]));
-  float scale=width>0?1.f/(maxv(1.04f,width)+.026f):1.f;
+
   for(int i=0;i<n;i++){V p=scene.center(i);body[i]={};
-   body[i].radii=axis3(scene.halfSize(i));body[i].cellScale=scale;
+   body[i].radii=axis3(scene.halfSize(i));
+   if(scene.member[i].profile())loadProfile(body[i],scene.paint(i).profile());
+   if(scene.form[i]==CUBOID)width=maxv(width,2*len(vector3(body[i].radii)));
    body[i].form=scene.form[i];body[i].kg=scene.kg[i];
    body[i].mu=scene.surface[i].friction;body[i].bounce=scene.surface[i].restitution;
    body[i].pinned=!scene.form[i]&&p.y<pitch&&scene.surface[i].bond>0;
    body[i].x=p.x;body[i].y=p.y;body[i].z=p.z;now[i]={p,{0,0,0,1}};orient(body[i],now[i].q);}
+  float scale=width>0?1.f/(maxv(1.04f,width)+.026f):1.f;
+  for(int i=0;i<n;i++)body[i].cellScale=scale;
   structure.build(scene,opt.strength);
   labelComponents();
   if(opt.nodes){
@@ -417,7 +430,11 @@ struct Simulation {
    V drift=vel(body[i])*h,center=now[i].p;
    BallSweep sweep{p,displacement-drift,drift,r,i,-1,-1,&hit};
    if(!opt.nodes){
-    if(scene.form[i]==CUBOID)sweep.box(center,now[i].q,scene.halfSize(i));
+    if(body[i].sections){
+     const auto& a=body[i];
+     for(int k=0;k<a.sections;k++)
+      sweep.box(center+rotate(now[i].q,vector3(a.centers[k])),now[i].q,vector3(a.sizes[k]));
+    }else if(scene.form[i]==CUBOID)sweep.box(center,now[i].q,scene.halfSize(i));
     else sweep.solid(center,now[i].q,scene.form[i]);
    }else if(lattice.shape[i].broken&NodeShape::rubble){
     for(int k=0;k<8;k++){
@@ -803,8 +820,10 @@ struct Simulation {
      a.x+=move.x*c.share;a.y+=move.y*c.share;a.z+=move.z*c.share;
      b.x-=move.x*(1-c.share);b.y-=move.y*(1-c.share);b.z-=move.z*(1-c.share);
     }
-    for(int i=0;i<n;i++)if(!body[i].pinned)
-     body[i].y=maxv(body[i].y,reach(&body[i],ax(0,-1,0))+.004f);
+    for(int i=0;i<n;i++)if(!body[i].pinned){
+     Axis point;
+     body[i].y=maxv(body[i].y,floorReach(&body[i],&point)+.004f);
+    }
     if(residual<.00005f)break;
    }
   }

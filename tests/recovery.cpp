@@ -63,6 +63,7 @@ int main(int argc,char** argv){
   scene.count=1;scene.events[0]={{.035f,1.42f,2},{0,0,-1},0,0,.1f,50,100,1,.3f};
   if(!model){
    scene.add(-4,6,0);scene.form[scene.n-1]=CUBOID;scene.span[scene.n-1]={4.75f,.2f,.45f};
+   scene.member[scene.n-1]={CHANNEL,3,2,.023f};
   }
   Recovery a={};a.inspect(true);a.discard();
   assert(sim.begin(scene,o));while(sim.busy)assert(sim.step());
