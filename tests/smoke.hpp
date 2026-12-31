@@ -119,6 +119,20 @@ static int smokeTest(){
  printf("Map studio: %d blocks, drag, undo, selection, stamp, save, open, bake PASS\n",building);
  key(27);if(!app.building)return 56;
  key(27);if(app.mode!=EDIT||app.building)return 57;
+ // Shallow angle to a floor. A ray through the centre of the adjacent
+ // cell would intersect Z=8, but the actual contact with the floor is Z=5.
+ key('B');app.scene.make(3);
+ for(int i=0;i<771;i++)app.scene.add(float(i%28-9),4,float(i/28-10));
+ app.map.reset(app.scene);app.map.onSurface=true;app.map.radius=0;app.map.height=1;
+ app.map.brush=palette[2].paint;app.changeTool(BRUSH);
+ app.cam.p={3.f,3.6f,6.6f};app.cam.yaw=0;app.cam.tilt=-.16514868f;app.cam.basis();
+ app.mouseX=687;app.mouseY=420;frame();
+ if(app.map.amount!=1||!equal(app.map.plan[0],{5,5,5}))return 63;
+ input.hold=true;click(687,420);frame();frame();
+ input.hold=false;frame();
+ printf("Brush at shallow angle: 771 -> %d, target=5/5/5\n",app.scene.n);fflush(stdout);
+ if(app.scene.n!=772||app.map.at({5,5,5})<0||app.map.at({5,5,6})>=0)return 64;
+ key('Z');if(app.scene.n!=771)return 65;
  printf("Rendering, input, edit, cancel, playback, scrubbing, event tools: PASS\n");
  return 0;
 }

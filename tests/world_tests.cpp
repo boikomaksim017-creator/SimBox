@@ -60,5 +60,19 @@ int main(){
  // Without gravity there is no bending load on the remaining cantilever.
  opt.gravity=0;opt.duration=1;charges();run(opt);
  assert(eastHeight(.32)>initial-.02f);
+ // High side impact leaves the footprint intact. The roof must respond,
+ // even if the damaged masonry remains inside its support polygon.
+ opt.defaults();opt.duration=6;
+ bridge.make(1);bridge.events[bridge.count++]={{1.5f,11.7f,2.7f},{},28.f,6.3f,.25f,0,0,0};
+ run(opt);
+ int roof=bridge.n-1;
+ float peak=0;int frame=0;
+ for(int i=0;i<=opt.duration*opt.rate;i++){
+  V d=world.cache.at(i)[roof].p-bridge.home[roof];
+  if(len(d)>peak){peak=len(d);frame=i;}
+ }
+ printf("Sway side impact: roof peak %.6f m at frame %d, moving %d, pieces %d\n",peak,frame,world.moving,world.pieceCount);
+ fflush(stdout);
+ assert(peak>.005f);
  world.stop();
 }
