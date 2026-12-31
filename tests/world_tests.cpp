@@ -107,22 +107,34 @@ static void continuity(bool changeCourse,int sub){
  if(changeCourse)assert(from!=to);else assert(root!=oldRoot);
  assert(error<.002f/sub);
 }
+// Scan the entire interval, including the two adjacent 60 Hz samples
+// around 1.44 s. A frozen roof or one that detached early cannot pass.
 static void traceSide(float x,float y,float power,float radius){
  bridge.make(1);bridge.events[bridge.count++]={{x,y,2.7f},{},power,radius,.65f,0,0,0};
  Options o;o.defaults();o.duration=2;assert(world.begin(bridge,o));
- int roof=bridge.n-50;float peak=0;int frame=0;int from=0,to=0;
+ int roof=bridge.n-50;float peak=0,swing=0;int frame=0;int from=0,to=0,changes=0;
  while(world.busy){
   V p=world.now[roof].p,v=vel(world.body[roof]);int r=world.owner[roof];
   int level=r>=0?world.modes[r].section.level:0;
   assert(world.step());
-  if(world.body[roof].live)break;
+  assert(!world.body[roof].live);
   int root=world.owner[roof],next=root>=0?world.modes[root].section.level:0;
-  float jump=len(world.now[roof].p-p-v*(1.f/60));
+  V recorded=world.cache.at(world.tick)[roof].p;
+  assert(len(recorded-world.now[roof].p)<1.e-6f);
+  float jump=len(recorded-p-v*(1.f/60));
+  if(world.tick>60){
+   swing=maxv(swing,len(recorded-bridge.home[roof]));
+   if(level!=next)changes++;
+  }
+  if(world.tick==61||world.tick==86||world.tick==87||world.tick==108)
+   printf("Recoil frame %d: course %d->%d, deflection %.5f m, step %.5f m, speed %.4f m/s\n",
+    world.tick,level,next,len(recorded-bridge.home[roof]),len(recorded-p),len(vel(world.body[roof])));
+
   if(world.tick>40&&jump>peak){peak=jump;frame=world.tick;from=level;to=next;}
  }
  printf("Recoil scan: x=%.1f y=%.1f power %.1f r=%.2f max error %.5f m at %d, course %d -> %d, moving %d\n",
   x,y,power,radius,peak,frame,from,to,world.moving);fflush(stdout);
- assert(peak<.01f);
+ assert(peak<.01f&&swing>.05f&&changes>0);
 }
 int main(){
  contacts();

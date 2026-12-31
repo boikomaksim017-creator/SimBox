@@ -15,22 +15,27 @@ jobs:
           persist-credentials: false
       - run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends glslang-tools libsdl2-dev libgl1-mesa-dri pocl-opencl-icd ocl-icd-libopencl1 imagemagick
+          sudo apt-get install -y --no-install-recommends glslang-tools libsdl2-dev libgl1-mesa-dri pocl-opencl-icd ocl-icd-libopencl1 imagemagick ffmpeg
       - name: Validate embedded GLSL and prevent built-in name collisions
         run: python3 tests/shaders.py
       - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DSIMBOX_TEST_POCL=ON
       - run: cmake --build build --config Release --parallel
       - run: ctest --test-dir build -C Release --output-on-failure --no-tests=error -V
+        env:
+          SIMBOX_CAPTURE_RECOIL: "1"
       - name: Capture the regression scene
         run: |
           cd build
-          for image in bridge-before bridge-fall bridge-after tower-start tower-tilt tower-after map-editor map-selection map-brush fill-preview flex-sway flex-impact flex-tilt flex-end; do
+          for image in bridge-before bridge-fall bridge-after tower-start tower-tilt tower-after map-editor map-selection map-brush fill-preview flex-sway flex-impact flex-tilt flex-end recoil-start recoil-load recoil-return; do
             convert "$image.ppm" "$image.png"
           done
+          ffmpeg -loglevel error -framerate 30 -i recoil-%03d.ppm -an -c:v libx264 -preset veryfast -crf 16 -pix_fmt yuv420p -movflags +faststart SimBox-0.2.2-Recoil.mp4
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: SimBox-0.2.2-frames
-          path: build/*.png
+          path: |
+            build/*.png
+            build/*.mp4
           if-no-files-found: error
           retention-days: 10
   windows:
@@ -67,7 +72,7 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Path dist | Out-Null
-          Copy-Item build/Release/SimBox.exe, build/Tower-Sway.sbx, build/Tower-Side.sbx, README.md, assets/LICENSE-OpenSans.txt, assets/OpenSans-NOTICE.txt dist/
+          Copy-Item build/Release/SimBox.exe, build/Tower-Sway.sbx, build/Tower-Side.sbx, build/Tower-Recoil.sbx, README.md, assets/LICENSE-OpenSans.txt, assets/OpenSans-NOTICE.txt dist/
           Rename-Item dist/SimBox.exe SimBox-0.2.2.exe
           $sha = (Get-FileHash dist/SimBox-0.2.2.exe -Algorithm SHA256).Hash.ToLowerInvariant()
           "$sha  SimBox-0.2.2.exe" | Set-Content dist/SHA256SUMS.txt -Encoding ascii

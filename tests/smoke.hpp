@@ -154,10 +154,11 @@ static int smokeTest(){
  if(app.scene.n!=143)return 73;
  key('Z');if(app.scene.n!=44)return 74;
  key(27);app.load(1);
- // Round-trip the two packaged examples before simulating them. Only
+ // Round-trip the packaged examples before simulating them. Only
  // the packaging job writes files, and it never overwrites existing maps.
- auto example=[](const char* name,float power){
+ auto example=[](const char* name,float power,bool recoil=false){
   app.scene.events[0]={{1.8f,12.15f,2.7f},{},power,5.35f,.25f,0,0,0};
+  if(recoil)app.scene.events[0]={{2.4f,11.1f,2.7f},{},power,4.7f,.65f,0,0,0};
   app.options.defaults();
   if(!app.file.encode(app.scene,app.options))return false;
   if(getenv("SIMBOX_PACKAGE_EXAMPLES")){
@@ -184,9 +185,35 @@ static int smokeTest(){
  if(app.mode!=PLAYBACK)return 75;
  app.playing=false;app.showMass=true;
  app.t=.55;frame();shot("flex-impact");
- app.t=5.75;frame();shot("flex-tilt");
+ app.t=3.45;frame();shot("flex-tilt");
  app.t=10;frame();shot("flex-end");
  if(app.poses[app.scene.n-1].p.y>12.f)return 82;
+ // Start at the editor pose with the same time base as the reported shot.
+ key(27);app.load(1);
+ if(!example("Tower-Recoil.sbx",20.f,true))return 83;
+ key(32);while(app.mode==BAKE)app.work();
+ if(app.mode!=PLAYBACK)return 84;
+ app.playing=false;app.showMass=true;app.speedIndex=3;
+ app.cam.yaw=.44f;app.cam.tilt=-.18f;app.cam.basis();
+ app.cam.p=V{0,10.7f,0}-app.cam.d*15.f;
+ const double times[]={1.02,1.44,1.80};
+ const char* shots[]={"recoil-start","recoil-load","recoil-return"};
+ for(int i=0;i<3;i++){
+  app.t=times[i];frame();shot(shots[i]);
+  if(app.mode!=PLAYBACK||app.scene.n!=1500)return 85;
+  int i0=int(app.t*60);
+  V a=app.sim.cache.at(i0)[1450].p,b=app.sim.cache.at(i0+1)[1450].p;
+  V expected=a+(b-a)*float(app.t*60-i0);
+  if(len(app.poses[1450].p-expected)>1.e-5f)return 86;
+ }
+ if(getenv("SIMBOX_CAPTURE_RECOIL")){
+  // One original 60 Hz sample per 30 fps movie frame. Use a fixed
+  // camera, no filtering, and highlight 0.5x in the timeline.
+  for(int k=0;k<150;k++){
+   char name[64];formatText(name,"recoil-%03d",k);
+   app.t=(30+k)/60.;frame();shot(name);
+  }
+ }
  printf("Rendering, input, edit, cancel, playback, scrubbing, event tools: PASS\n");
  return 0;
 }
