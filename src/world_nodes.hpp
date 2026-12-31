@@ -274,7 +274,15 @@ struct NodeLattice {
    if(debris.enabled){
     if(!debris.retire(i,s,b.v,load,collision))return;
     if(c.wear>=1)debris.wearBreaks++;
-    for(int id:g.link[i])if(id>=0&&!g.joints[id].broken)expose(g,id);
+    // Only the neighbours touching this cell at failure acquire a chipped
+    // rim. A seam opening by itself does not cut into the exposed surface.
+    for(int side=0;side<6;side++){
+     int id=g.link[i][side];if(id<0)continue;
+     auto& joint=g.joints[id];int other=joint.a==i?joint.b:joint.a;
+     if(!debris.cells[other].retired&&len(s.center()-shape[other].center())<1.2f*pitch)
+      debris.log.marks[other].rim[side^1]=debris.time;
+     if(!joint.broken)expose(g,id);
+    }
     fractures+=28-broken;s.broken=(NodeShape::rubble<<1)-1;
     g.separate(i,*scene);return;
    }

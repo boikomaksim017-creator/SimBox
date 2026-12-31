@@ -363,8 +363,8 @@ static int smokeTest(){
  auto pointOnScreen=app.cam.project(flight.sample(app.t,app.options).p,W,Ht);
  if(pointOnScreen.x<0||pointOnScreen.x>W||pointOnScreen.y<0||pointOnScreen.y>Ht)return 130;
  app.t=impactTime+.085;frame();shot("projectile-impact");
- if(!d.track.visible)return 131;
- click(308,740);if(app.t>=impactTime||d.track.visible)return 132;
+ if(!d.track.visible||!app.renderer.rimCount)return 131;
+ click(308,740);if(app.t>=impactTime||d.track.visible||app.renderer.rimCount)return 132;
  printf("Projectile: diameter %.2f m, impact %.6f s, %d fragments of %d, L%d, jump and rewind PASS\n",
   double(shotEvent.diameter),impactTime,d.live,detail.limit,d.deepest);
  auto exitView=[&](){

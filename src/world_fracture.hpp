@@ -55,13 +55,14 @@ struct ImpactCue {float time;V p,normal;float power;int kind,type;};
 struct FractureLog {
  static constexpr int capacity=65536;
  ImpactCue cues[capacity];int count,dropped;
- struct Marks {float cracks[4],face[6],nextSound;int crackFaces;};
+ struct Marks {float cracks[4],face[6],rim[6],nextSound;int crackFaces;};
  Marks marks[MAX_N];
  void reset(int n){
   count=dropped=0;
   for(int i=0;i<n;i++){
    for(float& t:marks[i].cracks)t=1000;
    for(float& t:marks[i].face)t=1000;
+   for(float& t:marks[i].rim)t=1000;
    marks[i].nextSound=0;marks[i].crackFaces=0;
   }
  }
@@ -91,6 +92,9 @@ struct FractureLog {
  }
  float crack(int i,float time)const{
   float f=0;for(float t:marks[i].cracks)if(t<=time)f+=.25f;return f;
+ }
+ int rim(int i,float time)const{
+  int mask=0;for(int k=0;k<6;k++)if(marks[i].rim[k]<=time)mask|=1<<k;return mask;
  }
  int exposed(int i,float time)const{
   int mask=0;for(int k=0;k<6;k++)if(marks[i].face[k]<=time)mask|=1<<k;return mask;

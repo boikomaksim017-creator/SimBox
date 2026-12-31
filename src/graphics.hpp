@@ -51,11 +51,40 @@ vec3 cornerAt(vec3 p){return nodes[(p.x>0.?1:0)+(p.y>0.?2:0)+(p.z>0.?4:0)];}
 uniform vec4 eye,forward,rightAxis,upAxis;
 uniform int pass;
 out vec3 localPos,world,normal,lightpos;
+out float chipped;
 flat out vec4 meta;
 vec3 rot(vec3 p){return p+2.*cross(rotation.xyz,cross(rotation.xyz,p)+rotation.w*p);}
+// All six faces sample one 3D function. The same edge therefore has
+// identical cut points on both incident faces, including the shadow pass.
+vec3 rimPoint(vec3 p){
+ vec3 v=fract((p+vec3(detail.w*11.37))*vec3(.317,.569,.821));
+ v+=dot(v,v.zxy+17.01);
+ vec3 grain=fract((v+v.yzx)*v.zxy);
+ int mask=int(detail.y)>>12;
+ vec3 cut=vec3(0.);
+ for(int i=0;i<3;i++){
+  int side=2*i+(p[i]<0.?1:0);
+  if((mask&(1<<side))==0)continue;
+  float ramp=smoothstep(.56,1.,abs(p[i]));
+  cut[i]=(-stone.x-2.)*(.06+.94*grain[i])*ramp;
+ }
+ float depth=max(cut.x,max(cut.y,cut.z));
+ chipped=depth;
+ vec3 q=p*(1.-cut-.55*max(vec3(0.),depth-cut)*p*p);
+ vec3 t=q*.5+.5;
+ return mix(mix(mix(nodes[0],nodes[1],t.x),mix(nodes[2],nodes[3],t.x),t.y),
+            mix(mix(nodes[4],nodes[5],t.x),mix(nodes[6],nodes[7],t.x),t.y),t.z);
+}
 void main(){
- int face=(gl_VertexID/6)%6,k=gl_VertexID%6;
+ chipped=0.;
+ bool rim=stone.x< -1.5;
+ int face=(gl_VertexID/(rim?384:6))%6,k=gl_VertexID%6;
  float x=(k==1||k==2||k==4)?1.:-1., y=(k==2||k>=4)?1.:-1.;
+ if(rim){
+  int tile=(gl_VertexID/6)%64;
+  x=(float(tile%8)+.5*(1.+x))*.25-1.;
+  y=(float(tile/8)+.5*(1.+y))*.25-1.;
+ }
  vec3 n=vec3(0);n[face/2]=(face%2==0?1.:-1.);
  vec3 a=n.yzx,b=cross(n,a);
  vec3 p=n+x*a+y*b;
@@ -79,6 +108,7 @@ void main(){
   p=vec3(cos(az)*cos(lat),sin(lat),sin(az)*cos(lat));
   world=position+stone.x*p;normal=p;
  }
+ else if(rim){world=rimPoint(p);normal=n;}
  else if(stone.x<0.){
   world=cornerAt(p);
   vec3 start=cornerAt(n-a-b),end=cornerAt(n+a+b);
@@ -99,6 +129,7 @@ void main(){
 )GL";
 static const char fs3d[]=R"GL(#version 330 core
 in vec3 localPos,world,normal,lightpos;
+in float chipped;
 flat in vec4 fractureData;
 flat in vec3 particleTint;
 flat in vec4 meta;
@@ -129,6 +160,10 @@ void main(){
   return;
  }
  vec3 n=normalize(normal),c;
+ if(meta.x< -1.5){
+  vec3 facet=cross(dFdx(world),dFdy(world));
+  if(dot(facet,facet)>1.e-16)n=normalize(facet);
+ }
  vec3 sun=normalize(vec3(-.59,1.,.8));
  float lighting=shade()*min(1.,1.24*max(dot(n,sun),0.));
  float distanceToEye=length(eye.xyz-world);
@@ -192,10 +227,11 @@ void main(){
   }
   c+=.038*max(dot(n,vec3(-1.,0.,0.)),0.);
   if(fractureData.z<.5)c*=1.-.27*smoothstep(.89,1.,e);
-  if(fractureData.y>.5){
+  if(fractureData.y>.5||chipped>.005){
    float closeUp=1.-smoothstep(.035,.16,length(fwidth(localPos)));
    float rough=(sbStoneHash(floor(localPos*22.))-.5)*closeUp;
    c=c*(.96+.09*rough)+vec3(.037,.032,.024)+grain*closeUp;
+   c*=1.-.24*smoothstep(.012,.19,chipped);
   }
   if(fractureData.x>0.){
    vec2 xy=p.z>.9999?localPos.xy:p.x>.9999?localPos.zy:localPos.xz;
@@ -312,7 +348,7 @@ static void label(float x,float cy,const char*s,float size=15,u32 color=0xf2f5fa
 }
 struct Renderer {
  u32 sky,main,shadow,flat,vao,buffer,depth,fb,ui,vertices,font;
- Instance all[maxLeaves+MAX_N+10002];
+ Instance all[maxLeaves+MAX_N+10002],rims[MAX_N];int rimCount;
  bool init(){
 #define LOAD(ret,name,...) if(!(gl##name=(decltype(gl##name))glAddress("gl"#name))){report("OpenGL 3.3 required: gl"#name);return false;}
   FUNCTIONS(LOAD)
@@ -391,7 +427,7 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
  }
  void draw(Camera& cam,Pose* pose,const Scene& scene,int selected,int w,int h,MapEditor* edit=nullptr,const NodeShape* cells=nullptr,const ShardWorld* d=nullptr,float time=0,bool hideGrid=false,
            const Flight* flights=nullptr,const Options* settings=nullptr){
-  Instance balls[MAX_SHOTS];int shots=0;
+  Instance balls[MAX_SHOTS];int shots=0;rimCount=0;
   if(settings)for(int k=0;k<scene.count;k++){
    const auto& e=scene.events[k];if(!e.projectile)continue;
    if(flights&&(!flights[k].count||time<e.delay))continue;
@@ -421,7 +457,13 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
      if(hideGrid)p+=(p-pose[i].p)*((pitch-blockSide)/blockSide);
      all[n].nodes[j]=p;
     }
-    n++;
+    int rim=d&&d->enabled?d->log.rim(i,float(floor(time*d->opt.rate+.00001)/d->opt.rate)):0;
+    float rough=laws[scene.surface[i].kind].roughness;
+    if(rim&&rough>=.20f){
+     auto& edge=rims[rimCount++];edge=all[n];
+     edge.detail.y=float(mask|(rim<<12));
+     edge.half=-2-minv(.48f,1.35f*rough);
+    }else n++;
    }
   }
   if(d&&d->enabled){
@@ -465,14 +507,18 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
    }
   }
   glBindVertexArray(vao);glBindBuffer(0x8892,buffer);
-  auto drawBalls=[&](){
+  auto drawDetails=[&](){
+   if(rimCount){
+    glBufferData(0x8892,sizeof(Instance)*rimCount,rims,0x88e0);
+    glDrawArraysInstanced(4,0,36*64,rimCount);
+   }
    if(!shots)return;
    glBufferData(0x8892,sizeof(Instance)*shots,balls,0x88e0);
    glDrawArraysInstanced(4,0,40*24*6,shots);
   };
   glEnable(0x0b71);glDisable(0x0be2);glBindFramebuffer(0x8d40,fb);glViewport(0,0,2048,2048);
   glClear(0x100);glUseProgram(shadow);glUniform1i(glGetUniformLocation(shadow,"pass"),1);
-  drawBalls();
+  drawDetails();
   glBufferData(0x8892,sizeof(Instance)*(n+1+pending),all,0x88e0);
   glDrawArraysInstanced(4,0,36,n);
   glBindFramebuffer(0x8d40,0);glViewport(0,0,w,h);
@@ -480,7 +526,7 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
   glBindTexture(3553,depth);vec(main,"eye",cam.p,cam.xoff);vec(main,"forward",cam.d,0);
   vec(main,"rightAxis",cam.r,2.f*cam.focal*h/w);vec(main,"upAxis",cam.u,2.f*cam.focal);
   V shift=lattice(scene.phase);vec(main,"workspace",{shift.x,shift.z,0},edit?1.f:0.f);
-  glDrawArraysInstanced(4,0,36,n+1);drawBalls();
+  glDrawArraysInstanced(4,0,36,n+1);drawDetails();
   if(d){
    int particles=effects(all+n+1,*d,time);
    if(particles){
