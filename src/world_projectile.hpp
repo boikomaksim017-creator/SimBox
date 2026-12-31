@@ -7,7 +7,7 @@ struct FlightPoint {
  V p,v;double time;bool resting;
  // An inward-moving contact must wait for the other body to advance.
  // The next sweep resumes with the velocity from impulse exchange.
- double resume=0;
+ double resume;
  FlightPoint at(double t,const Options& settings)const{
   double start=maxv(time,resume);
   if(resting||t<=start)return {p,v,t,resting,resume};
@@ -16,7 +16,7 @@ struct FlightPoint {
   double length=k*h>.00001?(1.-decay)/k:h*(1.-.5*k*h);
   double fall=k*h>.00001?(h-length)/k:.5*h*h;
   V g={0,-settings.gravity,0};
-  return {p+v*float(length)+g*float(fall),v*float(decay)+g*float(length),t,false};
+  return {p+v*float(length)+g*float(fall),v*float(decay)+g*float(length),t,false,0};
  }
 };
 struct Flight {
@@ -41,7 +41,7 @@ struct Flight {
 };
 inline FlightPoint launch(const Event& e){
  V p=e.p;p.y=maxv(p.y,e.ballRadius()+.004f);
- return {p,e.dir*e.speed,e.delay,false};
+ return {p,e.dir*e.speed,e.delay,false,0};
 }
 
 // Sweep a sphere over the actual surface triangles, including rounded
