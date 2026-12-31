@@ -460,15 +460,25 @@ struct Simulation {
   int frequency=opt.hz*opt.sub;float dt=1.f/frequency;
   bool save=!trial&&!scanning&&(tick+1)*opt.rate>=cache.frames*frequency;
   if(save)memcpy(last,now,n*sizeof(Pose));
-  if(save&&opt.nodes)memcpy(lattice.previous,lattice.shape,n*sizeof(NodeShape));
+  // Align the variable population and the source lattice to the same clock.
   triggers(float(tick)/frequency,dt);
   if(opt.nodes){
    int before=structure.broken;
    int slices=lattice.options.slices();
+   int sampleTime=save?(cache.frames*frequency-tick*opt.rate)*slices:0;
    for(int s=0;s<slices;s++){
+    int offset=sampleTime-s*opt.rate;
+    bool record=offset>0&&offset<=opt.rate;
+    int before=0;
+    if(record&&offset<opt.rate){
+     memcpy(lattice.previous,lattice.shape,n*sizeof(NodeShape));
+     if(opt.fine())before=lattice.debris.capture();
+    }
     if(!lattice.advance(structure,compute.cpu,body,now))return fail("Нестабильный шаг. Увеличьте точность");
-    if(save&&opt.fine()&&s+1==maxv(1,(cache.frames*frequency-tick*opt.rate)*slices/opt.rate)){
-     if(!lattice.debris.save())return fail("Ошибка записи осколков. Проверьте диск");
+    if(record){
+     float fraction=float(offset)/opt.rate;
+     for(int i=0;i<n;i++)lattice.snap[i]=offset==opt.rate?lattice.shape[i]:interpolate(lattice.previous[i],lattice.shape[i],fraction);
+     if(opt.fine()&&!lattice.debris.save(before,fraction))return fail("Ошибка записи осколков. Проверьте диск");
     }
    }
    linksLost+=structure.broken-before;labelComponents();
@@ -488,13 +498,7 @@ struct Simulation {
   if(save){
    float f=float(cache.frames*frequency-tick*opt.rate)/opt.rate;
    for(int i=0;i<n;++i)snap[i]=blend(last[i],now[i],f);
-   if(opt.nodes)for(int i=0;i<n;i++)lattice.snap[i]=interpolate(lattice.previous[i],lattice.shape[i],f);
-   if(opt.fine())for(int i=0;i<n;i++)if(lattice.debris.cells[i].retired){
-    bool visible=lattice.debris.cells[i].birth<=float(cache.frames)/opt.rate+1.e-6f;
-    if(visible&&!(lattice.snap[i].broken&NodeShape::rubble))lattice.snap[i]=lattice.shape[i];
-    if(!visible)lattice.snap[i]=lattice.previous[i];
-    snap[i].p=lattice.snap[i].center();
-   }
+   if(opt.nodes)for(int i=0;i<n;i++)snap[i].p=lattice.snap[i].center();
    if(!cache.put(snap,MassFrame::blendAt(previous,measured,f),opt.nodes?lattice.snap:nullptr))return fail("Ошибка записи. Проверьте место на диске");
   }
   previous=measured;

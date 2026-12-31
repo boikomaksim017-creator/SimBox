@@ -106,7 +106,7 @@ inline Q deltaSpin(Q q,V omega,float dt){
 struct ShardWorld {
  struct Fragment {
   Pose pose;V v,spin,axis[3],half;
-  float mass,radius,peak,wear,age,birth;
+  float mass,radius,peak,wear,age;
   int owner,level,next;bool dead;
   float extent(V d)const{return ab(dot(d,axis[0]))*half.x+ab(dot(d,axis[1]))*half.y+ab(dot(d,axis[2]))*half.z;}
   V arm(V d)const{
@@ -130,7 +130,7 @@ struct ShardWorld {
   void kick(V r,V impulse){v+=impulse*(1/mass);spin+=invI(cross(r,impulse));}
  } parts[maxPieces];
  struct Cell {
-  float birth,risk,peak,slide,wear,shock,damage,local[8];bool refined,retired;
+  float risk,peak,slide,wear,shock,damage,local[8];bool refined,retired;
   V sum;
  } cells[MAX_N];
  int used,live,hot,splits,secondary,refined,blocked,deepest,wearBreaks,heads[BUCKETS];
@@ -149,10 +149,18 @@ struct ShardWorld {
    if(risk>.74f){hot++;c.refined=true;refined++;}
   }
  }
- bool save(){
+ int capture(){
   int count=0;
   for(int k=0;k<used;k++)if(!parts[k].dead)track.buffer[0][count++]={k,parts[k].pose};
-  return track.write(count);
+  return count;
+ }
+ bool save(int before=0,float fraction=1){
+  if(fraction>=1)return track.write(capture());
+  for(int k=0;k<before;k++){
+   auto& record=track.buffer[0][k];auto& a=parts[record.id];
+   if(!a.dead)record.pose=blend(record.pose,a.pose,fraction);
+  }
+  return track.write(before);
  }
  float threshold(int i)const{
   auto m=scene->surface[i];return laws[m.kind].impact*root(m.hardness/palette[m.kind].paint.surface.hardness)*opt.strength;
@@ -166,7 +174,7 @@ struct ShardWorld {
  bool room(int cost)const{return live+cost<=opt.detail.limit&&used+8<=maxPieces;}
  // Eight equal-volume children inherit the velocity field about the parent's
  // centre of mass. Grain runs along X: long splinters use one X slab.
- void split(Fragment parent,float energy,const V* nodal=nullptr){
+ void split(Fragment parent,float energy,const V* nodal=nullptr,float release=0){
   int i=parent.owner,kind=scene->surface[i].kind,start=used;
   if(parent.level){live--;splits++;}
   deepest=maxv(deepest,parent.level+1);
@@ -179,10 +187,19 @@ struct ShardWorld {
    if(fibres){offset.x=0;offset.y=(2*(a&3)-3)*h.y;}
    V r=rotate(parent.pose.q,offset);
    auto& f=parts[used++];live++;f={};f.owner=i;f.level=parent.level+1;
-   f.mass=parent.mass*.125f;f.pose={parent.pose.p+r,parent.pose.q};f.birth=time;
+   f.mass=parent.mass*.125f;f.pose={parent.pose.p+r,parent.pose.q};
    f.half=h;f.axes();f.radius=len(h);
    f.v=nodal?parent.v+(nodal[a]-parent.v)*.62f:parent.v+cross(parent.spin,r);
    f.spin=parent.spin;
+   // Radial release of a small share of the energy lost in a hard
+   // collision. Opposite children get paired impulses and torques.
+   if(release>0){
+    u32 seed=u32(i*4789+start*29+minv(a,7-a)*239);
+    V axis=unit(V{rnd(seed)-.5f,rnd(seed+5)-.5f,rnd(seed+7)-.5f});
+    float recoil=release*(.65f+.35f*rnd(seed+17));
+    f.v+=unit(r)*recoil;
+    f.spin+=axis*((a<4?1.f:-1.f)*recoil*.53f/f.radius);
+   }
    mean+=f.v*.125f;
   }
   for(int a=start;a<start+8;a++){
@@ -190,15 +207,15 @@ struct ShardWorld {
    // Refine highly strained octants first in the dynamic fracture zone.
    float local=(nodal?cells[i].local[a]:0);
    float residual=energy*.57f+minv(1.f,local)*.45f;
-   if(f.level>=opt.detail.levels()||(!opt.detail.crumbs&&f.level>=2))continue;
+   if(f.level>=opt.detail.levels())continue;
    if(opt.detail.adaptive&&residual<1.05f+.48f*rnd(a*117+29))continue;
    if(!room(7)){blocked++;continue;}
    f.dead=true;split(f,residual);
   }
  }
- bool retire(int i,NodeShape& s,const V* velocities,float load){
+ bool retire(int i,NodeShape& s,const V* velocities,float load,float impact=0){
   if(!room(8)){blocked++;return false;}
-  auto& c=cells[i];c.retired=true;c.birth=time;
+  auto& c=cells[i];c.retired=true;
   Fragment root={};root.pose.p=s.center();root.mass=scene->kg[i];root.owner=i;
   root.half={.296f,.296f,.296f};
   V x={},y={};
@@ -214,7 +231,9 @@ struct ShardWorld {
   else if(y.y>z.z)root.pose.q=normalized({x.y+y.x,1+y.y-x.x-z.z,z.y+y.z,z.x-x.z});
   else root.pose.q=normalized({x.z+z.x,y.z+z.y,1+z.z-x.x-y.y,x.y-y.x});
   for(int k=0;k<8;k++)root.spin+=cross(s.p[k]-root.pose.p,velocities[k]-root.v)*(.25f/(blockSide*blockSide));
-  split(root,load,velocities);
+  float loss=1.f-clamp(opt.restitution*scene->surface[i].restitution/.24f,0.f,1.f);
+  float release=loss*minv(3.f,impact*.32f*laws[scene->surface[i].kind].roughness);
+  split(root,load,velocities,release);
   event(i,root.pose.p,{0,1,0},.6f*load,CRUSH);return true;
  }
  // Impulse at the contact patch. The opposite impulse is applied to
@@ -367,14 +386,15 @@ struct ShardWorld {
   int end=used;
   for(int k=0;k<end;k++){
    auto& a=parts[k];if(a.dead)continue;
-   float load=a.peak/(threshold(a.owner)*(.9f+.16f*a.level));a.peak=0;
+   float load=a.peak/(threshold(a.owner)*(.9f+.16f*a.level));
+   float release=minv(1.f,a.peak*.12f*laws[scene->surface[a.owner].kind].roughness);a.peak=0;
    if(opt.detail.fatigue)a.wear+=.1f*load*load;
    if(!opt.detail.secondary||a.age<dt*.95f||a.level>=opt.detail.levels()||
-      (!opt.detail.crumbs&&a.level>=2)||(load<1.f&&a.wear<1))continue;
+      (load<1.f&&a.wear<1))continue;
    if(!room(7)){if(load>=1.f)blocked++;continue;}
    if(a.wear>=1)wearBreaks++;
    secondary++;
-   a.dead=true;split(a,load);event(a.owner,a.pose.p,{0,1,0},load*.34f,CRUSH);
+   a.dead=true;split(a,load,nullptr,release);event(a.owner,a.pose.p,{0,1,0},load*.34f,CRUSH);
   }
   // Keep the retired source pose at its mass centroid for inspection.
   for(int i=0;i<scene->n;i++)if(cells[i].retired)cells[i].sum={};

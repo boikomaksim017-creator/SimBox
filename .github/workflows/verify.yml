@@ -23,6 +23,7 @@ jobs:
       - run: ctest --test-dir build -C Release --output-on-failure --no-tests=error -j 3 -V
         env:
           SIMBOX_CAPTURE_FRACTURE: "1"
+          SDL_AUDIODRIVER: dummy
       - name: Capture the regression scene
         run: |
           cd build

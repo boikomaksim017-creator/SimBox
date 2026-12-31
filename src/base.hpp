@@ -149,7 +149,7 @@ struct Detail {
   return flags==0||flags==1;
  }
  int levels()const{
-  int n=0;while(n<depth&&60.f/(2<<n)>=minCM)n++;return n;
+  int n=0;while(n<depth&&(crumbs||n<2)&&60.f/(2<<n)>=minCM)n++;return n;
  }
 };
 static_assert(sizeof(Detail)==44);

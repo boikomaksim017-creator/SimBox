@@ -196,7 +196,7 @@ struct NodeLattice {
   auto& b=state[i];Surface mat=scene->surface[i];auto m=response[mat.kind];
   float limit=root(mat.hardness)*options.strength;
   auto& c=debris.cells[i];int kind=mat.kind;
-  float impact=maxv(c.peak,c.shock);
+  float collision=c.peak,impact=maxv(c.peak,c.shock);
   float load=impact/debris.threshold(i);
   if(options.fine()&&options.detail.crumbs)c.wear+=laws[kind].wear*c.slide*dt*minv(1.f,c.peak)*.18f;
   if(impact>1.8f&&debris.time>=debris.log.marks[i].nextSound){
@@ -268,7 +268,7 @@ struct NodeLattice {
    if(len(s.p[z]-s.p[a])>1.65f*len(NodeShape::corner(z)-NodeShape::corner(a)))unsafe=true;
   if(broken>=(mat.kind==4?4:8)||unsafe||crushed){
    if(debris.enabled){
-    if(!debris.retire(i,s,b.v,load))return;
+    if(!debris.retire(i,s,b.v,load,collision))return;
     if(c.wear>=1)debris.wearBreaks++;
     for(int id:g.link[i])if(id>=0&&!g.joints[id].broken)expose(g,id);
     fractures+=28-broken;s.broken=(NodeShape::rubble<<1)-1;

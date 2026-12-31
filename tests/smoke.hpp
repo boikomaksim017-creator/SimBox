@@ -323,6 +323,16 @@ static int smokeTest(){
   d.hot,d.refined,saved,d.live,d.secondary,d.deepest,d.log.count,d.track.bytes/1048576.,app.sim.elapsed);
  fflush(stdout);
  if(getenv("SIMBOX_CAPTURE_FRACTURE")){
+#ifndef _WIN32
+  if(getenv("SDL_AUDIODRIVER")){
+   app.audio.muteDevice=false;
+   app.audio.tick(d.log,.7,.5f,app.cam.p,app.cam.r);
+   if(!app.audio.active)return 121;
+   app.audio.tick(d.log,1.3,.01f,app.cam.p,app.cam.r);
+   app.audio.pause();if(app.audio.active)return 122;
+   app.audio.muteDevice=true;printf("Audio queue, speed change and pause PASS\n");
+  }
+#endif
   FILE* pcm=fopen("fracture.pcm","wb");if(!pcm)return 118;
   app.hidden=true;app.cam.p=V{0,6.6f,0}-app.cam.d*22.f;
   for(int k=0;k<150;k++){

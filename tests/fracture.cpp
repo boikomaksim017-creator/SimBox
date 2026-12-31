@@ -51,6 +51,13 @@ int main(){
  o.detail.adaptive=1;o.detail.minCM=15;o.duration=2;o.disk=true;
  o.hz=67;o.rate=31;run();checkMass();
  assert(d.hot>0&&d.deepest==2&&d.track.diskBytes>0&&d.live>8);
+ // A non-integral step/snapshot ratio must not show both generations.
+ static Pose pose[MAX_N];static NodeShape shape[MAX_N];
+ for(int frame=0;frame<o.frames();frame++){
+  double time=double(frame)/o.rate;
+  assert(w.cache.sample(time,o.rate,pose,shape)&&d.track.sample(time,o.rate));
+  assert(bool(shape[0].broken&NodeShape::rubble)==bool(d.track.visible));
+ }
  assert(d.track.sample(1.7,o.rate));auto sample=d.track.view[0];int count=d.track.visible;
  assert(d.track.sample(.1,o.rate)&&!d.track.visible);
  assert(d.track.sample(1.7,o.rate)&&count==d.track.visible);
@@ -75,6 +82,22 @@ int main(){
  auto a=d.parts[1],b=d.parts[2];
  a.pose.p={0,2,0};b.pose.p={.27f,2.1f,0};a.v={3,0,0};b.v={-3,0,0};a.spin=b.spin={};
  d.collide(a,b);assert(a.v.x<3&&b.v.x>-3&&len(a.v+b.v)<.001f&&len(a.spin)>0);
+ // Under repeated subcritical tension the same material can soften
+ // without breaking. The history switch should suppress this path.
+ s.make(3);s.add(0,2,0);
+ for(int fatigue=0;fatigue<2;fatigue++){
+  o.detail.fatigue=fatigue;assert(w.begin(s,o));
+  for(int j=0;j<8;j++)if(j&1)w.lattice.shape[0].p[j].x+=blockSide*.024f;
+  for(int i=0;i<120;i++)w.lattice.finishCell(0,w.structure);
+  auto& link=w.lattice.state[0].link[0];
+  assert((link.damage>0)==bool(fatigue)&&!w.lattice.shape[0].broken);
+ }
+ // Contact against an attached node face transfers an opposite impulse.
+ assert(w.begin(s,o));w.lattice.bounds();
+ auto piece=a;piece.owner=0;piece.pose.p=s.home[0]+V{.415f,0,0};piece.v={-3,0,0};
+ w.lattice.debris.touch(piece,w.lattice,w.lattice.hull[0]);V sum={};
+ for(V v:w.lattice.state[0].v)sum+=v*(s.kg[0]/8);
+ assert(sum.x<0&&len(sum+(piece.v-V{-3,0,0})*piece.mass)<.001f);
  // A steel contact creates a spark cue. Spatial pan is measured directly
  // on the same samples as the two host backends.
  s.make(3);s.add(0,2,0);s.add(1,2,0);s.set(0,palette[3].paint);s.set(1,palette[3].paint);
