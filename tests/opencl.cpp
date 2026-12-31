@@ -59,6 +59,26 @@ int main(){
   auto f=world.cache.massFrames[i];tipping|=f.bearing&&f.kg>40000;
  }
  assert(tipping);
+ // Run the same 500-block incident through the real OpenCL kernel.
+ scene.make(0);scene.demo();opt.duration=3;
+ assert(world.begin(scene,opt));
+ float peak=0,at=0;
+ while(world.busy){
+  assert(world.step());
+  float worst=0;
+  for(int i=0;i<world.n;i++)for(int j=0;j<i;j++){
+   if(world.owner[i]!=world.owner[j])continue;
+   const auto& a=world.body[i];const auto& b=world.body[j];
+   V d=pos(a)-pos(b);if(dot(d,d)>1.052f)continue;
+   Axis normal;float depth;
+   if(overlap3(a.axis,b.axis,axis3(d),&normal,&depth))worst=maxv(worst,depth);
+  }
+  peak=maxv(peak,worst);
+  if(world.tick==96)at=worst;
+ }
+ printf("OpenCL, wall: 1.60 s %.6f m, peak %.6f m, broken %d / %d\n",at,peak,world.structure.broken,world.structure.count);
+ fflush(stdout);
+ assert(at<.001f&&peak<.005f&&world.linksLost>0&&world.structure.count==1180);
  scene.make(3);scene.add(-3,4,0);scene.add(3,4,0);
  scene.set(0,palette[5].paint);scene.set(1,palette[1].paint);
  opt.duration=1;

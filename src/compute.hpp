@@ -109,7 +109,13 @@ struct CL {
   q=clCreateCommandQueue(context,id,0,nullptr);if(!q)return false;
   const char* text=kernelText;
   program=clCreateProgramWithSource(context,1,&text,nullptr,nullptr);
-  if(!program||clBuildProgram(program,1,&id,"",nullptr,nullptr))return false;
+  // Match host rounding where the OpenCL device supports it.
+  constexpr u32 singleFPConfig=0x101b; // CL_DEVICE_SINGLE_FP_CONFIG
+  constexpr u64 roundedDivideSqrt=1ull<<7;
+  u64 caps=0;const char* flags="";
+  if(!clGetDeviceInfo(id,singleFPConfig,sizeof(caps),&caps,nullptr)&&(caps&roundedDivideSqrt))
+   flags="-cl-fp32-correctly-rounded-divide-sqrt";
+  if(!program||clBuildProgram(program,1,&id,flags,nullptr,nullptr))return false;
   kernel=clCreateKernel(program,"solve",nullptr);if(!kernel)return false;
   a=clCreateBuffer(context,1,MAX_N*sizeof(Particle),nullptr,nullptr);
   b=clCreateBuffer(context,1,MAX_N*sizeof(Particle),nullptr,nullptr);
@@ -168,10 +174,10 @@ struct CUDA {
  bool init(H device){
   int id=int((usize)device),major=0,minor=0;
   if(cuDeviceGetAttribute(&major,75,id)||cuDeviceGetAttribute(&minor,76,id)||cuCtxCreate_v2(&ctx,0,id))return false;
-  char arch[64];formatText(arch,"--gpu-architecture=compute_%d%d",major,minor);const char* args[]={arch};
+  char arch[64];formatText(arch,"--gpu-architecture=compute_%d%d",major,minor);const char* args[]={arch,"--fmad=false"};
   H p=nullptr;if(nvrtcCreateProgram(&p,kernelText,"contact.cu",0,nullptr,nullptr))return false;
   usize size=0;char* ptx=nullptr;H mod=nullptr;
-  bool ok=!nvrtcCompileProgram(p,1,args)&&!nvrtcGetPTXSize(p,&size)&&(ptx=(char*)malloc(size))
+  bool ok=!nvrtcCompileProgram(p,2,args)&&!nvrtcGetPTXSize(p,&size)&&(ptx=(char*)malloc(size))
     &&!nvrtcGetPTX(p,ptx)&&!cuModuleLoadData(&mod,ptx)&&!cuModuleGetFunction(&kernel,mod,"solve");
   free(ptx);nvrtcDestroyProgram(&p);
   return ok&&!cuMemAlloc_v2(&a,MAX_N*sizeof(Particle))&&!cuMemAlloc_v2(&b,MAX_N*sizeof(Particle))

@@ -1,6 +1,9 @@
 static const char kernelText[]=R"SIMBOX(
 // The same Jacobi pass runs on CPU, OpenCL and CUDA. No shared floating-point writes.
 #if defined(__OPENCL_VERSION__) || defined(__OPENCL_C_VERSION__)
+// Match -ffp-contract=off on CPU. Small changes in a contact impulse can
+// change which face crosses its failure threshold many steps later.
+#pragma OPENCL FP_CONTRACT OFF
 #define FUNC inline
 #define MEM __global
 #define KERNEL __kernel
