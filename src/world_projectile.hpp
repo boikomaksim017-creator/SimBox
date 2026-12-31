@@ -24,8 +24,10 @@ struct FlightPoint {
 // Rollback can rewind count and re-use pages without losing earlier keys.
 struct FlightPages {
  static constexpr int pageSize=1024;
- FlightPoint** data=nullptr;
- int pages=0,capacity=0;
+ // Simulation has static storage. Keep default construction trivial so
+ // the compiler can leave the entire simulation in zero-filled storage.
+ FlightPoint** data;
+ int pages,capacity;
  FlightPages()=default;
  FlightPages(const FlightPages&)=delete;
  FlightPages& operator=(const FlightPages&)=delete;

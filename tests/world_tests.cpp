@@ -4,6 +4,8 @@
 #endif
 #include "../src/simulation.hpp"
 #include <cassert>
+#include <type_traits>
+static_assert(std::is_trivially_default_constructible_v<Simulation>);
 
 // Reproduce the suspended deck using only normal editor events.
 // Keep the west pier and remove the other three near their bases.
