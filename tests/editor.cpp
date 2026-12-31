@@ -85,18 +85,20 @@ m.turns=1;
  assert(playback.adaptive()&&playback.impact.byDensity&&playback.impact.target()==9600);
  file.data.impact.profile=5;file.data.checksum=file.checksum();assert(!file.verify(file.size()));
  file.data.impact={1,4,0,1};file.data.checksum=file.checksum();assert(!file.verify(file.size()));
- for(int version=1;version<=6;version++){
+ for(int version=1;version<=7;version++){
   assert(file.encode(s,opt));
   u32 at=version==1?68:version==2?76:version>=5?128:120,stride=version<4?48:version==4?52:56,record=version>=5?40:36;
-  auto* raw=(byte*)&file.data;u32 start=at+stride*MAX_SHOTS+(version==6?20:0),bytes=start+record*s.n;
-  for(int k=0;k<MAX_SHOTS;k++)for(int j=0;j<int(stride);j++)raw[at+stride*k+j]=raw[128+56*k+j];
-  for(int i=0;i<s.n;i++)for(int j=0;j<int(record);j++)raw[start+record*i+j]=raw[128+56*MAX_SHOTS+36+40*i+j];
+  auto* raw=(byte*)&file.data;u32 start=at+stride*MAX_SHOTS+(version==7?36:version==6?20:0),bytes=start+record*s.n;
+  for(int k=0;k<MAX_SHOTS;k++)for(int j=0;j<int(stride);j++)raw[at+stride*k+j]=raw[128+sizeof(Event)*k+j];
+  if(version>=6)memcpy(raw+128+56*MAX_SHOTS,&opt.air,20);
+  if(version==7)memcpy(raw+128+56*MAX_SHOTS+20,&opt.impact,16);
+  for(int i=0;i<s.n;i++)for(int j=0;j<int(record);j++)raw[start+record*i+j]=raw[MapFile::header+sizeof(MapFile::Record)*i+j];
   file.data.version=version;file.data.checksum=2166136261u;
   for(u32 i=12;i<bytes;i++)file.data.checksum=(file.data.checksum^raw[i])*16777619u;
   FILE* out=fopen("SimBox-Map-99.sbx","wb");assert(out&&fwrite(raw,1,bytes,out)==bytes);assert(!fclose(out));
   assert(file.read());file.unpack(loaded,playback);
-  assert(!playback.adaptive()&&!playback.impact.byDensity);
-  assert(playback.air==(version==6?opt.air:Atmosphere::standard()));
+  assert(playback.adaptive()==(version==7)&&playback.impact.byDensity==(version==7));
+  assert(playback.air==(version>=6?opt.air:Atmosphere::standard()));
   assert(playback.nodes==(version>1)&&playback.quality==(version==1?1:2)&&playback.gravity==3.7f);
   assert(playback.detail.depth==(version>=3?4:0)&&loaded.n==s.n&&loaded.events[0].delay==.75f);
   assert(loaded.events[1].diameter==(version>=4?.84f:defaultDiameter)&&loaded.events[1].speed==44);
@@ -104,8 +106,12 @@ m.turns=1;
  }
  remove("SimBox-Map-99.sbx");
  s.make(3);m.reset(s);m.mirrorX=false;m.radius=0;m.height=2;
- assert(draw(BOX,{-32,0,-32},{31,0,31}));assert(s.n==MAX_N);
- assert(!draw(BRUSH,{0,8,0},{0,8,0}));assert(s.n==MAX_N&&m.overflow);
+ assert(draw(BOX,{-32,0,-32},{31,0,31}));assert(s.n==defaultBlocks);
+ assert(!draw(BRUSH,{0,8,0},{0,8,0}));assert(s.n==defaultBlocks&&m.overflow);
+ s.limits.blocks=MAX_N;m.height=6;
+ assert(draw(BOX,{-32,2,-32},{31,2,31}));assert(s.n==MAX_N);
+ assert(!draw(BRUSH,{0,8,0},{0,8,0})&&m.overflow&&s.n==MAX_N);
+ assert(file.encode(s,opt));file.unpack(loaded,playback);assert(loaded.n==MAX_N&&loaded.limits.blocks==MAX_N);
  s.make(3);m.reset(s);m.normal=1;m.height=1;m.brush=palette[1].paint;
  assert(draw(FRAME,{-3,0,-3},{3,0,3}));assert(s.n==24);
  m.fillMode=EMPTY_FILL;m.brush=palette[2].paint;
@@ -125,6 +131,24 @@ m.turns=1;
  assert(draw(FILL,{},{1,1,1})&&m.amount==18);
  assert(m.undo(s,false,opt));m.slice=true;
  assert(draw(FILL,{},{1,0,1})&&m.amount==9);
+ opt.defaults();s.make(3);s.limits={3,5000,450,4};
+ s.recipes.count=1;s.recipes.items[0]={"Керамика",palette[1].paint.surface,2160,0xbada55};
+ for(int f=0;f<3;f++){
+  s.add(float(f),0,0);s.set(f,{s.recipes.get(1).surface,0,f,1});s.fromDensity(f);
+  assert(ab(s.density(f)-2160)<.01f);
+ }
+ s.add(3,0,0);assert(s.n==3);
+ s.events[0]={{0,2,7},{0,0,-1},0,0,0,18,400,1,3.8f};
+ s.recipes.bind(s.events[0],1);s.count=1;
+ assert(file.encode(s,opt));file.unpack(loaded,opt);
+ assert(loaded.limits.blocks==3&&loaded.limits.speed==450&&loaded.limits.diameter==4);
+ assert(loaded.recipes.count==1&&loaded.recipes.get(1).color==0xbada55);
+ assert(loaded.events[0].ball.recipe==1&&ab(loaded.events[0].density()-2160)<.01f);
+ for(int i=0;i<s.n;i++)assert(samePaint(loaded.paint(i),s.paint(i)));
+ s.events[0].ball.recipe=2;assert(!file.encode(s,opt));
+ s.events[0].ball.recipe=1;s.recipe[1]=2;assert(!file.encode(s,opt));
+ s.recipe[1]=1;s.limits.blocks=2;assert(!file.encode(s,opt));
+ s.limits.blocks=3;s.recipes.items[0].rho=0;assert(!file.encode(s,opt));
  printf("Fill modes: identical 8, plane 9, volume 18, closed 25, leak rejected\n");
- printf("Map editor: brush, box, fill, stamp, undo, .sbx round trip, invalid data, %d block limit PASS\n",s.n);
+ printf("Map editor: brush, box, fill, stamp, undo, .sbx round trip, invalid data, %d block limit PASS\n",MAX_N);
 }

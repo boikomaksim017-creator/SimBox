@@ -26,9 +26,11 @@ struct MapFile {
   Event events[MAX_SHOTS];
   Atmosphere air;
   ImpactConfig impact;
+  Limits limits;Recipes recipes;
   Record blocks[MAX_N];
  } data;
- static_assert(sizeof(Record)==40&&sizeof(Event)==56&&sizeof(Data)==128+56*MAX_SHOTS+36+40*MAX_N);
+ static constexpr u32 header=sizeof(Data)-sizeof(Record)*MAX_N;
+ static_assert(sizeof(Record)==44&&sizeof(Event)==76&&header==128+76*MAX_SHOTS+36+sizeof(Limits)+sizeof(Recipes));
  byte used[mapVolume];
  PathChar path[1024],temporary[1032];
  static bool range(float v,float low,float high){return v>=low&&v<=high;}
@@ -47,24 +49,26 @@ struct MapFile {
  }
  bool verify(u32 length){
   const Data& d=data;
-  if(length<sizeof(Data)-sizeof(d.blocks)||d.magic!=0x31584253u||d.version!=7||!d.impact.valid()||(!d.nodes&&d.impact.enabled)||!d.air.valid()||!d.dims.valid()||!d.detail.valid()||d.nodes<0||d.nodes>1||d.quality<0||d.quality>2||
+  if(length<sizeof(Data)-sizeof(d.blocks)||d.magic!=0x31584253u||d.version!=8||!d.limits.valid()||d.n>d.limits.blocks||!d.recipes.valid()||!d.impact.valid()||(!d.nodes&&d.impact.enabled)||!d.air.valid()||!d.dims.valid()||!d.detail.valid()||d.nodes<0||d.nodes>1||d.quality<0||d.quality>2||
     d.n<0||d.n>MAX_N||d.count<0||d.count>MAX_SHOTS||d.phase<0||d.phase>3||
-    d.preset<0||d.preset>3||length!=size()||checksum()!=d.checksum)return false;
+    d.preset<0||d.preset>4||length!=size()||checksum()!=d.checksum)return false;
   if(d.duration<1||d.duration>60||d.hz<10||d.hz>1000||d.rate<1||d.rate>d.hz||
     d.sub<1||d.sub>8||d.iterations<1||d.iterations>8||!range(d.gravity,0,50)||
     !range(d.drag,0,3)||!range(d.friction,0,1)||!range(d.restitution,0,1)||!range(d.strength,.1f,5))return false;
   memset(used,0,sizeof(used));
   for(int i=0;i<d.n;i++){
    auto& b=d.blocks[i];
+   int slot=b.paint.recipe;
+   if(slot&&(!d.recipes.has(slot)||d.recipes.get(slot).surface.kind!=b.paint.surface.kind))return false;
    if(!inside(b.cell)||!valid(b.paint)||(b.paint.form&&d.nodes)||used[address(b.cell)])return false;
    used[address(b.cell)]=1;
   }
   for(int i=0;i<d.count;i++){
    Event e=d.events[i];
    if(!valid(e.p)||!valid(e.dir)||!range(e.delay,0,5)||!range(e.power,0,80)||
-      !range(e.radius,0,12)||!range(e.mass,0,120000)||e.material<0||e.material>materialCount||!range(e.speed,0,300))return false;
+      !range(e.radius,0,12)||!range(e.mass,0,6000000)||e.material<0||e.material>materialCount||!range(e.speed,0,1000))return false;
    if(e.projectile==1){
-    if(!range(e.diameter,.05f,3.f)||!e.validBall()||ab(e.mass-e.massKg())>.00001f*e.massKg())return false;
+    if(!range(e.diameter,.05f,d.limits.diameter)||!d.recipes.matches(e)||!e.validBall(d.limits)||ab(e.mass-e.massKg())>.00001f*e.massKg())return false;
    }else if(e.projectile!=0||e.radius<.5f||e.power<1)return false;
   }
   return true;
@@ -72,7 +76,7 @@ struct MapFile {
  bool encode(const Scene& scene,const Options& settings){
   if(scene.n<0||scene.n>MAX_N||scene.count<0||scene.count>MAX_SHOTS)return false;
   memset(&data,0,sizeof(data));Data& d=data;
-  d.magic=0x31584253u;d.version=7;d.impact=settings.impact;d.air=settings.air;d.dims=scene.dims;d.detail=settings.detail;d.nodes=settings.nodes;d.quality=settings.quality;d.n=scene.n;d.count=scene.count;d.phase=scene.phase;d.preset=scene.preset;
+  d.magic=0x31584253u;d.version=8;d.limits=scene.limits;d.recipes=scene.recipes;d.impact=settings.impact;d.air=settings.air;d.dims=scene.dims;d.detail=settings.detail;d.nodes=settings.nodes;d.quality=settings.quality;d.n=scene.n;d.count=scene.count;d.phase=scene.phase;d.preset=scene.preset;
   d.duration=settings.duration;d.hz=settings.hz;d.rate=settings.rate;d.sub=settings.sub;d.iterations=settings.iterations;
   d.gravity=settings.gravity;d.drag=settings.drag;d.friction=settings.friction;d.restitution=settings.restitution;d.strength=settings.strength;
   for(int i=0;i<d.count;i++){
@@ -85,6 +89,7 @@ struct MapFile {
  }
  void unpack(Scene& scene,Options& o){
   const Data& d=data;
+  scene.limits=d.limits;scene.recipes=d.recipes;
   scene.dims=d.dims;o.unitScale=d.dims.unit();scene.n=d.n;scene.count=d.count;scene.phase=d.phase;scene.preset=d.preset;
   for(int i=0;i<scene.count;i++)scene.events[i]=d.events[i];
   for(int i=0;i<scene.n;i++){scene.home[i]=position(d.blocks[i].cell,d.phase);scene.set(i,d.blocks[i].paint);}
@@ -160,30 +165,35 @@ struct MapFile {
   bool ok=fread(&extra,1,1,f)==0&&!ferror(f);fclose(f);
 #endif
   // Check legacy bytes before expanding records backwards in place.
-  if(ok&&bytes>=12&&data.version>=1&&data.version<=6){
+  if(ok&&bytes>=12&&data.version>=1&&data.version<=7){
    u32 at=data.version==1?68:data.version==2?76:data.version>=5?128:120;
-   u32 stride=data.version<4?48:data.version==4?52:56,record=data.version>=5?40:36,blocks=at+stride*MAX_SHOTS+(data.version==6?20:0);
+   u32 stride=data.version<4?48:data.version==4?52:56,record=data.version>=5?40:36,blocks=at+stride*MAX_SHOTS+(data.version==7?36:data.version==6?20:0);
    if(bytes<blocks||data.n<0||data.n>MAX_N||bytes!=blocks+record*data.n)return false;
    byte* p=(byte*)&data;u32 sum=2166136261u;
    for(u32 i=12;i<bytes;i++)sum=(sum^p[i])*16777619u;
    if(data.checksum!=sum)return false;
+   Atmosphere air=Atmosphere::standard();
+   ImpactConfig impact=ImpactConfig::standard();
+   if(data.version>=6)memcpy(&air,p+128+56*MAX_SHOTS,sizeof(air));
+   if(data.version==7)memcpy(&impact,p+128+56*MAX_SHOTS+20,sizeof(impact));
    for(int k=data.n-1;k>=0;k--){
-    for(int j=int(record)-1;j>=0;j--)p[128+56*MAX_SHOTS+36+40*k+j]=p[blocks+record*k+j];
+    for(int j=int(record)-1;j>=0;j--)p[header+sizeof(Record)*k+j]=p[blocks+record*k+j];
+    data.blocks[k].paint.recipe=0;
     if(data.version<5)data.blocks[k].paint.form=BLOCK;
    }
    for(int k=MAX_SHOTS-1;k>=0;k--){
-    for(int j=int(stride)-1;j>=0;j--)p[128+56*k+j]=p[at+stride*k+j];
+    for(int j=int(stride)-1;j>=0;j--)p[128+sizeof(Event)*k+j]=p[at+stride*k+j];
+    data.events[k].ball={};
     if(stride==48)data.events[k].diameter=data.events[k].projectile?defaultDiameter:0;
     if(data.version<5)data.events[k].material=0;
    }
-   if(data.version<6)data.air=Atmosphere::standard();
-   data.impact=ImpactConfig::standard();
+   data.air=air;data.impact=impact;data.limits=Limits::standard();data.recipes={};
    if(data.version<5)data.dims=Dimensions::standard();
    if(data.version==1){data.nodes=0;data.quality=1;}
    if(data.version<3){
     data.detail=Detail::standard();data.detail.depth=0;data.detail.fatigue=0;
    }
-   data.version=7;data.checksum=checksum();bytes=size();
+   data.version=8;data.checksum=checksum();bytes=size();
   }
   return ok&&verify(bytes);
  }

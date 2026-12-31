@@ -47,6 +47,8 @@ layout(location=3) in vec3 nodes[8];
 layout(location=11) in vec4 detail;
 layout(location=12) in vec3 splits[2];
 layout(location=14) in vec3 bend;
+layout(location=15) in vec4 pigment;
+flat out vec4 paintColor;
 flat out vec4 fractureData;
 flat out vec4 splitEdges;
 flat out int surfaceAxis;
@@ -224,7 +226,7 @@ void main(){
  splitEdges=rim?vec4(sbOpening(u,0,n),sbOpening(u,1,n),sbOpening(v,0,n),sbOpening(v,1,n)):vec4(0.);
  vec3 a=n.yzx,b=cross(n,a);
  vec3 p=n+x*a+y*b;
- meta=stone;
+ meta=stone;paintColor=pigment;
  fractureData=vec4((int(detail.y)&(64<<face))!=0?detail.x:0.,float((int(detail.y)>>face)&1),detail.zw);
  if((int(detail.y)&(262144<<face))!=0)fractureData.y=2.;
  particleTint=nodes[1];
@@ -280,6 +282,7 @@ static const char fs3d[]=R"GL(#version 330 core
 in vec3 localPos,world,normal,lightpos;
 in float chipped;
 flat in vec4 fractureData;
+flat in vec4 paintColor;
 flat in vec4 splitEdges;
 flat in int surfaceAxis;
 flat in vec3 particleTint;
@@ -403,6 +406,7 @@ void main(){
   if(mat==5){coat=vec3(.119,.13,.15)+.025*grit;gloss=.14;metal=0.;}
   if(mat==6){coat=vec3(.51,.472,.435)+.25*grit+.15*patches;gloss=.13;metal=0.;}
   if(mat==7){coat=vec3(.59,.805,.89)+.075*patches;gloss=.74;metal=.1;}
+  if(paintColor.w>0.)coat=paintColor.rgb+.065*grit;
   vec3 reflection=reflect(-viewDir,n);
   float band=smoothstep(-.28,.19,reflection.y);
   vec3 environment=mix(vec3(.32,.33,.365),vec3(.88,.93,1.)-.36*max(0.,reflection.y),band);
@@ -455,6 +459,10 @@ void main(){
   if(mat==5)albedo=vec3(.23,.27,.39);
   if(mat==6)albedo=vec3(.66,.65,.68)+grain*2.;
   if(mat==7)albedo=vec3(.75,1.14,1.38);
+  if(paintColor.w>0.){
+   float textureGain=mat==2?albedo.r/.945:1.;
+   albedo=paintColor.rgb*vec3(1.19,1.31,1.49)*textureGain;
+  }
   c*=albedo;
   if(mat==3||mat==4||mat==7){
    vec3 viewDir=normalize(eye.xyz-world);
@@ -540,6 +548,7 @@ struct Point{float x,y;};
 struct Camera {
  V p,r,u,d;float yaw,tilt,speed,xoff,focal;
  void frame(int id){
+  if(id==4){yaw=.45f;tilt=-.235f;speed=10;basis();p=V{0,8.9f,0}-d*36;return;}
   yaw=id==1?.66f:.38f;tilt=id==1?-.22f:-.25f;speed=9;
   basis();p=V{0,id==1?8.35f:id==2?5.10f:3.f,0}-d*(id==2?36.5f:id==1?34.f:19.f);
  }
@@ -555,7 +564,7 @@ struct Camera {
   return unit(d+r*((x-width*(.5f+.5f*xoff))/(height*focal))+u*((height*.5f-y)/(height*focal)));
  }
 };
-struct Instance {Pose pose;float half,shade,select,mode;V nodes[8];Q detail;V splits[2];V bend;};
+struct Instance {Pose pose;float half,shade,select,mode;V nodes[8];Q detail;V splits[2];V bend;Q tint;};
 struct Vertex {float x,y,u,v;u32 rgb;};
 struct Glyph {int x,y,w,h,dx,dy;float advance;};
 static Glyph table[12000];static byte atlas[1024*1024];
@@ -605,7 +614,7 @@ struct Renderer {
  Atmosphere air;
  u32 sky,main,shadow,flat,vao,buffer,depth,fb,ui,vertices,font;
  Instance balls[2*MAX_N+MAX_SHOTS];
- Instance all[maxLeaves+MAX_N+10002],rims[MAX_N];int rimCount,wedges;
+ Instance all[8*MAX_N+MAX_N+10002],rims[MAX_N];int rimCount,wedges;
  bool init(){
 #define LOAD(ret,name,...) if(!(gl##name=(decltype(gl##name))glAddress("gl"#name))){report("OpenGL 3.3 required: gl"#name);return false;}
   FUNCTIONS(LOAD)
@@ -634,7 +643,8 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
   for(int k=0;k<2;k++){
    glEnableVertexAttribArray(12+k);glVertexAttribPointer(12+k,3,0x1406,0,sizeof(Instance),44+8*sizeof(V)+sizeof(Q)+k*sizeof(V));glVertexAttribDivisor(12+k,1);
   }
-  glEnableVertexAttribArray(14);glVertexAttribPointer(14,3,0x1406,0,sizeof(Instance),sizeof(Instance)-sizeof(V));glVertexAttribDivisor(14,1);
+  glEnableVertexAttribArray(14);glVertexAttribPointer(14,3,0x1406,0,sizeof(Instance),sizeof(Instance)-sizeof(V)-sizeof(Q));glVertexAttribDivisor(14,1);
+  glEnableVertexAttribArray(15);glVertexAttribPointer(15,4,0x1406,0,sizeof(Instance),sizeof(Instance)-sizeof(Q));glVertexAttribDivisor(15,1);
   glGenFramebuffers(1,&fb);glBindFramebuffer(0x8d40,fb);
   glFramebufferTexture2D(0x8d40,0x8d00,3553,depth,0);glDrawBuffer(0);glReadBuffer(0);
   if(glCheckFramebufferStatus(0x8d40)!=0x8cd5){report("Depth buffer unavailable");return false;}
@@ -752,6 +762,11 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
  }
  void draw(Camera& cam,Pose* pose,const Scene& scene,int selected,int w,int h,MapEditor* edit=nullptr,const NodeShape* cells=nullptr,const ShardWorld* d=nullptr,float time=0,bool hideGrid=false,
            const Flight* flights=nullptr,const Options* settings=nullptr,const Masonry* graph=nullptr){
+  auto tint=[&](int slot)->Q{
+   if(!scene.recipes.has(slot))return {};
+   u32 c=scene.recipes.get(slot).color;
+   return {(c>>16)/255.f,((c>>8)&255)/255.f,(c&255)/255.f,1.f};
+  };
   bool joined=cells&&d&&graph;
   if(joined)stitch(*graph,cells,d->log,time,scene.n,scene,hideGrid);
   int shots=0,ghosts=0,woodEnds=0;rimCount=wedges=0;
@@ -760,6 +775,10 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
    if(flights&&(!flights[k].count||time<e.delay))continue;
    V center=flights?flights[k].sample(time,scene.inWorld(*settings)).p:launch(e).p;
    balls[shots++]={{center,{0,0,0,1}},e.ballRadius(),1,0,float(8+e.material)};
+   if(scene.recipes.has(e.ball.recipe)){
+    balls[shots-1].mode=float(9+scene.recipes.get(e.ball.recipe).surface.kind);
+    balls[shots-1].tint=tint(e.ball.recipe);
+   }
   }
   int n=0;
   for(int i=0;i<scene.n;i++){
@@ -770,7 +789,7 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
     if(edit->selection.has(c))highlight=2.f;
    }
    if(scene.form[i]==SPHERE){
-    balls[shots++]={pose[i],.5f*blockSide,1,highlight,float(9+scene.surface[i].kind)};
+    balls[shots++]={pose[i],.5f*blockSide,1,highlight,float(9+scene.surface[i].kind)};balls[shots-1].tint=tint(scene.recipe[i]);
     continue;
    }
    float tone=scene.surface[i].kind+((scene.home[i].y>(scene.preset==2?9.6f:scene.preset==1?17.4f:50.f)||scene.home[i].y<.56f)?.5f:0.f);
@@ -778,7 +797,7 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
    if(cells&&(cells[i].broken&NodeShape::rubble)){
     continue; // draw loose chips in the fragment batch
    }else{
-    all[n]={pose[i],cells?-1.f:.5f*blockSide,shade,highlight,tone};
+    all[n]={pose[i],cells?-1.f:.5f*blockSide,shade,highlight,tone};all[n].tint=tint(scene.recipe[i]);
     int mask=d?(d->log.exposed(i,time)|(d->log.marks[i].crackFaces<<6)):0;
     // Faces behind chipped lips are still inside the joined wall.
     // Avoid bright strips of exterior paint in a deep cavity.
@@ -830,7 +849,7 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
    int kind=scene.surface[owner].kind;
    auto& obj=(kind==2||kind==3)?*(tail-++slivers):all[n+1+fragments++];
    obj={at,-1.25f,.83f+.21f*rnd(seed),selected==owner?1.f:0.f,float(kind)};
-   obj.detail={0,63,1,rnd(seed+1)};
+   obj.tint=tint(scene.recipe[owner]);obj.detail={0,63,1,rnd(seed+1)};
    if(kind==4||kind==7)half.z*=.38f+.62f*rnd(seed+31);
    obj.nodes[0]=half;
    obj.nodes[1]=unit({rnd(seed+2)-.5f,rnd(seed+3)-.5f,rnd(seed+4)-.5f});

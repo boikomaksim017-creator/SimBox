@@ -58,5 +58,13 @@ inline void pavilion(Scene& s,MapEditor& m){
  for(int i=0;i<s.n;i++)if(s.surface[i].kind==4){
   s.surface[i].hardness=1.f;s.surface[i].bond=1.4f;
  }
+ // These joints were sized for the old lightweight blocks. Reinforce
+ // the support frame when using solid, full-density panels.
+ for(int i=0;i<s.n;i++){
+  s.fromDensity(i);
+  auto& r=s.surface[i];
+  r.bond=minv(10.f,r.bond*5.5f);
+  r.hardness=minv(10.f,r.hardness*3.5f);
+ }
  m.reset(s);
 }

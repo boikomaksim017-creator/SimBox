@@ -5,18 +5,22 @@
 #include "pavilion.hpp"
 constexpr u32 orange=0xff812d,muted=0xb3bfcd,white=0xf5f7fb,panel=0xf7161c24,
  border=0x343e4a,well=0x27313d,inactive=0x7d8b9b;
-static const char* sceneName(int i){return i==0?"Стена":i==1?"Башня":i==2?"Арочный мост":"Моя карта";}
+static const char* sceneName(int i){return i==0?"Стена":i==1?"Башня":i==2?"Арочный мост":i==4?"Панельный дом":"Моя карта";}
 static const char* backend(int i){return i==1?"OpenCL":i==2?"CUDA":"CPU";}
 struct Input {
  float x,y,dx,dy,wheel;bool click,hold,right,key[256],press[256];
  int ordered[48],amount;bool blurred;
+ int chars[48],typed;
+ void character(int c){
+  if(typed<48&&((c>=32&&c<=126)||(c>=1040&&c<=1103)||c==1025||c==1105))chars[typed++]=c;
+ }
  void set(int c,bool down){
   if(c>=96&&c<=105)c=c-96+'0';
   if(c<=0||c>=256)return;
   if(down&&!key[c])press[c]=true;key[c]=down;
   if(down&&amount<48)ordered[amount++]=c;
  }
- void reset(){blurred=false;amount=0;click=false;dx=dy=wheel=0;memset(press,0,sizeof(press));}
+ void reset(){blurred=false;typed=amount=0;click=false;dx=dy=wheel=0;memset(press,0,sizeof(press));}
  void blur(){memset(this,0,sizeof(Input));blurred=true;}
 } input;
 static bool hover(float x,float y,float w,float h){return input.x>=x&&input.x<x+w&&input.y>=y&&input.y<y+h;}
@@ -34,13 +38,14 @@ static void cube(float x,float y,float a,u32 c){
 }
 static void thumb(float x,float y,int k){
  box(x,y,66,50,0x10161e);
- int cols=k==0?8:k==1?5:12,rows=k==0?5:k==1?8:6;
+ int cols=k==0?8:k==1?5:k==4?10:12,rows=k==0?5:k==1||k==4?8:6;
  float s=k==2?4.f:5.f;
  for(int i=cols-1;i>=0;i--)for(int j=0;j<rows;j++){
   if(k==2&&(i%4==1||i%4==2)&&j<3)continue;
   float l=x+32+(i-cols*.5f)*s-3,t=y+24+(rows*.5f-1-j)*s+(cols*.5f-i)*.56f;
   u32 c=(i+j)%3==0?0xc1ac96:0xd9c8b3;
   rect(l,t,s-.4f,s-.38f,c);
+  if(k==4&&j%2&&i%3!=1)rect(l+.6f,t+.2f,s-1.6f,s-1,0x5892aa);
   if(j==rows-1){
    tri({l,t},{l+s,t},{l+7,t-4},0xf4e8d1);tri({l+s,t},{l+7,t-4},{l+s+7,t-4},0xf4e8d1);
   }
@@ -142,6 +147,20 @@ enum Mode{EDIT,BAKE,PLAYBACK};
 struct Application {
  struct {bool open;Atmosphere draft;float drag;} environment;
  void airPanel(int w,int h);
+ struct Workshop {
+  int page,slot,rgb[3];bool typing,replace,recalculate;
+  Recipe recipe;Limits limits;Event shot;const char* error;
+ } workshop;
+ void openWorkshop(int page);
+ void readRecipe(int slot);
+ void useRecipe(int slot);
+ void workshopPanel(int w,int h);
+ void materialsPanel(float x,float y);
+ void limitsPanel(float x,float y);
+ void ballPanel(float x,float y);
+ void syncTools();
+ void finishWorkshop();
+
 
  MapEditor map;MapFile file;void* owner;
  struct Numeric {
@@ -203,7 +222,7 @@ struct Application {
   }
   float* real=field.real;int* whole=field.whole;
   if(done)field.finish(true);
-  if(environment.open)return;
+  if(environment.open||workshop.page)return;
   if(real==&meter.rho)map.brush.kg=clamp(meter.rho*volume(map.brush.form,scene.dims.edge),.000001f,1.e9f);
   if(real==&meter.draft.edge||real==&meter.draft.grid)return;
   if(before!=(real?*real:float(*whole))){
@@ -244,12 +263,13 @@ struct Application {
  float mouseX,mouseY;int widthPx,heightPx;
  void notify(const char* msg){notice=msg;noticeUntil=clock+4;}
  void edit(){
-  showEnergy=false;showImpact=options.adaptive();environment.open=false;meter.reset();audio.pause();sim.stop();mode=EDIT;t=0;playing=scrub=hidden=false;selected=-1;dragItem=0;
+  workshop={};showEnergy=false;showImpact=options.adaptive();environment.open=false;meter.reset();audio.pause();sim.stop();mode=EDIT;t=0;playing=scrub=hidden=false;selected=-1;dragItem=0;
   for(int i=0;i<scene.n;i++)poses[i]={scene.center(i),{0,0,0,1}};
  }
  void load(int k){
   if(scene.n||scene.preset==3)map.history.mark(scene);
   building=false;map.dirty=false;scene.make(k);scene.demo();eventIndex=0;brush=scene.events[0];brush.mass=18;brush.speed=100;brush.diameter=defaultDiameter;
+  setMaterial(map.brush.surface.kind);map.copied=0;
   sim.estimate=0;tool=0;tab=0;cam.frame(k);edit();
  }
  bool init(){
@@ -315,6 +335,7 @@ struct Application {
   rect(0,0,W,58,0x11171e);rect(0,57,W,1,border);
   cube(32,29,16,orange);label(61,28,"SimBox",26);rect(175,15,1,29,border);
   label(196,29,sceneName(scene.preset),16);
+  if(mode==EDIT)btn(W-433,11,115,35,"Лимиты   P",0,14);
   if(mode==EDIT)btn(W-309,11,126,35,"Среда    H",options.air.vacuum||!options.air.fog,15);
   if(mode==EDIT)btn(343,11,132,35,"Карты     B",1,15);
   float x=W*.5f-135;
@@ -325,18 +346,19 @@ struct Application {
    if(i<2){line(x+62,24,x+67,29,2,inactive);line(x+67,29,x+62,34,2,inactive);}x+=91;
   }
   if(mode==PLAYBACK){if(btn(W-186,11,166,35,"В редактор    Esc"))edit();}
-  else{label(W-108,29,"v0.6.0",13,muted,2);if(btn(W-94,12,74,34,"Tab",0,14))hidden=true;}
+  else{label(W-108,29,"v0.7.0",13,muted,2);if(btn(W-94,12,74,34,"Tab",0,14))hidden=true;}
  }
  void sidebar(){
   float x=17,y=76,w=213;
   box(x,y,w,254,panel,9);label(x+15,y+22,"Сцены",18);
-  for(int i=0;i<3;i++){
-   float top=y+44+i*67;bool active=i==scene.preset;
-   box(x+9,top,w-18,61,active?orange:hover(x+9,top,w-18,61)?0x516275:well,6);
-   if(active)box(x+10.5f,top+1.5f,w-21,58,0x332a24,5);
-   thumb(x+15,top+5,i);label(x+89,top+20,i==2?"Мост":sceneName(i),15,active?orange:white);
-   label(x+89,top+42,i==0?"500 блоков":i==1?"1 500 блоков":"2 500 блоков",12.5f,muted);
-   if(!active&&clicked(x+9,top,w-18,61))load(i);
+  for(int row=0;row<4;row++){
+   int i=row==3?4:row;
+   float top=y+38+row*53;bool active=i==scene.preset;
+   box(x+9,top,w-18,50,active?orange:hover(x+9,top,w-18,50)?0x516275:well,6);
+   if(active)box(x+10.5f,top+1.5f,w-21,47,0x332a24,5);
+   thumb(x+13,top,i);label(x+84,top+15,i==2?"Мост":sceneName(i),i==4?12.5f:15,active?orange:white);
+   label(x+84,top+35,i==0?"500 блоков":i==1?"1 500 блоков":i==2?"2 500 блоков":"5 этажей",12.5f,muted);
+   if(!active&&clicked(x+9,top,w-18,50))load(i);
   }
   y=342;
   box(x,y,w,170,panel,9);label(x+15,y+22,"Инструменты",17);
@@ -484,20 +506,29 @@ struct Application {
    if(eventIndex<0)e.projectile=tool==2;
    if(e.projectile){
     int step=btn(x,y,34,30,"<")?-1:btn(x+w-34,y,34,30,">")?1:0;
-    if(step){e.material=(e.material+step+materialCount+1)%(materialCount+1);modified=true;}
-    formatText(b,"Шар    /    %s",e.material?palette[e.material-1].title:"Своя масса");
-    label(x+w*.5f,y+15,b,15,orange,1);
+    if(step){
+     int total=materialCount+1+scene.recipes.count;
+     int pos=e.ball.recipe?materialCount+e.ball.recipe:e.material;
+     int next=(pos+step+total)%total;
+     float mass=clamp(e.massKg(),.001f,scene.limits.mass);
+     e.ball={};e.material=0;e.mass=mass;
+     if(next<=materialCount)e.material=next;
+     else scene.recipes.bind(e,next-materialCount);
+     modified=true;
+    }
+    formatText(b,"Шар    /    %s",scene.ballTitle(e));
+    label(x+w*.5f,y+15,b,minv(15.f,15.f*220/maxv(1.f,width(b,15))),orange,1);
    }else label(x,y+10,"Заряд C4",17,orange);
    y+=41;
    if(e.projectile){
-    if(!e.material)number(x,y,w,"Масса, кг",e.mass,1,100,1,"%.0f");
+    if(e.manual())number(x,y,w,"Масса, кг",e.mass,.001f,scene.limits.mass,1,"%.4g");
     else{
      formatText(b,"%.5g кг",double(e.massKg()));label(x,y+14,"Масса по объёму",14,muted);
      label(x+w-4,y+14,b,16,white,2);
     }
     y+=42;
-    number(x,y,w,"Скорость, м/с",e.speed,5,300,5,"%.0f");y+=42;
-    number(x,y,w,"Диаметр, м",e.diameter,.05f,3.f,.05f,"%.2f");y+=42;
+    number(x,y,w,"Скорость, м/с",e.speed,.1f,scene.limits.speed,5,"%.0f");y+=42;
+    number(x,y,w,"Диаметр, м",e.diameter,.05f,scene.limits.diameter,.05f,"%.2f");y+=42;
    }else{
     number(x,y,w,"Импульс",e.power,1,80,1,"%.0f");y+=42;
     number(x,y,w,"Радиус, м",e.radius,.5f,12,.1f,"%.1f");y+=42;
@@ -512,12 +543,12 @@ struct Application {
    if(e.projectile){
     formatText(b,"%.5g кг/м³      /      %.5g кДж",double(e.density()),.0005*e.massKg()*e.speed*e.speed);
     label(x,y+59,b,14,white);
-    label(x,y+82,e.material?"Масса зависит от диаметра и материала":"Задайте массу и диаметр независимо",13,muted);
+    if(btn(x,y+76,w,31,"Настроить свой шар",1,14))openWorkshop(3);
    }else{
     label(x,y+72,"Новый заряд получает значения",13,muted);
     label(x,y+93,"текущего инструмента.",13,muted);
    }
-   if(btn(x,y+(e.projectile?105:124),w,33,"Настроить новый инструмент",0,13)){eventIndex=-1;if(!tool)tool=1;}
+   if(btn(x,y+(e.projectile?113:124),w,33,"Настроить новый инструмент",0,13)){eventIndex=-1;if(!tool)tool=1;}
   }
  }
  void summary(){
@@ -668,7 +699,7 @@ struct Application {
    formatText(s,"Разрывы внутри блоков    %d",broken);label(x+17,y+184,s,13,muted);
   }
   if(selected>=0){
-   rect(x+15,y+155,250,1,border);formatText(s,"№ %d    %s    %.1f кг",selected+1,palette[scene.surface[selected].kind].title,double(scene.bakeMass(selected,options)));label(x+17,y+182,s,16);
+   rect(x+15,y+155,250,1,border);formatText(s,"№ %d    %s    %.1f кг",selected+1,scene.title(selected),double(scene.bakeMass(selected,options)));label(x+17,y+182,s,16);
    V p=poses[selected].p*scene.dims.unit();formatText(s,"X  %.1f    Y  %.1f    Z  %.1f",double(p.x),double(p.y),double(p.z));label(x+17,y+213,s,14,muted);
    int f=clamp(int(t*options.rate),0,options.frames()-2);
    if(options.nodes){
@@ -807,14 +838,14 @@ struct Application {
   Event e=brush;e.projectile=tool==2;e.dir=dir;e.p=cam.p;
   if(eventIndex>=0&&scene.events[eventIndex].projectile==e.projectile){
    Event old=scene.events[eventIndex];e.delay=old.delay;
-   if(e.projectile){e.material=old.material;e.mass=old.mass;e.speed=old.speed;e.diameter=old.diameter;}else{e.power=old.power;e.radius=old.radius;}
+   if(e.projectile){e.ball=old.ball;e.material=old.material;e.mass=old.mass;e.speed=old.speed;e.diameter=old.diameter;}else{e.power=old.power;e.radius=old.radius;}
   }
   if(e.projectile){
    float advance=maxv(2.f,e.diameter*5/scene.dims.unit());
    if(index>=0)advance=clamp(dot(scene.home[index]-cam.p,dir)-.53f-e.ballRadius()/scene.dims.unit(),0.f,advance);
    e.p=cam.p+dir*advance;
   }
-  if(tool==1)e.p=cam.p+dir*entry;
+  if(tool==1){e.p=cam.p+dir*entry;e.ball={};e.material=0;e.mass=0;e.speed=0;e.diameter=0;}
   eventIndex=scene.count;scene.events[scene.count++]=e;tab=2;modified=true;
  }
  void frame(int winW,int winH,double dt){
@@ -830,6 +861,11 @@ struct Application {
   }
   options.unitScale=scene.dims.unit();
   editDigits();
+  if(mode==EDIT&&!workshop.page&&!meter.dialog&&!environment.open&&!hidden&&!k[17]){
+   if(building&&(p['M']||clicked(W*.5f-361,75,133,41)))openWorkshop(1);
+   else if(p['P']||(building?clicked(9,Ht-60,130,52):clicked(W-433,11,115,35)))openWorkshop(2);
+  }
+  if(mode==EDIT&&workshop.page){workshopPanel(winW,winH);return;}
   if(mode==EDIT&&!meter.dialog&&!environment.open&&!hidden&&!k[17]&&
      (p['H']||(building?clicked(W*.5f+181,75,98,41):clicked(W-309,11,126,35)))){
    field.finish(true);map.cancel();environment={true,options.air,options.drag};
@@ -883,7 +919,7 @@ struct Application {
    if(mode==EDIT){
     markers();sidebar();rightPanel();summary();
     if(selected>=0&&!meter.ruler){
-     char msg[90];formatText(msg,"Блок № %d   /   %s   /   %.1f кг",selected+1,palette[scene.surface[selected].kind].title,double(scene.bakeMass(selected,options)));
+     char msg[90];formatText(msg,"Блок № %d   /   %s   /   %.1f кг",selected+1,scene.title(selected),double(scene.bakeMass(selected,options)));
      box(W*.5f-184,122,268,34,panel);label(W*.5f-50,139,msg,14,white,1);}
    }else if(mode==PLAYBACK){timeline();}
    if(mode!=BAKE){
@@ -910,6 +946,7 @@ struct Application {
  }
 };
 #include "impact_panel.hpp"
+#include "workshop.hpp"
 #include "environment.hpp"
 #include "sandbox.hpp"
 #include "instruments.hpp"

@@ -59,7 +59,7 @@ inline void Application::fileCommand(bool save,bool quick){
   if(!file.encode(scene,options)||!file.write()){notify("Ошибка записи .sbx. Проверьте папку и параметры карты");return;}
  }else{
   if(!file.read()){notify("Карта не найдена или файл .sbx повреждён");return;}
-  map.history.mark(scene,&options);file.unpack(scene,options);setMaterial(map.brush.surface.kind);mapChanged(true);
+  map.history.mark(scene,&options);file.unpack(scene,options);map.copied=0;syncTools();setMaterial(map.brush.surface.kind);mapChanged(true);
  }
  map.dirty=false;confirmUntil=0;
  if(quick){
@@ -153,7 +153,7 @@ inline void Application::studioPointer(){
  }else{
   m.preview(scene,a,target);int count=m.changes(scene);
   if(m.dragging&&(stroke||point||!input.hold)){
-   if(m.overflow)notify("За границей карты или превышен лимит в 8192 блока");
+   if(m.overflow)notify("Выход за границу карты или превышен лимит блоков   /   P");
    else if(m.apply(scene)){
     if(m.tool==FILL){
      static char done[100];formatText(done,"Готово    /    %d блоков        Z    Отменить",count);notify(done);
@@ -201,7 +201,10 @@ inline void Application::studioUI(){
  bool save=btn(560,12,110,34,"Сохранить",0,14)||(ctrl&&key['S']);
  if(fresh||example){
   m.history.mark(scene);
+  Limits limits=scene.limits;Recipes previous=scene.recipes;
   if(example)pavilion(scene,m);else scene.make(3);
+  scene.recipes=previous;scene.limits=limits;scene.limits.blocks=maxv(scene.n,limits.blocks);
+  syncTools();
   setMaterial(m.brush.surface.kind);mapChanged(true);m.dirty=true;m.onSurface=example;changeTool(BRUSH);
  }
  if(open||save)fileCommand(save,false);
@@ -209,9 +212,10 @@ inline void Application::studioUI(){
  bool undo=btn(704,12,104,34,"Отмена   Z",0,14)||key['Z'];
  bool redo=btn(814,12,106,34,"Повтор   Y",0,14)||key['Y'];
  if(undo||redo){
-  float old=scene.dims.edge;
+  float oldEdge=scene.dims.edge;
   if(m.undo(scene,redo,options)){
-   if(old!=scene.dims.edge)setMaterial(m.brush.surface.kind);
+   if(oldEdge!=scene.dims.edge&&!m.brush.recipe)setMaterial(m.brush.surface.kind);
+   syncTools();
    mapChanged();
   }else notify("История пуста");
  }
@@ -279,13 +283,12 @@ inline void Application::studioUI(){
  }
  for(int k=0;k<materialCount;k++){
   float a=x+11+(k%2)*136,b=y+45+(k/2)*41;
-  bool active=m.brush.surface.kind==k;
+  bool active=!m.brush.recipe&&m.brush.surface.kind==k;
   box(a,b,130,36,active?orange:hover(a,b,130,36)?0x516070:well,6);
   if(active)box(a+1.5f,b+1.5f,127,33,0x382a22,5);
   swatch(a+20,b+18,palette[k].rgb);label(a+39,b+18,palette[k].title,14,active?orange:white);
   if(clicked(a,b,130,36))setMaterial(k);
  }
- rect(x+12,y+216,w-24,1,border);
  Surface& props=m.brush.surface;
  float size=volume(m.brush.form,scene.dims.edge);
  if(btn(x+12,y+224,127,27,meter.densityInput?"Ввод массы":"Ввод плотности",0,12.5f)){
@@ -335,6 +338,13 @@ inline void Application::studioUI(){
  if(m.tool==STAMP&&key['R'])m.turns=(m.turns+1)%4;
  if(ctrl&&key['X']&&m.copy(scene)){m.editSelected(scene,true);changeTool(STAMP);mapChanged();}
  x=W*.5f-222;y=75;
+ if(scene.recipes.has(m.brush.recipe)){
+  auto& r=scene.recipes.get(m.brush.recipe);
+  btn(x-139,y,133,41,"",1);
+  swatch(x-123,y+21,r.color);
+  label(x-105,y+21,r.name,minv(13.f,13.f*74/maxv(1.f,width(r.name,13))),orange);
+  label(x-22,y+21,"M",13,muted,1);
+ }else btn(x-139,y,133,41,"Материалы  M",0,13);
  box(x,y,398,41,panel,7);
  btn(x+403,y,98,41,"Среда   H",options.air.vacuum||!options.air.fog,14);
  if(m.tool==FILL&&m.fillMode==EMPTY_FILL)label(x+54,y+20,"Контур",13,muted,1);
@@ -348,7 +358,8 @@ inline void Application::studioUI(){
 
  y=Ht-68;rect(0,y,W,68,0x11171e);rect(0,y,W,1,border);
  double kg=0;for(int i=0;i<scene.n;i++)kg+=scene.kg[i];
- formatText(s,"%d / %d",scene.n,MAX_N);label(20,y+19,"Блоки",12,muted);label(20,y+44,s,16,white);
+ box(9,y+8,130,52,hover(9,y+8,130,52)?0x3c4958:well,6);
+ formatText(s,"%d / %d",scene.n,scene.limits.blocks);label(19,y+21,"Лимиты   P",12,muted);label(19,y+43,s,14,scene.n==scene.limits.blocks?orange:white);
  formatText(s,"%.2f т",kg*.001);label(148,y+19,"Масса",12,muted);label(148,y+44,s,16,white);
  label(259,y+19,"Координаты",12,muted);
  formatText(s,"X %d     Y %d     Z %d",m.tip.x,m.tip.y,m.tip.z);label(259,y+44,s,14,white);

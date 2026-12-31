@@ -11,6 +11,7 @@ inline void Application::setForm(int shape){
  if(shape)notify("Свободное тело   /   Модель Блоки   /   Без сварки");
 }
 inline void Application::setMaterial(int kind){
+ meter.densityInput=true;
  int form=map.brush.form;
  map.brush=palette[kind].paint;map.brush.form=form;
  map.brush.kg=densities[kind]*volume(form,scene.dims.edge);
@@ -81,8 +82,8 @@ inline void Application::instruments(){
   if(infoX+284>W-(studio?315:mode==EDIT?354:315))infoX=input.x-306;
   box(infoX,infoY,282,149,0xfa131c25,8);
   rect(infoX,infoY+13,3,22,kind<0?orange:palette[kind].rgb);
-  formatText(msg,"%s %d    /    %s",ball?"Снаряд":fractured?"Исх. блок":formTitle(scene.form[id]),(ball?shot:id)+1,kind<0?"Своя масса":palette[kind].title);
-  label(infoX+14,infoY+23,msg,15,white);
+  formatText(msg,"%s %d    /    %s",ball?"Снаряд":fractured?"Исх. блок":formTitle(scene.form[id]),(ball?shot:id)+1,ball?scene.ballTitle(e):scene.title(id));
+  label(infoX+14,infoY+23,msg,minv(15.f,15.f*251/maxv(1.f,width(msg,15))),white);
   formatText(msg,"%s   %.4g м      /      %.5g кг",ball||scene.form[id]==SPHERE?"Диаметр":scene.form[id]?"Габарит":"Ребро",double(ball?e.diameter:scene.dims.edge),double(mass));
   label(infoX+14,infoY+51,msg,14,white);
   formatText(msg,"Плотность      %.6g кг/м³",double(rho));label(infoX+14,infoY+77,msg,14,0x86e5e8);
@@ -154,9 +155,10 @@ inline void Application::instruments(){
    }
    map.history.mark(scene);
    for(int i=0;i<scene.n;i++)scene.kg[i]*=f;
-   map.brush.kg=clamp(map.brush.kg*f,.000001f,1.e9f);
+   if(meter.densityInput||map.brush.recipe)
+    map.brush.kg=clamp(map.brush.kg*ratio*ratio*ratio,.000001f,1.e9f);
    scene.dims=m.draft;options.unitScale=scene.dims.unit();
-   m.dialog=false;map.dirty=true;mapChanged();
+   syncTools();m.dialog=false;map.dirty=true;mapChanged();
   }
  }
 }

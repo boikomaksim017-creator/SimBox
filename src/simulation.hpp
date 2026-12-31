@@ -187,13 +187,14 @@ struct Simulation {
  bool begin(const Scene& src,Options opts,bool test=false){
   stop();scene=src;opt=opts;n=scene.n;trial=test;error=nullptr;
   if(scene.count<0||scene.count>MAX_SHOTS)return fail("Проверьте события");
+  if(!scene.limits.valid()||n>scene.limits.blocks||!scene.recipes.valid())return fail("Проверьте лимиты и материалы");
   if(!scene.dims.valid())return fail("Проверьте размер детали и шаг сетки");
   if(!opts.air.valid()||!(opts.drag>=0&&opts.drag<=3))return fail("Проверьте настройки среды");
   if(!opts.impact.valid()||(!opts.nodes&&opts.impact.enabled))return fail("Проверьте параметры Узлов+");
   opt=src.inWorld(opts);
   for(int k=0;k<scene.count;k++){
    auto& e=scene.events[k];
-   if(e.projectile&&!e.validBall())return fail("Проверьте параметры снаряда");
+   if(e.projectile&&(!e.validBall(scene.limits)||!scene.recipes.matches(e)))return fail("Проверьте параметры снаряда");
    e=src.inWorld(e);
   }
   if(!opt.detail.valid())return fail("Проверьте детализацию");
@@ -418,8 +419,8 @@ struct Simulation {
   V relative=ball.v-at;float approach=-dot(relative,nrm);
   ball.p=hit.point+nrm*(e.ballRadius()+.00015f);
   if(approach<=0)return;
-  if(e.material){
-   auto ballSurface=palette[e.material-1].paint.surface;
+  if(e.material||e.ball.contact){
+   auto ballSurface=e.material?palette[e.material-1].paint.surface:Surface{0,0,1,e.ball.friction,e.ball.restitution};
    mat.restitution=.5f*(mat.restitution+ballSurface.restitution);
    mat.friction=root(mat.friction*ballSurface.friction);
   }

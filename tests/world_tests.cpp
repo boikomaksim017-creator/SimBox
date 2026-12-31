@@ -220,5 +220,14 @@ int main(){
  traceSide(2.4f,11.1f,20,4.7f);
  traceSide(1.8f,11.1f,18,4.7f);
  continuity(true,1);continuity(false,1);continuity(true,4);
+ bridge.make(4);opt.defaults();opt.duration=1;
+ assert(bridge.n==5743);
+ for(int i=0;i<bridge.n;i++)assert(ab(bridge.density(i)-bridge.referenceDensity(i))<.01f);
+ run(opt);
+ assert(!world.moving&&!world.structure.broken);
+ bridge.demo();run(opt);
+ printf("Panel house: at rest intact, demo lost %d / %d joints, %d moving\n",
+        world.structure.broken,world.structure.count,world.moving);
+ assert(world.structure.broken>0&&world.structure.broken<world.structure.count/2&&world.moving>0);
  world.stop();
 }

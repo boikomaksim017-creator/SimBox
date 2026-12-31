@@ -123,7 +123,7 @@ inline V rotate(Q q,V v){V u={q.x,q.y,q.z};return v+cross(u,cross(u,v)+v*q.w)*2;
 struct Pose{V p;Q q;};
 static_assert(sizeof(Pose)==28);
 inline Pose blend(Pose a,Pose b,float t){if(t<=0)return a;if(t>=1)return b;return {a.p+(b.p-a.p)*t,slerp(a.q,b.q,t)};}
-constexpr int MAX_N=8192, MAX_SHOTS=12, MAX_THREADS=32;
+constexpr int MAX_N=32768, defaultBlocks=8192, MAX_SHOTS=12, MAX_THREADS=32;
 constexpr float pitch=.60f, blockSide=.592f, blockKg=48.f;
 // Corner bits are X=1, Y=2, Z=4. Bit k in broken refers to pair k
 // in lexicographic order (i,j), i<j. A failed lattice becomes loose pieces.
@@ -219,17 +219,35 @@ inline const char* formTitle(int shape){
 inline float volume(int shape,float size){
  return size*size*size*(shape==BLOCK?1.f:shape==SPHERE?.5235987756f:.5f);
 }
+struct Limits {
+ int blocks;
+ float mass,speed,diameter;
+ static Limits standard(){return {defaultBlocks,100,300,3};}
+ bool valid()const{
+  return blocks>=1&&blocks<=MAX_N&&mass>=1&&mass<=1000000&&speed>=5&&speed<=1000&&diameter>=.05f&&diameter<=6;
+ }
+};
+struct BallSpec {
+ int recipe,contact;
+ float rho,friction,restitution;
+ bool valid()const{
+  return (contact==0||contact==1)&&rho>=0&&rho<=50000&&friction>=0&&friction<=2&&restitution>=0&&restitution<=1;
+ }
+};
 struct Event {
  V p,dir;float power,radius,delay,mass,speed;int projectile;
  float diameter;
  int material; // 0 manual, otherwise 1 + palette index
+ BallSpec ball;
+ bool manual()const{return !material&&!ball.rho;}
  float massKg()const{
-  return material>0&&material<=8?volume(SPHERE,2*ballRadius())*densities[material-1]:mass;
+  return material>0&&material<=8?volume(SPHERE,2*ballRadius())*densities[material-1]:ball.rho>0?volume(SPHERE,2*ballRadius())*ball.rho:mass;
  }
  float density()const{return massKg()/volume(SPHERE,2*ballRadius());}
- bool validBall()const{
-  return material>=0&&material<=8&&(material||(mass>=1&&mass<=100))&&(!diameter||(diameter>=.05f&&diameter<=3))&&speed>=5&&speed<=300&&
-   ballRadius()>=.025f&&ballRadius()<=1.5f&&delay>=0&&delay<=5&&ab(len(dir)-1)<.001f;
+ bool validBall(Limits limits=Limits::standard())const{
+  return material>=0&&material<=8&&ball.valid()&&(!manual()||(mass>=.001f&&mass<=limits.mass))&&
+   speed>=.1f&&speed<=limits.speed&&ballRadius()>=.025f&&ballRadius()<=limits.diameter*.5f&&
+   (!diameter||diameter>=.05f)&&delay>=0&&delay<=5&&ab(len(dir)-1)<.001f;
  }
  float ballRadius()const{return (diameter>0?diameter:defaultDiameter)*.5f;}
 };
@@ -241,7 +259,7 @@ struct Surface {
 };
 struct Paint {
  Surface surface;
- float kg;int form;
+ float kg;int form,recipe;
 };
 constexpr int materialCount=8;
 struct Material {const char* title;u32 rgb;Paint paint;};
@@ -257,8 +275,55 @@ constexpr Material palette[materialCount]={
 };
 inline bool samePaint(Paint a,Paint b){
  Surface x=a.surface,y=b.surface;
- return a.form==b.form&&a.kg==b.kg&&x.kind==y.kind&&x.bond==y.bond&&x.hardness==y.hardness&&x.friction==y.friction&&x.restitution==y.restitution;
+ return a.recipe==b.recipe&&a.form==b.form&&a.kg==b.kg&&x.kind==y.kind&&x.bond==y.bond&&x.hardness==y.hardness&&x.friction==y.friction&&x.restitution==y.restitution;
 }
+// Slots are local to the map. Physics always indexes the eight base
+// failure laws, never an arbitrary user-defined slot number.
+struct Recipe {
+ char name[36];
+ Surface surface;
+ float rho;
+ u32 color;
+ bool valid()const{
+  if(!(rho>=.1f&&rho<=50000&&color<=0xffffff&&surface.kind>=0&&surface.kind<materialCount&&
+    surface.bond>=0&&surface.bond<=10&&surface.hardness>=.05f&&surface.hardness<=10&&
+    surface.friction>=0&&surface.friction<=2&&surface.restitution>=0&&surface.restitution<=1))return false;
+  bool text=false;
+  for(int k=0;k<36;k++){
+   byte c=name[k];
+   if(!c)return text;
+   if(c==32)continue;
+   if(c>=128){
+    if((c!=208&&c!=209)||++k>=36||(byte(name[k])&192)!=128)return false;
+   }else if(c<32||c>126)return false;
+   text=true;
+  }
+  return false;
+ }
+};
+struct Recipes {
+ static constexpr int capacity=12;
+ int count;
+ Recipe items[capacity];
+ bool valid()const{
+  if(count<0||count>capacity)return false;
+  for(int k=0;k<count;k++)if(!items[k].valid())return false;
+  return true;
+ }
+ bool has(int id)const{return id>0&&id<=count;}
+ const Recipe& get(int id)const{return items[id-1];}
+ bool matches(Event e)const{
+  if(!e.ball.recipe)return true;
+  if(!has(e.ball.recipe)||e.material||!e.ball.contact)return false;
+  auto& r=get(e.ball.recipe);
+  return e.ball.rho==r.rho&&e.ball.friction==r.surface.friction&&e.ball.restitution==r.surface.restitution;
+ }
+ void bind(Event& e,int id)const{
+  auto& r=get(id);e.material=0;
+  e.ball={id,1,r.rho,r.surface.friction,r.surface.restitution};
+  e.mass=e.massKg();
+ }
+};
 struct Dimensions {
  float edge,grid;
  static Dimensions standard(){return {blockSide,1.f};}
@@ -266,14 +331,38 @@ struct Dimensions {
  float spacing()const{return pitch*unit();}
  bool valid()const{return edge>=.10f&&edge<=2.f&&grid>=.05f&&grid<=10.f;}
 };
+// Maps use integer cells. Preserve the half-cell offsets of legacy presets.
+struct Cell {int x,y,z;};
+inline Cell lower(Cell a,Cell b){return {minv(a.x,b.x),minv(a.y,b.y),minv(a.z,b.z)};}
+inline Cell upper(Cell a,Cell b){return {maxv(a.x,b.x),maxv(a.y,b.y),maxv(a.z,b.z)};}
+inline bool equal(Cell a,Cell b){return a.x==b.x&&a.y==b.y&&a.z==b.z;}
+inline int rounded(float v){return fl(v+.5f);}
+constexpr int mapWidth=80,mapHeight=64,mapVolume=mapWidth*mapWidth*mapHeight;
+inline bool inside(Cell c){return c.x>=-40&&c.x<40&&c.y>=0&&c.y<mapHeight&&c.z>=-40&&c.z<40;}
+inline int address(Cell c){return (c.y*80+c.z+40)*80+c.x+40;}
+inline V lattice(int phase){return {phase&1?.5f:0,.5f,phase&2?.5f:0};}
+inline V position(Cell c,int phase){return (V{float(c.x),float(c.y),float(c.z)}+lattice(phase))*pitch;}
+inline Cell gridCell(V p,int phase){
+ V v=p*(1.f/pitch)-lattice(phase);return {rounded(v.x),rounded(v.y),rounded(v.z)};
+}
 struct Scene {
  Dimensions dims;
- int form[MAX_N];
+ Limits limits;
+ Recipes recipes;
+ int form[MAX_N],recipe[MAX_N];
+ float referenceDensity(int i)const{
+  return recipes.has(recipe[i])?recipes.get(recipe[i]).rho:densities[surface[i].kind];
+ }
+ void fromDensity(int i){kg[i]=referenceDensity(i)*volume(form[i],dims.edge);}
+ const char* title(int i)const{return recipes.has(recipe[i])?recipes.get(recipe[i]).name:palette[surface[i].kind].title;}
+ const char* ballTitle(Event e)const{
+  return recipes.has(e.ball.recipe)?recipes.get(e.ball.recipe).name:e.material?palette[e.material-1].title:"Свой шар";
+ }
  bool freeForms()const{for(int i=0;i<n;i++)if(form[i])return true;return false;}
  V center(int i)const{return home[i]-V{0,form[i]>=PRISM?blockSide/6:0,0};}
  float bakeMass(int i,const Options& settings)const{
   return settings.adaptive()&&settings.impact.byDensity?
-   densities[surface[i].kind]*volume(form[i],dims.edge):kg[i];
+   referenceDensity(i)*volume(form[i],dims.edge):kg[i];
  }
  float density(int i)const{return kg[i]/volume(form[i],dims.edge);}
  Event inWorld(Event e)const{
@@ -284,13 +373,14 @@ struct Scene {
  }
  Options inWorld(Options o)const{o.unitScale=dims.unit();o.gravity/=o.unitScale;return o;}
  int preset,n,count,phase; V home[MAX_N];float kg[MAX_N];Surface surface[MAX_N];Event events[MAX_SHOTS];
- Paint paint(int i)const{return {surface[i],kg[i],form[i]};}
- void set(int i,Paint m){form[i]=m.form;surface[i]=m.surface;kg[i]=m.kg;}
- void add(float x,float y,float z,float mass=blockKg){if(n==MAX_N)return;if(!n&&!dims.edge)dims=Dimensions::standard();set(n,palette[0].paint);kg[n]=mass;home[n++]={x*pitch,(y+.5f)*pitch,z*pitch};}
+ Paint paint(int i)const{return {surface[i],kg[i],form[i],recipe[i]};}
+ void set(int i,Paint m){recipe[i]=m.recipe;form[i]=m.form;surface[i]=m.surface;kg[i]=m.kg;}
+ void add(float x,float y,float z,float mass=blockKg){if(!limits.blocks)limits=Limits::standard();if(n>=limits.blocks)return;if(!n&&!dims.edge)dims=Dimensions::standard();set(n,palette[0].paint);kg[n]=mass;home[n++]={x*pitch,(y+.5f)*pitch,z*pitch};}
  void erase(int i){--n;home[i]=home[n];set(i,paint(n));}
  void make(int type){
-  dims=Dimensions::standard();n=count=0;preset=type;phase=type==2?1:type==0?2:0;
+  limits=Limits::standard();recipes={};dims=Dimensions::standard();n=count=0;preset=type;phase=type==2?1:type==0?2:0;
   if(type==3)return;
+  if(type==4){apartments();return;}
   if(type==0){
    for(int x=0;x<25;++x)for(int y=0;y<10;++y)for(int z=0;z<2;++z)add(x-12,y,z-.5f);
   }else if(type==1){
@@ -307,7 +397,11 @@ struct Scene {
    }
   }
  }
+ void apartments();
  void demo(){
+  if(preset==4){
+   events[0]={{-3.6f,1.8f,3.54f},{},62,4.3f,.65f};count=1;return;
+  }
   if(preset==3){count=0;return;}
   if(preset==1){
    events[0]={{2.1f,1.5f,2.7f},{},36.f,6.1f,.65f,0,0,0};count=1;return;
@@ -316,3 +410,5 @@ struct Scene {
   events[0]={target,{},23,5.1f,.65f,0,0,0};count=1;
  }
 };
+
+#include "apartments.hpp"

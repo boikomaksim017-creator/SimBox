@@ -1,20 +1,6 @@
 #pragma once
 #include "base.hpp"
 
-// Maps use integer cells. Preserve the half-cell offsets of legacy presets.
-struct Cell {int x,y,z;};
-inline Cell lower(Cell a,Cell b){return {minv(a.x,b.x),minv(a.y,b.y),minv(a.z,b.z)};}
-inline Cell upper(Cell a,Cell b){return {maxv(a.x,b.x),maxv(a.y,b.y),maxv(a.z,b.z)};}
-inline bool equal(Cell a,Cell b){return a.x==b.x&&a.y==b.y&&a.z==b.z;}
-inline int rounded(float v){return fl(v+.5f);}
-constexpr int mapWidth=80,mapHeight=64,mapVolume=mapWidth*mapWidth*mapHeight;
-inline bool inside(Cell c){return c.x>=-40&&c.x<40&&c.y>=0&&c.y<mapHeight&&c.z>=-40&&c.z<40;}
-inline int address(Cell c){return (c.y*80+c.z+40)*80+c.x+40;}
-inline V lattice(int phase){return {phase&1?.5f:0,.5f,phase&2?.5f:0};}
-inline V position(Cell c,int phase){return (V{float(c.x),float(c.y),float(c.z)}+lattice(phase))*pitch;}
-inline Cell gridCell(V p,int phase){
- V v=p*(1.f/pitch)-lattice(phase);return {rounded(v.x),rounded(v.y),rounded(v.z)};
-}
 struct Region {
  Cell a,b;bool active;
  void set(Cell p,Cell q){a=lower(p,q);b=upper(p,q);active=true;}
@@ -186,7 +172,7 @@ struct MapEditor {
  int changes(const Scene& s){
   int edits=0,extra=0;
   for(int k=0;k<amount;k++)if(action(s,k)){edits++;if(at(plan[k])<0)extra++;}
-  if(s.n+extra>MAX_N)overflow=true;
+  if(tool!=ERASE&&s.n+extra>s.limits.blocks)overflow=true;
   return edits;
  }
  bool apply(Scene& s){

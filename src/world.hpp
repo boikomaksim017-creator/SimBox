@@ -20,7 +20,33 @@ struct Masonry {
   float c=cohesion(scene,i,j);
   return c*root(minv(scene.surface[i].hardness,scene.surface[j].hardness));
  }
+ // Index regular map cells once. Keep the general pair search for
+ // arbitrary test scenes that don't use the editor lattice.
+ unsigned short occupancy[mapVolume];
+ bool indexCells(const Scene& scene){
+  static_assert(MAX_N<=65535);
+  memset(occupancy,0,sizeof(occupancy));
+  for(int i=0;i<scene.n;i++){
+   Cell c=gridCell(scene.home[i],scene.phase);
+   if(!inside(c)||occupancy[address(c)]||len(position(c,scene.phase)-scene.home[i])>.0001f)return false;
+   occupancy[address(c)]=static_cast<unsigned short>(i+1);
+  }
+  return true;
+ }
+ int previous(Cell c,int i,int ids[6]){
+  Cell faces[]={{c.x+1,c.y,c.z},{c.x-1,c.y,c.z},{c.x,c.y+1,c.z},
+                {c.x,c.y-1,c.z},{c.x,c.y,c.z+1},{c.x,c.y,c.z-1}};
+  int size=0;
+  for(Cell other:faces)if(inside(other)){
+   int j=int(occupancy[address(other)])-1;
+   if(j<0||j>=i)continue;
+   // Preserve the original joint order for reproducible solver passes.
+   int k=size++;while(k&&ids[k-1]>j){ids[k]=ids[k-1];--k;}ids[k]=j;
+  }
+  return size;
+ }
  void build(const Scene& scene,float strength){
+  bool regular=indexCells(scene);
   count=broken=0;memset(link,255,sizeof(link));
   memset(neighbor,255,sizeof(neighbor));
   memset(degree,0,sizeof(degree));
@@ -29,7 +55,10 @@ struct Masonry {
    cell[i][0]=fl(p.x/pitch+48.25f);
    cell[i][1]=fl(p.y/pitch+.01f);
    cell[i][2]=fl(p.z/pitch+48.25f);
-   for(int j=0;j<i;j++){
+   int ids[6];
+   int total=regular?previous(gridCell(p,scene.phase),i,ids):i;
+   for(int k=0;k<total;k++){
+    int j=regular?ids[k]:k;
     V d=p-scene.home[j];if(dot(d,d)>.362f)continue;
     float joint=cohesion(scene,i,j);if(joint<=0)continue;
     int a=ab(d.x)>.3f?0:ab(d.y)>.3f?1:2;

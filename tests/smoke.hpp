@@ -521,7 +521,7 @@ static int smokeTest(){
  app.map.radius=0;app.map.height=1;app.map.onSurface=false;app.changeTool(BRUSH);
  click(1335,180);click(1215,98);
  if(app.map.brush.form!=SPHERE||app.map.brush.surface.kind!=3)return 154;
- click(1200,312);click(1350,348);enter("2700");key(13);
+ if(!app.meter.densityInput)return 155;click(1350,348);enter("2700");key(13);
  if(!app.meter.densityInput||ab(app.map.brush.kg/volume(SPHERE,blockSide)-2700)>.01f)return 155;
  click(660,403);if(app.scene.n!=1||app.scene.form[0]!=SPHERE)return 156;
  float originalKg=app.scene.kg[0];
@@ -647,6 +647,47 @@ static int smokeTest(){
  if(!app.showEnergy||app.sim.scene.kg[0]<497)return 191;
  shot("adaptive-energy");
  click(1358,102);if(app.showEnergy)return 192;
+ // Use the same buttons and keyboard events as in the desktop editor.
+ key(27);app.options.defaults();app.load(0);frame();click(90,294);frame();
+ if(lab.preset!=4||lab.n!=5743||lab.recipes.count!=3||!app.file.encode(lab,app.options))return 193;
+ shot("panel-house");
+ if(getenv("SIMBOX_PACKAGE_EXAMPLES")){
+  const char* name="Panel-House.sbx";
+  int i=0;do{app.file.path[i]=PathChar(name[i]);}while(name[i++]);
+  if(app.file.exists()||!app.file.write()||!app.file.read())return 194;
+ }
+ key('B');click(1160,98);click(1180,138);
+ if(!app.meter.densityInput||ab(app.map.brush.kg-densities[0]*volume(BLOCK,blockSide))>.001f)return 195;
+ auto typeAt=[&](int x,int y,const char* value){click(x,y);enter(value);key(13);};
+ click(406,95);frame();click(695,224);
+ for(auto c:L"Керамзит")if(c)input.character(int(c));
+ frame();key(13);
+ typeAt(965,376,"1200");typeAt(965,410,"2,5");typeAt(965,444,"1.7");
+ typeAt(696,550,"187");typeAt(830,550,"130");typeAt(975,550,"91");frame();
+ shot("custom-material");click(912,657);frame();
+ if(app.workshop.page||lab.recipes.count!=4||app.map.brush.recipe!=4||
+    lab.recipes.get(4).color!=0xbb825b||app.map.brush.surface.bond!=2.5f||
+    ab(app.map.brush.kg-1200*volume(BLOCK,blockSide))>.001f)return 196;
+ key('P');typeAt(965,240,"10");click(915,657);
+ if(!app.workshop.page||!app.workshop.error||lab.n!=5743||lab.limits.blocks!=defaultBlocks)return 197;
+ typeAt(965,240,"16384");typeAt(965,371,"5000");typeAt(965,410,"450");typeAt(965,449,"4");
+ frame();shot("map-limits");click(915,657);frame();
+ if(app.workshop.page||lab.limits.blocks!=16384||lab.limits.speed!=450||lab.limits.mass!=5000||lab.limits.diameter!=4)return 198;
+ key('Z');if(lab.limits.blocks!=defaultBlocks)return 199;
+ key('Y');if(lab.limits.blocks!=16384)return 200;
+ key(27);key('3');frame();click(1190,546);frame();
+ if(app.workshop.page!=3)return 201;
+ click(898,237);typeAt(965,292,"2750");typeAt(965,331,"0.42");typeAt(965,370,"340");
+ click(516,460);typeAt(965,504,"0.35");typeAt(965,542,"0.47");
+ frame();shot("custom-ball");click(915,657);frame();click(715,410);
+ if(lab.count!=2||!lab.events[1].projectile||!app.file.encode(lab,app.options))return 202;
+ auto& configured=lab.events[1];
+ if(configured.speed!=340||!configured.ball.contact||configured.ball.friction!=.35f||
+    configured.ball.restitution!=.47f||ab(configured.massKg()-2750*volume(SPHERE,.42f))>.001f)return 203;
+ key('P');typeAt(965,410,"100");click(915,657);
+ if(!app.workshop.error||lab.limits.speed!=450)return 204;
+ key(27);
+ printf("Panel house, density brush, material authoring, map limits, custom ball and undo PASS\n");
  printf("Rendering, input, edit, cancel, playback, event tools, Nodes+ and energy: PASS\n");
  return 0;
 }
