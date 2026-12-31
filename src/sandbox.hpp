@@ -80,11 +80,11 @@ static RayCell hitCell(const Scene& scene,const MapEditor& m,V eye,V ray){
  }
  return hit;
 }
-static bool planeCell(const Scene& scene,V p,V ray,Cell origin,int axis,Cell& out){
+static bool planeCell(const Scene& scene,V p,V ray,Cell origin,int axis,Cell& out,float offset=0){
  V d=position(origin,scene.phase)-p;
  float side=axis==0?ray.x:axis==1?ray.y:ray.z;
  if(ab(side)<.00001f)return false;
- float t=(axis==0?d.x:axis==1?d.y:d.z)/side;
+ float t=((axis==0?d.x:axis==1?d.y:d.z)+offset)/side;
  if(t<0||t>300)return false;
  out=gridCell(p+ray*t,scene.phase);
  if(axis==0)out.x=origin.x;else if(axis==1)out.y=origin.y;else out.z=origin.z;
@@ -103,19 +103,36 @@ inline void Application::studioPointer(){
  bool stroke=m.tool==BRUSH||m.tool==COAT||m.tool==ERASE;
  bool point=m.tool==PICK||m.tool==FILL||m.tool==STAMP;
  if(m.dragging){
-  valid=planeCell(scene,cam.p,ray,m.anchor,m.normal,target);
+  // A press, a hold and a release at the same pixel are one action.
+  // Keep the original intersection plane, including the half-cell offset.
+  float dx=(input.x-m.pressX)*S,dy=(input.y-m.pressY)*S;
+  if(!m.paintedDrag&&dx*dx+dy*dy<16){target=m.anchor;valid=true;}
+  else{
+   m.paintedDrag=true;
+   valid=planeCell(scene,cam.p,ray,m.anchor,m.normal,target,m.planeOffset);
+  }
  }else{
   RayCell hit=hitCell(scene,m,cam.p,ray);
-  m.normal=1;m.negative=false;
-  bool needsBlock=m.tool==PICK||m.tool==COAT||m.tool==ERASE||m.tool==FILL;
+  m.normal=1;m.negative=false;m.planeOffset=0;m.faceSide=1;
+  bool empty=m.tool==FILL&&m.fillMode==EMPTY_FILL;
+  bool needsBlock=m.tool==PICK||m.tool==COAT||m.tool==ERASE||(m.tool==FILL&&!empty);
   if((m.onSurface||m.tool==PICK)&&hit.index>=0){
    target=gridCell(scene.home[hit.index],scene.phase);
-   m.normal=hit.axis;m.negative=hit.side<0;
+   m.normal=hit.axis;m.negative=hit.side<0;m.faceSide=hit.side;
+   bool adjacent=!needsBlock&&m.tool!=SELECT&&(!m.replace||empty);
+   m.planeOffset=hit.side*pitch*(adjacent?-.5f:.5f);
    if(m.replace||needsBlock)m.negative=!m.negative;
-   if(!needsBlock&&m.tool!=SELECT&&!m.replace){
+   if(adjacent){
     if(hit.axis==0)target.x+=hit.side;else if(hit.axis==1)target.y+=hit.side;else target.z+=hit.side;
    }
-   if(m.tool==STAMP||m.tool==SELECT){m.normal=1;m.negative=false;}
+   if(m.tool==STAMP||m.tool==SELECT){
+    if(hit.axis!=1&&ab(ray.y)>.00001f){
+     V delta=scene.home[hit.index]-cam.p;
+     float t=((hit.axis==0?delta.x:delta.z)+hit.side*.5f*pitch)/(hit.axis==0?ray.x:ray.z);
+     m.planeOffset=ray.y*t-delta.y;
+    }
+    m.normal=1;m.negative=false;
+   }
    valid=inside(target);
   }else if(!m.onSurface||!needsBlock){
    valid=planeCell(scene,cam.p,ray,{0,m.level,0},1,target);
@@ -127,15 +144,23 @@ inline void Application::studioPointer(){
   if(input.click&&mapHover>=0){m.brush=scene.paint(mapHover);changeTool(BRUSH);notify("Материал и свойства скопированы");}
   return;
  }
- if(input.click&&!m.dragging){m.anchor=m.last=target;m.dragging=true;m.strokeChanged=false;}
+ if(input.click&&!m.dragging){
+  m.anchor=m.last=target;m.dragging=true;m.strokeChanged=m.paintedDrag=false;
+  m.pressX=input.x;m.pressY=input.y;
+ }
  Cell a=m.dragging?(stroke?m.last:m.anchor):target;
  if(m.tool==SELECT){
   if(m.dragging)m.select(a,target);
  }else{
-  m.preview(scene,a,target);m.changes(scene);
+  m.preview(scene,a,target);int count=m.changes(scene);
   if(m.dragging&&(stroke||point||!input.hold)){
    if(m.overflow)notify("За границей карты или превышен лимит в 8192 блока");
-   else if(m.apply(scene)){mapChanged();m.clearPlan();}
+   else if(m.apply(scene)){
+    if(m.tool==FILL){
+     static char done[100];formatText(done,"Готово    /    %d блоков        Z    Отменить",count);notify(done);
+    }
+    mapChanged();m.clearPlan();
+   }
    else if(input.click&&m.tool==STAMP)notify("Место занято. Включите замену или выберите другое место");
   }
  }
@@ -251,9 +276,21 @@ inline void Application::studioUI(){
   if(!m.fullHeight)integer(x+10,y+78,198,"Высота",m.height,1,64);
   else label(x+12,y+92,"Стрелки   Переместить",13,muted);
   label(x+12,y+125,"PgUp / PgDn   По высоте",13,muted);
- }else if(m.tool==PICK||m.tool==FILL){
-  label(x+15,y+57,m.tool==PICK?"ЛКМ по блоку копирует":"Связанные блоки",14,muted);
-  label(x+15,y+82,m.tool==PICK?"все свойства в кисть":"с теми же свойствами",14,muted);
+ }else if(m.tool==PICK){
+  label(x+15,y+57,"ЛКМ по блоку копирует",14,muted);
+  label(x+15,y+82,"все свойства в кисть",14,muted);
+ }else if(m.tool==FILL){
+  const char* captions[]={"Грань","Объём","Контур"};
+  for(int i=0;i<3;i++)if(btn(x+9+68*i,y+40,64,31,captions[i],m.fillMode==i,13)){
+   m.fillMode=FillMode(i);m.cancel();notice=nullptr;
+   if(i==EMPTY_FILL)m.onSurface=false;
+   else if(!m.slice)m.onSurface=true;
+  }
+  bool empty=m.fillMode==EMPTY_FILL;
+  label(x+12,y+94,empty?"Замкните границу":m.fillMode==FACE_FILL?"Одна плоскость":"Все соседние слои",14,white);
+  label(x+12,y+117,empty?"на выбранном слое":"из одного материала",14,muted);
+  if(empty)label(x+12,y+157,"ЛКМ внутри контура",14,orange);
+  else if(btn(x+10,y+140,198,33,"Учитывать свойства",m.strict,13))m.strict=!m.strict;
  }else{
   if(m.tool==BRUSH||m.tool==LINE||m.tool==COAT||m.tool==ERASE){
    integer(x+10,y+40,198,"Радиус",m.radius,0,9);
@@ -351,6 +388,15 @@ inline void Application::studioUI(){
   m.tool==LINE||m.tool==BOX||m.tool==FRAME?"ЛКМ   Потянуть и отпустить      ПКМ   Отменить      Z   Назад":
   "ЛКМ   Рисовать      ПКМ   Обзор      WASD   Полёт      Колесо   Зум";
  float center=W*.5f-34;
+ if(m.tool==FILL){
+  int edits=m.changes(scene);
+  if(m.openContour)tip="Контур открыт. Замкните его на этом слое";
+  else if(edits){
+   formatText(s,"ЛКМ    %s   %d     /     %s      Z    Отмена",m.fillMode==EMPTY_FILL?"Добавить":"Изменить",edits,palette[m.brush.surface.kind].title);
+   tip=s;
+  }else if(m.amount)tip="Свойства уже совпадают. Выберите другой материал справа";
+  else tip=m.fillMode==EMPTY_FILL?"Выберите слой и наведите на пустую клетку внутри контура":"Выберите материал справа и наведите на блок";
+ }
  if(m.overflow)tip="За границей карты или превышен лимит блоков";
  float tw=width(tip,13)+34;
  box(center-tw*.5f,Ht-114,tw,33,0xdf131a22);

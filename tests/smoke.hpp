@@ -133,6 +133,23 @@ static int smokeTest(){
  printf("Brush at shallow angle: 771 -> %d, target=5/5/5\n",app.scene.n);fflush(stdout);
  if(app.scene.n!=772||app.map.at({5,5,5})<0||app.map.at({5,5,6})>=0)return 64;
  key('Z');if(app.scene.n!=771)return 65;
+ input.hold=true;click(687,420);app.mouseX+=2;app.mouseY+=2;frame();input.hold=false;frame();
+ if(app.scene.n!=772)return 66;
+ key('Z');input.hold=true;click(687,420);app.mouseX+=160;frame();input.hold=false;frame();
+ if(app.scene.n<773)return 67;
+ for(int k=771;k<app.scene.n;k++)if(gridCell(app.scene.home[k],0).z!=5)return 68;
+ key('Z');if(app.scene.n!=771)return 69;
+ app.scene.make(3);app.map.reset(app.scene);app.map.normal=1;
+ app.map.tool=FRAME;app.map.preview(app.scene,{-6,0,-5},{6,0,5});
+ if(!app.map.apply(app.scene))return 70;
+ app.map.cancel();app.mapFocus(true);app.cam.p=V{0,.3f,0}-app.cam.d*12.f;
+ click(120,340); // fill tool
+ if(app.map.tool!=FILL)return 71;
+ click(191,532);click(1178,140);app.mouseX=687;app.mouseY=420;frame();
+ if(app.map.fillMode!=EMPTY_FILL||app.map.amount!=99)return 72;
+ shot("fill-preview");click(687,420);
+ if(app.scene.n!=143)return 73;
+ key('Z');if(app.scene.n!=44)return 74;
  printf("Rendering, input, edit, cancel, playback, scrubbing, event tools: PASS\n");
  return 0;
 }

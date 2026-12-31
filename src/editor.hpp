@@ -42,7 +42,12 @@ struct MapHistory {
  }
 };
 enum MapTool {BRUSH,LINE,BOX,FRAME,COAT,ERASE,FILL,PICK,SELECT,STAMP};
+enum FillMode {FACE_FILL,VOLUME_FILL,EMPTY_FILL};
 struct MapEditor {
+ FillMode fillMode;
+ bool strict,openContour,paintedDrag;
+ float pressX,pressY,planeOffset;
+ int faceSide;
  MapHistory history;
  int grid[mapVolume];byte planned[mapVolume];
  Cell plan[MAX_N];Paint inks[MAX_N];
@@ -59,7 +64,7 @@ struct MapEditor {
  }
  void clearPlan(){
   for(int i=0;i<amount;i++)planned[address(plan[i])]=0;
-  amount=0;overflow=false;
+  amount=0;overflow=openContour=false;
  }
  void cancel(){dragging=false;strokeChanged=false;clearPlan();}
  void reset(const Scene& s){
@@ -131,12 +136,30 @@ struct MapEditor {
   }
  }
  void fill(const Scene& s,Cell c){
-  int id=at(c);if(id<0)return;
-  Paint target=s.paint(id);add(c,brush);
+  if(!inside(c))return;
+  bool empty=fillMode==EMPTY_FILL;
+  int id=at(c);
+  if(empty!=(id<0))return;
+  Paint target=empty?brush:s.paint(id);add(c,brush);
   constexpr Cell offsets[]={{1,0,0},{-1,0,0},{0,1,0},{0,-1,0},{0,0,1},{0,0,-1}};
-  for(int k=0;k<amount;k++)for(Cell d:offsets){
-   Cell p={plan[k].x+d.x,plan[k].y+d.y,plan[k].z+d.z};int i=at(p);
-   if(i>=0&&(!slice||p.y<=level)&&samePaint(target,s.paint(i)))add(p,brush);
+  for(int k=0;k<amount;k++)for(int j=0;j<6;j++){
+   if(fillMode!=VOLUME_FILL&&j/2==(empty?1:normal))continue;
+   Cell d=offsets[j],p={plan[k].x+d.x,plan[k].y+d.y,plan[k].z+d.z};
+   if(!inside(p)){
+    // Abort the entire operation on a leak. Do not pave the whole map.
+    if(empty){clearPlan();openContour=true;return;}
+    continue;
+   }
+   if(planned[address(p)]||(slice&&p.y>level))continue;
+   int i=at(p);
+   if(empty){if(i<0)add(p,brush);continue;}
+   if(i<0||s.surface[i].kind!=target.surface.kind||(strict&&!samePaint(target,s.paint(i))))continue;
+   if(fillMode==FACE_FILL&&onSurface){
+    Cell out=offsets[2*normal+(faceSide<0)];
+    Cell q={p.x+out.x,p.y+out.y,p.z+out.z};
+    if(at(q)>=0&&(!slice||q.y<=level))continue;
+   }
+   add(p,brush);
   }
  }
  void preview(const Scene& s,Cell a,Cell b){
@@ -154,6 +177,7 @@ struct MapEditor {
  bool action(const Scene& s,int k)const{
   int i=at(plan[k]);
   if(tool==ERASE)return i>=0;
+  if(tool==FILL&&fillMode==EMPTY_FILL)return i<0;
   if(tool==COAT||tool==FILL)return i>=0&&!samePaint(s.paint(i),inks[k]);
   return i<0||(replace&&!samePaint(s.paint(i),inks[k]));
  }
