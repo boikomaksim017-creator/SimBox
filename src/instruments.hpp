@@ -6,8 +6,8 @@ inline bool Application::overInstruments()const{
 }
 inline void Application::setForm(int shape){
  Paint& ink=map.brush;
- float density=ink.kg/volume(ink.form,scene.dims.edge);
- ink.form=shape;ink.kg=density*volume(shape,scene.dims.edge);
+ float density=ink.kg/partVolume(ink.form,scene.dims.edge,ink.part);
+ ink.part=0;ink.form=shape;ink.kg=density*volume(shape,scene.dims.edge);
  if(shape)notify("Свободное тело   /   Модель Блоки   /   Без сварки");
 }
 inline void Application::setMaterial(int kind){
@@ -77,7 +77,7 @@ inline void Application::instruments(){
   Event e=ball?scene.events[shot]:Event{};
   int kind=ball?e.material-1:scene.surface[id].kind;
   float mass=ball?e.massKg():studio?scene.kg[id]:scene.bakeMass(id,options);
-  float rho=ball?e.density():mass/volume(scene.form[id],scene.dims.edge);
+  float rho=ball?e.density():mass/partVolume(scene.form[id],scene.dims.edge,scene.part[id]);
   float infoX=input.x+24,infoY=clamp(input.y+16,175.f,Ht-301);
   if(infoX+284>W-(studio?315:mode==EDIT?354:315))infoX=input.x-306;
   box(infoX,infoY,282,149,0xfa131c25,8);
@@ -152,7 +152,7 @@ inline void Application::instruments(){
    float ratio=m.draft.edge/scene.dims.edge;
    float f=m.keepDensity?ratio*ratio*ratio:1;
    for(int i=0;i<scene.n;i++)if(scene.kg[i]*f<.000001f||scene.kg[i]*f>1.e9f){
-    notify("Масса вне диапазона. Сохраните массу");return;
+    fault="Масса вне диапазона. Сохраните массу";return;
    }
    map.history.mark(scene);
    for(int i=0;i<scene.n;i++)scene.kg[i]*=f;

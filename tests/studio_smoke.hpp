@@ -1,0 +1,65 @@
+#pragma once
+static int studioSmoke(){
+ auto& s=app.scene;auto& m=app.map;
+ auto frame=[](){app.frame(1440,840,.016);if(glGetError()!=0){report("GL error in studio");exit(2);} };
+ auto key=[&](int k){input.press[k]=true;frame();};
+ auto click=[&](int x,int y){app.mouseX=x;app.mouseY=y;input.click=true;frame();};
+ app.options.defaults();app.options.duration=1;app.options.nodes=true;
+ app.options.impact.enabled=1;app.options.detail.scan=0;app.options.detail.limit=256;
+ app.load(0);s.make(3);app.edit();app.enterStudio();
+ m.reset(s);m.normal=1;m.replace=false;m.orientation=0;m.onSurface=true;
+ auto tile=[&](Cell at,int kind){
+  auto ink=palette[kind].paint;ink.kg=densities[kind]*volume(0,s.dims.edge);m.put(s,at,ink);
+ };
+ for(int x=-7;x<=7;x++)for(int z=-3;z<=3;z++)tile({x,0,z},x==-7||x==7||z==3?6:2);
+ for(int y=1;y<=6;y++){
+  for(int x=-7;x<=7;x++)tile({x,y,-3},x==-7||x==7?1:y==6?3:0);
+  for(int z=-2;z<=3;z++)tile({-7,y,z},y==6?3:z==3?1:0);
+ }
+ auto insert=[&](int id,int x,int y,int z,int turns,int w=1,int h=1){
+  m.chooseObject(id);m.wide=w;m.tall=h;m.orientation=turns;
+  m.preview(s,{},{x,y,z});bool ok=m.apply(s);m.cancel();return ok;
+ };
+ if(!insert(1,-5,2,-3,0,4,3)||!insert(3,0,1,-3,0,2,4)||!insert(2,3,2,-3,0,3,3)||
+    !insert(0,-7,2,2,3,4,3)||!insert(5,-3,1,0,0)||!insert(5,-2,1,0,0)||
+    !insert(6,-3,1,1,2)||!insert(6,-2,1,-1,0)||!insert(7,3,1,-2,0)||
+    !insert(7,-6,1,2,0)||!insert(8,5,1,1,0)||!insert(9,-6,1,-2,0)||
+    !insert(9,-6,2,-2,0)||!insert(9,-6,3,-2,0))return 233;
+ app.mapChanged(true);app.changeTool(BRUSH);
+ app.cam.yaw=-.48f;app.cam.tilt=-.305f;app.cam.basis();app.cam.p=V{-.32f,1.8f,0}-app.cam.d*12.6f;
+ app.mouseX=40;app.mouseY=30;key('O');key('4');key('R');
+ if(m.tool!=FIXTURE||m.object!=3||m.orientation!=1)return 234;
+ frame();shot("interior");
+ key('O');key(27);if(app.mode!=EDIT||app.building)return 235;
+ s.count=1;s.events[0]={{-1.68f,1.92f,3.8f},{0,0,-1},0,0,.2f,50,100,1,.28f};
+ if(!app.file.encode(s,app.options)||app.file.data.version!=10)return 236;
+ if(getenv("SIMBOX_PACKAGE_EXAMPLES")){
+  const char* name="Interior.sbx";
+  int i=0;do{app.file.path[i]=PathChar(name[i]);}while(name[i++]);
+  if(app.file.exists()||!app.file.write()||!app.file.read())return 237;
+ }
+ app.recovery.inspect(true);app.recovery.discard();
+ key(32);app.work();if(!app.sim.busy)return 238;
+ while(app.sim.tick<25)if(!app.sim.step())return 239;
+ app.checkpoint();if(!app.recovery.pending)return 240;
+ app.sim.fail("Ошибка записи. Проверьте место на диске");app.failedBake();
+ app.clock+=200;frame();shot("checkpoint-error");
+ if(app.issue!=Application::BAKE_ISSUE)return 241;
+ click(983,334);if(app.issue!=Application::NO_ISSUE||!app.recovery.pending)return 242;
+ app.offer=app.recovery.inspect(true);frame();shot("resume");
+ key(13);if(app.mode!=BAKE||app.sim.tick!=25||!app.sim.busy)return 243;
+ while(app.mode==BAKE)app.work();
+ if(app.mode!=PLAYBACK||app.recovery.pending)return 244;
+ app.cam.yaw=-.48f;app.cam.tilt=-.305f;app.cam.basis();app.cam.p=V{-.32f,1.8f,0}-app.cam.d*11.4f;
+ app.playing=false;app.t=.17;frame();key('V');shot("video-settings");
+ if(app.exporting!=Application::SETUP)return 245;
+ click(501,366);click(506,449);key(13);
+ if(app.exporting!=Application::WRITING||app.video.width!=1280||app.video.fps!=24)return 246;
+ for(int k=0;k<26&&app.exporting==Application::WRITING;k++)frame();
+ if(app.exporting!=Application::DONE||app.video.frames!=24||app.t!=.17)return 247;
+ printf("Interior, persisted error, resume and 1280x720 MJPEG + PCM export PASS\n");
+ key(27);app.resolution=3;key('V');key(13);
+ if(app.exporting!=Application::WRITING||app.video.width!=3840)return 248;
+ frame();key(27);if(app.exporting!=Application::CLOSED||app.renderer.offscreen||app.video.out.f)return 249;
+ key(27);return 0;
+}

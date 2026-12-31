@@ -37,7 +37,7 @@ struct MapFile {
  static bool valid(V v){return range(v.x,-1.e6f,1.e6f)&&range(v.y,-1.e6f,1.e6f)&&range(v.z,-1.e6f,1.e6f);}
  static bool valid(Paint p){
   Surface s=p.surface;
-  return s.kind>=0&&s.kind<materialCount&&p.form>=BLOCK&&p.form<=PRISM_X&&range(p.kg,.000001f,1.e9f)&&range(s.bond,0,10)
+  return (!p.part||(p.form==BLOCK&&p.part>0&&p.part<2048&&(p.part&15)>=1&&(p.part&15)<=SHELVES))&&s.kind>=0&&s.kind<materialCount&&p.form>=BLOCK&&p.form<=PRISM_X&&range(p.kg,.000001f,1.e9f)&&range(s.bond,0,10)
    &&range(s.hardness,.05f,10)&&range(s.friction,0,2)&&range(s.restitution,0,1);
  }
  u32 size()const{return u32(sizeof(Data)-sizeof(Record)*(MAX_N-data.n));}
@@ -49,7 +49,7 @@ struct MapFile {
  }
  bool verify(u32 length){
   const Data& d=data;
-  if(length<sizeof(Data)-sizeof(d.blocks)||d.magic!=0x31584253u||d.version!=9||d.spatialMM<10||d.spatialMM>500||!d.limits.valid()||d.n>d.limits.blocks||!d.recipes.valid()||!d.impact.valid()||(!d.nodes&&d.impact.enabled)||!d.air.valid()||!d.dims.valid()||!d.detail.valid()||d.nodes<0||d.nodes>1||d.quality<0||d.quality>2||
+  if(length<sizeof(Data)-sizeof(d.blocks)||d.magic!=0x31584253u||(d.version!=9&&d.version!=10)||d.spatialMM<10||d.spatialMM>500||!d.limits.valid()||d.n>d.limits.blocks||!d.recipes.valid()||!d.impact.valid()||(!d.nodes&&d.impact.enabled)||!d.air.valid()||!d.dims.valid()||!d.detail.valid()||d.nodes<0||d.nodes>1||d.quality<0||d.quality>2||
     d.n<0||d.n>MAX_N||d.count<0||d.count>MAX_SHOTS||d.phase<0||d.phase>3||
     d.preset<0||d.preset>4||length!=size()||checksum()!=d.checksum)return false;
   if(d.duration<1||d.duration>60||d.hz<10||d.hz>1000||d.rate<1||d.rate>d.hz||
@@ -58,6 +58,7 @@ struct MapFile {
   memset(used,0,sizeof(used));
   for(int i=0;i<d.n;i++){
    auto& b=d.blocks[i];
+   if(d.version==9&&b.paint.part)return false;
    int slot=b.paint.recipe;
    if(slot&&(!d.recipes.has(slot)||d.recipes.get(slot).surface.kind!=b.paint.surface.kind))return false;
    if(!inside(b.cell)||!valid(b.paint)||(b.paint.form&&d.nodes)||used[address(b.cell)])return false;
@@ -85,6 +86,7 @@ struct MapFile {
    if(d.events[i].projectile&&!d.events[i].diameter)d.events[i].diameter=defaultDiameter;
   }
   for(int i=0;i<d.n;i++)d.blocks[i]={gridCell(scene.home[i],scene.phase),scene.paint(i)};
+  for(int i=0;i<d.n;i++)if(scene.part[i])d.version=10;
   d.checksum=checksum();return verify(size());
  }
  void unpack(Scene& scene,Options& o){
@@ -187,7 +189,7 @@ struct MapFile {
    if(data.version==7)memcpy(&impact,p+128+56*MAX_SHOTS+20,sizeof(impact));
    for(int k=data.n-1;k>=0;k--){
     for(int j=int(record)-1;j>=0;j--)p[header+sizeof(Record)*k+j]=p[blocks+record*k+j];
-    data.blocks[k].paint.recipe=0;
+    data.blocks[k].paint.recipe=data.blocks[k].paint.part=0;
     if(data.version<5)data.blocks[k].paint.form=BLOCK;
    }
    for(int k=MAX_SHOTS-1;k>=0;k--){

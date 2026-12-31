@@ -4,7 +4,7 @@ import tempfile, subprocess, sys
 source=Path(__file__).resolve().parents[1]
 output=Path(sys.argv[1] if len(sys.argv)>1 else 'SimBox.exe').resolve()
 imports={
- 'KERNEL32': 'CloseHandle CreateEventA CreateFileA CreateFileW MoveFileExW FreeLibrary DeleteFileW CreateThread DeleteFileA ExitProcess GetModuleHandleA GetProcAddress GetSystemInfo GetTempFileNameA GetTempPathA LoadLibraryA QueryPerformanceCounter QueryPerformanceFrequency ReadFile SetEvent SetFilePointerEx Sleep WaitForSingleObject WriteFile',
+ 'KERNEL32': 'CloseHandle FlushFileBuffers CreateEventA CreateFileA CreateFileW MoveFileExW FreeLibrary DeleteFileW CreateThread DeleteFileA ExitProcess GetModuleHandleA GetProcAddress GetSystemInfo GetTempFileNameA GetTempPathA LoadLibraryA QueryPerformanceCounter QueryPerformanceFrequency ReadFile SetEvent SetFilePointerEx Sleep WaitForSingleObject WriteFile',
  'USER32': 'CreateWindowExW DefWindowProcW DispatchMessageW GetClientRect GetDC LoadCursorA MessageBoxA PeekMessageW RegisterClassW ReleaseCapture SetCapture SetProcessDPIAware ShowWindow TranslateMessage',
  'GDI32': 'ChoosePixelFormat SetPixelFormat SwapBuffers',
  'OPENGL32':'wglCreateContext wglGetProcAddress wglMakeCurrent',

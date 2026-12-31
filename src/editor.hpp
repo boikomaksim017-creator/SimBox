@@ -27,9 +27,42 @@ struct MapHistory {
   return true;
  }
 };
-enum MapTool {BRUSH,LINE,BOX,FRAME,COAT,ERASE,FILL,PICK,SELECT,STAMP};
+enum MapTool {BRUSH,LINE,BOX,FRAME,COAT,ERASE,FILL,PICK,SELECT,STAMP,FIXTURE};
 enum FillMode {FACE_FILL,VOLUME_FILL,EMPTY_FILL};
 struct MapEditor {
+ int object,orientation,wide,tall,depth;
+ void chooseObject(int id){
+  cancel();tool=FIXTURE;selection.active=false;object=id;
+  wide=id==0?1:id<=2?3:id<=4?2:1;
+  tall=id==0?1:id<=2?2:id<=4?4:1;depth=1;
+ }
+ bool aperture()const{return object==2||object==4;}
+ bool removeAt(int k)const{return tool==ERASE||(tool==FIXTURE&&inks[k].kg==0);}
+ int facing()const{
+  if(object<5&&onSurface&&normal!=1){
+   int face=normal==0?(faceSide>0?3:1):(faceSide>0?0:2);
+   return (face+orientation)&3;
+  }
+  return orientation;
+ }
+ void placeObject(const Scene& scene,Cell start){
+  const int kinds[]={PANEL,WINDOW_PANE,0,DOOR_LEAF,0,DESK,CHAIR,PLANT,LAMP,SHELVES};
+  const int materials[]={4,4,0,2,0,2,2,1,3,2};
+  int type=kinds[object],mat=materials[object],dir=facing();
+  for(int layer=0;layer<depth;layer++)for(int y=0;y<tall;y++)for(int x=0;x<wide;x++){
+   Cell delta={x,y,-layer};
+   for(int r=0;r<dir;r++)delta={-delta.z,y,delta.x};
+   Paint ink={};
+   if(type&&layer==0){
+    ink=palette[mat].paint;
+    int mask=(x==0?1:0)|(x+1==wide?2:0)|(y==0?4:0)|(y+1==tall?8:0);
+    ink.part=type|(dir<<4)|(mask<<6);
+    if(type==DOOR_LEAF&&x+1==wide&&y==(tall-1)/2)ink.part|=1024;
+    ink.kg=densities[mat]*partVolume(BLOCK,scene.dims.edge,ink.part);
+   }
+   add({start.x+delta.x,start.y+y,start.z+delta.z},ink);
+  }
+ }
  FillMode fillMode;
  bool strict,openContour,paintedDrag;
  float pressX,pressY,planeOffset;
@@ -150,11 +183,12 @@ struct MapEditor {
  }
  void preview(const Scene& s,Cell a,Cell b){
   clearPlan();
-  if(tool==STAMP){
+  if(tool==FIXTURE)placeObject(s,b);
+  else if(tool==STAMP){
    for(int i=0;i<copied;i++){
     Cell p=clipboard[i].offset;
     for(int r=0;r<turns;r++)p={-p.z,p.y,p.x};
-    Paint ink=clipboard[i].ink;
+    Paint ink=clipboard[i].ink;ink.part=rotatedPart(ink.part,turns);
     if((turns&1)&&ink.form>=PRISM)ink.form=ink.form==PRISM?PRISM_X:PRISM;
     add({b.x+p.x,b.y+p.y,b.z+p.z},ink);
    }
@@ -164,14 +198,15 @@ struct MapEditor {
  }
  bool action(const Scene& s,int k)const{
   int i=at(plan[k]);
-  if(tool==ERASE)return i>=0;
+  if(removeAt(k))return i>=0;
+  if(tool==FIXTURE)return i<0||((object<5||replace)&&!samePaint(s.paint(i),inks[k]));
   if(tool==FILL&&fillMode==EMPTY_FILL)return i<0;
   if(tool==COAT||tool==FILL)return i>=0&&!samePaint(s.paint(i),inks[k]);
   return i<0||(replace&&!samePaint(s.paint(i),inks[k]));
  }
  int changes(const Scene& s){
   int edits=0,extra=0;
-  for(int k=0;k<amount;k++)if(action(s,k)){edits++;if(at(plan[k])<0)extra++;}
+  for(int k=0;k<amount;k++)if(action(s,k)){edits++;if(at(plan[k])<0)extra++;else if(removeAt(k))extra--;}
   if(tool!=ERASE&&s.n+extra>s.limits.blocks)overflow=true;
   return edits;
  }
@@ -181,8 +216,9 @@ struct MapEditor {
   if(!strokeChanged)history.mark(s);
   strokeChanged=dirty=true;s.preset=3;
   for(int k=0;k<amount;k++)if(action(s,k)){
-   if(tool==ERASE)erase(s,at(plan[k]));else put(s,plan[k],inks[k]);
+   if(removeAt(k))erase(s,at(plan[k]));
   }
+  for(int k=0;k<amount;k++)if(!removeAt(k)&&action(s,k))put(s,plan[k],inks[k]);
   return true;
  }
  void select(Cell a,Cell b){

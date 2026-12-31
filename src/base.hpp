@@ -48,6 +48,7 @@ struct Temp {
  }
  bool put(const void*p,u32 n){u32 count;return WriteFile(f,p,n,&count,nullptr)&&n==count;}
  bool get(u64 pos,void*p,u32 n){u32 count;return SetFilePointerEx(f,pos,nullptr,0)&&ReadFile(f,p,n,&count,nullptr)&&count==n;}
+ bool toEnd(){return !f||SetFilePointerEx(f,0,nullptr,2);}
  void close(){if(f)CloseHandle(f);f=nullptr;}
 };
 #else
@@ -78,6 +79,7 @@ struct Temp {
  bool open(){f=tmpfile();if(!f){char path[]=".simboxXXXXXX";int fd=mkstemp(path);if(fd<0)return false;unlink(path);f=fdopen(fd,"w+b");if(!f)::close(fd);}return f;}
  bool put(const void*p,u32 n){return fwrite(p,1,n,f)==n;}
  bool get(u64 pos,void*p,u32 n){return !fseeko(f,pos,SEEK_SET)&&fread(p,1,n,f)==n;}
+ bool toEnd(){return !f||!fseeko(f,0,SEEK_END);}
  void close(){if(f)fclose(f);f=nullptr;}
 };
 #endif
@@ -274,7 +276,8 @@ struct Surface {
 };
 struct Paint {
  Surface surface;
- float kg;int form,recipe;
+ // Maps v9 and earlier had a 32-bit recipe slot, always in 0..12.
+ float kg;int form;int recipe:16,part:16;
 };
 constexpr int materialCount=8;
 struct Material {const char* title;u32 rgb;Paint paint;};
@@ -290,7 +293,7 @@ constexpr Material palette[materialCount]={
 };
 inline bool samePaint(Paint a,Paint b){
  Surface x=a.surface,y=b.surface;
- return a.recipe==b.recipe&&a.form==b.form&&a.kg==b.kg&&x.kind==y.kind&&x.bond==y.bond&&x.hardness==y.hardness&&x.friction==y.friction&&x.restitution==y.restitution;
+ return a.recipe==b.recipe&&a.part==b.part&&a.form==b.form&&a.kg==b.kg&&x.kind==y.kind&&x.bond==y.bond&&x.hardness==y.hardness&&x.friction==y.friction&&x.restitution==y.restitution;
 }
 // Slots are local to the map. Physics always indexes the eight base
 // failure laws, never an arbitrary user-defined slot number.
@@ -360,15 +363,26 @@ inline V position(Cell c,int phase){return (V{float(c.x),float(c.y),float(c.z)}+
 inline Cell gridCell(V p,int phase){
  V v=p*(1.f/pitch)-lattice(phase);return {rounded(v.x),rounded(v.y),rounded(v.z)};
 }
+// Low four bits select the object, two rotate it, four mark outer
+// frame edges and one indicates the door handle at hand height.
+enum DetailPart {PANEL=1,WINDOW_PANE,DOOR_LEAF,DESK,CHAIR,PLANT,LAMP,SHELVES};
+inline int rotatedPart(int code,int turns){
+ return !code?0:((code&~48)|((((code>>4)+turns)&3)<<4));
+}
+inline float fillRatio(int part){
+ constexpr float ratios[]={1,.04f,.092f,.132f,.125f,.137f,.16f,.06f,.193f};
+ return ratios[part&15];
+}
+inline float partVolume(int form,float edge,int part){return volume(form,edge)*fillRatio(part);}
 struct Scene {
  Dimensions dims;
  Limits limits;
  Recipes recipes;
- int form[MAX_N],recipe[MAX_N];
+ int form[MAX_N],recipe[MAX_N],part[MAX_N];
  float referenceDensity(int i)const{
   return recipes.has(recipe[i])?recipes.get(recipe[i]).rho:densities[surface[i].kind];
  }
- void fromDensity(int i){kg[i]=referenceDensity(i)*volume(form[i],dims.edge);}
+ void fromDensity(int i){kg[i]=referenceDensity(i)*partVolume(form[i],dims.edge,part[i]);}
  const char* title(int i)const{return recipes.has(recipe[i])?recipes.get(recipe[i]).name:palette[surface[i].kind].title;}
  const char* ballTitle(Event e)const{
   return recipes.has(e.ball.recipe)?recipes.get(e.ball.recipe).name:e.material?palette[e.material-1].title:"Свой шар";
@@ -377,9 +391,9 @@ struct Scene {
  V center(int i)const{return home[i]-V{0,form[i]>=PRISM?blockSide/6:0,0};}
  float bakeMass(int i,const Options& settings)const{
   return settings.adaptive()&&settings.impact.byDensity?
-   referenceDensity(i)*volume(form[i],dims.edge):kg[i];
+   referenceDensity(i)*partVolume(form[i],dims.edge,part[i]):kg[i];
  }
- float density(int i)const{return kg[i]/volume(form[i],dims.edge);}
+ float density(int i)const{return kg[i]/partVolume(form[i],dims.edge,part[i]);}
  Event inWorld(Event e)const{
   float u=dims.unit();
   if(e.projectile){e.mass=e.massKg();e.diameter=2*e.ballRadius()/u;e.speed/=u;}
@@ -388,8 +402,8 @@ struct Scene {
  }
  Options inWorld(Options o)const{o.unitScale=dims.unit();o.gravity/=o.unitScale;return o;}
  int preset,n,count,phase; V home[MAX_N];float kg[MAX_N];Surface surface[MAX_N];Event events[MAX_SHOTS];
- Paint paint(int i)const{return {surface[i],kg[i],form[i],recipe[i]};}
- void set(int i,Paint m){recipe[i]=m.recipe;form[i]=m.form;surface[i]=m.surface;kg[i]=m.kg;}
+ Paint paint(int i)const{return {surface[i],kg[i],form[i],recipe[i],part[i]};}
+ void set(int i,Paint m){part[i]=m.part;recipe[i]=m.recipe;form[i]=m.form;surface[i]=m.surface;kg[i]=m.kg;}
  void add(float x,float y,float z,float mass=blockKg){if(!limits.blocks)limits=Limits::standard();if(n>=limits.blocks)return;if(!n&&!dims.edge)dims=Dimensions::standard();set(n,palette[0].paint);kg[n]=mass;home[n++]={x*pitch,(y+.5f)*pitch,z*pitch};}
  void erase(int i){--n;home[i]=home[n];set(i,paint(n));}
  void make(int type){

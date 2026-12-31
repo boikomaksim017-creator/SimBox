@@ -171,6 +171,22 @@ m.turns=1;
  s.events[0].ball.recipe=1;s.recipe[1]=2;assert(!file.encode(s,opt));
  s.recipe[1]=1;s.limits.blocks=2;assert(!file.encode(s,opt));
  s.limits.blocks=3;s.recipes.items[0].rho=0;assert(!file.encode(s,opt));
+ opt.defaults();s.make(3);m.reset(s);m.normal=2;m.faceSide=1;m.onSurface=true;m.orientation=0;
+ for(int x=0;x<3;x++)for(int z=-1;z<=0;z++)for(int y=0;y<4;y++)m.put(s,{x,y,z},palette[0].paint);
+ m.chooseObject(4);m.depth=2;m.preview(s,{},{0,0,0});assert(m.apply(s)&&s.n==8);
+ assert(m.undo(s,false,opt)&&s.n==24);
+ m.chooseObject(1);m.depth=2;m.preview(s,{},{0,1,0});assert(m.apply(s)&&s.n==18);
+ for(int x=0;x<3;x++)for(int y=1;y<=2;y++){
+  int i=m.at({x,y,0});assert(i>=0&&(s.part[i]&15)==WINDOW_PANE&&m.at({x,y,-1})<0);
+  assert(ab(s.density(i)-2500)<.1f&&s.kg[i]<60);
+ }
+ assert(file.encode(s,opt)&&file.data.version==10);file.unpack(loaded,opt);
+ for(int i=0;i<s.n;i++)assert(samePaint(loaded.paint(i),s.paint(i)));
+ m.chooseObject(3);m.orientation=1;m.preview(s,{},{4,0,0});assert(m.apply(s));
+ assert((s.part[m.at({4,3,1})]&15)==DOOR_LEAF);
+ m.chooseObject(2);m.preview(s,{},{0,63,0});assert(m.overflow&&!m.apply(s));
+ for(int i=5;i<=9;i++){m.chooseObject(i);m.preview(s,{},{i,0,0});assert(m.apply(s));}
+ puts("Windows, door, rotated grid, openings, furniture, undo and SBX10 PASS");
  printf("Fill modes: identical 8, plane 9, volume 18, closed 25, leak rejected\n");
  printf("Map editor: brush, box, fill, stamp, undo, .sbx round trip, invalid data, %d block limit PASS\n",MAX_N);
 }

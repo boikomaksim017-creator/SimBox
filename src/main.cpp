@@ -63,7 +63,7 @@ static int desktop(bool smoke=false){
  SetProcessDPIAware();H self=GetModuleHandleA(nullptr);ogl=GetModuleHandleA("opengl32.dll");
  WindowClass c={32,procedure,0,0,self,nullptr,LoadCursorA(nullptr,(const char*)32512),nullptr,nullptr,L"SimBox3D"};
  if(!RegisterClassW(&c))return 1;
- H w=CreateWindowExW(0,c.name,L"SimBox   /   Physics sandbox 0.8.1",smoke?0x80000000u:0xcf0000u,smoke?0:int(0x80000000u),smoke?0:int(0x80000000u),1440,smoke?840:900,nullptr,nullptr,self,nullptr);
+ H w=CreateWindowExW(0,c.name,L"SimBox   /   Physics sandbox 0.9.0",smoke?0x80000000u:0xcf0000u,smoke?0:int(0x80000000u),smoke?0:int(0x80000000u),1440,smoke?840:900,nullptr,nullptr,self,nullptr);
  if(!w)return 1;
  app.owner=w;
  H dc=GetDC(w);PixelFormat pf={};pf.size=40;pf.version=1;pf.flags=37;pf.colorBits=32;pf.depth=24;
@@ -77,7 +77,7 @@ static int desktop(bool smoke=false){
   int result=smokeTest();if(result)fprintf(stderr,"Desktop check failed at %d\n",result);app.audio.shutdown();app.sim.stop();return result;
  }
 #endif
- ShowWindow(w,3);double prev=seconds();
+ app.bootRecovery();ShowWindow(w,3);double prev=seconds();
  while(!app.quit){
   Msg event;while(PeekMessageW(&event,nullptr,0,0,1)){
    if(event.type==18)app.quit=true;
@@ -90,7 +90,7 @@ static int desktop(bool smoke=false){
   }else if(app.mode!=BAKE)Sleep(35);
   prev=time;
  }
- app.audio.shutdown();app.sim.stop();return 0;
+ app.endSession();return 0;
 }
 #ifdef SIMBOX_CROSS
 extern "C" void start(){ExitProcess(desktop());}
@@ -141,7 +141,7 @@ int main(int argc,char**argv){
  bool smoke=argc>1&&!strcmp(argv[1],"--smoke-test");
  if(SDL_Init(32)){report(SDL_GetError());return 1;}
  SDL_GL_SetAttribute(6,24);
- H window=SDL_CreateWindow("SimBox  /  0.8.1",0x2fff0000,0x2fff0000,1440,840,2|32|(smoke?8:4));
+ H window=SDL_CreateWindow("SimBox  /  0.9.0",0x2fff0000,0x2fff0000,1440,840,2|32|(smoke?8:4));
  if(!window){report(SDL_GetError());return 1;}
  H ctx=SDL_GL_CreateContext(window);
  if(!ctx){report(SDL_GetError());return 1;}
@@ -149,7 +149,7 @@ int main(int argc,char**argv){
  int result=0;
  if(smoke)result=smokeTest();
  else{
-  SDL_GL_SetSwapInterval(1);double prev=seconds();
+  app.bootRecovery();SDL_GL_SetSwapInterval(1);double prev=seconds();
   while(!app.quit){
    inputEvent();if(app.mode==BAKE&&!input.press[27])app.work();
    int w=0,h=0;SDL_GetWindowSize(window,&w,&h);double time=seconds();
@@ -158,6 +158,6 @@ int main(int argc,char**argv){
    prev=time;
   }
  }
- app.audio.shutdown();app.sim.stop();SDL_GL_DeleteContext(ctx);SDL_DestroyWindow(window);SDL_Quit();return result;
+ app.endSession();SDL_GL_DeleteContext(ctx);SDL_DestroyWindow(window);SDL_Quit();return result;
 }
 #endif

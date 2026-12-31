@@ -20,7 +20,7 @@ void report(const char*);
  X(void,TexImage2D,u32,int,int,int,int,int,u32,u32,const void*) X(void,GenFramebuffers,int,u32*) \
  X(void,BindFramebuffer,u32,u32) X(void,FramebufferTexture2D,u32,u32,u32,u32,int) \
  X(void,ReadBuffer,u32) X(void,DrawBuffer,u32) X(u32,CheckFramebufferStatus,u32) \
- X(void,ReadPixels,int,int,int,int,u32,u32,void*)
+ X(void,DeleteTextures,int,const u32*) X(void,DeleteFramebuffers,int,const u32*) X(void,ReadPixels,int,int,int,int,u32,u32,void*)
 #define DECL(ret,name,...) static ret(*gl##name)(__VA_ARGS__);
 FUNCTIONS(DECL)
 static u32 shader(u32 base,const char* s){
@@ -521,7 +521,7 @@ void main(){
   }
  }
  c=mix(c,vec3(.795,.884,.968),mist.z*smoothstep(mist.x,mist.y,distanceToEye));
- color=vec4(c,1.);
+ color=vec4(c,paintColor.w>0.&&paintColor.w<.5?paintColor.w:1.);
 }
 )GL";
 static const char vs2d[]=R"GL(#version 330 core
@@ -565,6 +565,7 @@ struct Camera {
  }
 };
 struct Instance {Pose pose;float half,shade,select,mode;V nodes[8];Q detail;V splits[2];V bend;Q tint;};
+#include "fixtures.hpp"
 struct Vertex {float x,y,u,v;u32 rgb;};
 struct Glyph {int x,y,w,h,dx,dy;float advance;};
 static Glyph table[12000];static byte atlas[1024*1024];
@@ -611,10 +612,30 @@ static void label(float x,float cy,const char*s,float size=15,u32 color=0xf2f5fa
  }
 }
 struct Renderer {
+ u32 offscreen,targets[2];
+ void releaseTarget(){
+  glBindFramebuffer(0x8d40,0);
+  if(offscreen)glDeleteFramebuffers(1,&offscreen);
+  glDeleteTextures(2,targets);
+  offscreen=targets[0]=targets[1]=0;
+ }
+ bool createTarget(int w,int h){
+  glGenFramebuffers(1,&offscreen);glBindFramebuffer(0x8d40,offscreen);
+  glGenTextures(2,targets);
+  for(int j=0;j<2;j++){
+   glBindTexture(3553,targets[j]);
+   glTexImage2D(3553,0,j?0x81a6:0x8058,w,h,0,j?0x1902:0x1908,j?0x1405:0x1401,nullptr);
+   glTexParameteri(3553,0x2801,0x2600);glTexParameteri(3553,0x2800,0x2600);
+   glFramebufferTexture2D(0x8d40,j?0x8d00:0x8ce0,3553,targets[j],0);
+  }
+  glDrawBuffer(0x8ce0);glReadBuffer(0x8ce0);
+  bool ok=glCheckFramebufferStatus(0x8d40)==0x8cd5;
+  glBindFramebuffer(0x8d40,0);return glGetError()==0&&ok;
+ }
  Atmosphere air;
  u32 sky,main,shadow,flat,vao,buffer,depth,fb,ui,vertices,font;
  Instance balls[2*MAX_N+MAX_SHOTS];
- Instance all[8*MAX_N+MAX_N+10002],rims[MAX_N];int rimCount,wedges;
+ Instance all[12*MAX_N+maxLeaves+10002],rims[MAX_N],panes[MAX_N+1024];int rimCount,wedges;
  bool init(){
 #define LOAD(ret,name,...) if(!(gl##name=(decltype(gl##name))glAddress("gl"#name))){report("OpenGL 3.3 required: gl"#name);return false;}
   FUNCTIONS(LOAD)
@@ -761,7 +782,7 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
   return true;
  }
  void draw(Camera& cam,Pose* pose,const Scene& scene,int selected,int w,int h,MapEditor* edit=nullptr,const NodeShape* cells=nullptr,const ShardWorld* d=nullptr,float time=0,bool hideGrid=false,
-           const Flight* flights=nullptr,const Options* settings=nullptr,const Masonry* graph=nullptr){
+           const Flight* flights=nullptr,const Options* settings=nullptr,const Masonry* graph=nullptr,u32 target=0){
   auto tint=[&](int slot)->Q{
    if(!scene.recipes.has(slot))return {};
    u32 c=scene.recipes.get(slot).color;
@@ -780,13 +801,18 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
     balls[shots-1].tint=tint(e.ball.recipe);
    }
   }
-  int n=0;
+  int n=0,glass=0;
   for(int i=0;i<scene.n;i++){
    float highlight=selected==i?1.f:0.f;
    if(edit){
     Cell c=gridCell(scene.home[i],scene.phase);
     if(edit->slice&&c.y>edit->level)continue;
     if(edit->selection.has(c))highlight=2.f;
+    if(edit->tool==FIXTURE&&!edit->overflow&&edit->object<5&&inside(c)&&edit->planned[address(c)])continue;
+   }
+   if(scene.part[i]&&!(cells&&(cells[i].broken&NodeShape::rubble))){
+    drawFixture(all,n,panes,glass,scene.part[i],pose[i],cells?cells+i:nullptr,highlight);
+    continue;
    }
    if(scene.form[i]==SPHERE){
     balls[shots++]={pose[i],.5f*blockSide,1,highlight,float(9+scene.surface[i].kind)};balls[shots-1].tint=tint(scene.recipe[i]);
@@ -841,6 +867,11 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
     }else n++;
    }
   }
+  if(edit&&edit->tool==FIXTURE&&!edit->overflow)for(int k=0;k<edit->amount;k++){
+   auto ink=edit->inks[k];if(!ink.part||(!edit->action(scene,k)&&edit->object>=5))continue;
+   Pose at={position(edit->plan[k],scene.phase),{0,0,0,1}};
+   drawFixture(all,n,panes,glass,ink.part,at,nullptr,2);
+  }
   all[n]={{{},{0,0,0,1}},0,1,0,-1};
   // This scratch range is reused for particles after both solid passes.
   int fragments=0,slivers=0;
@@ -878,10 +909,11 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
    if(edit->level>0&&(!edit->onSurface||edit->slice))
     all[n+1+pending++]={{{0,edit->level*pitch+.002f,0},{0,0,0,1}},0,1,0,-2};
    for(int k=0;k<edit->amount;k++){
+    if(edit->tool==FIXTURE&&!edit->overflow&&!edit->removeAt(k))continue;
     if(!edit->action(scene,k)&&!edit->overflow)continue;
     V p=position(edit->plan[k],scene.phase);
     Paint ink=edit->tool==ERASE&&!edit->overflow?scene.paint(edit->at(edit->plan[k])):edit->inks[k];
-    float highlight=(edit->tool==ERASE||edit->overflow)?4.f:3.f;
+    float highlight=(edit->removeAt(k)||edit->overflow)?4.f:3.f;
     if(ink.form==SPHERE){
      auto& obj=balls[shots+ghosts++];
      obj={{p,{0,0,0,1}},.299f,1.f,highlight,float(9+ink.surface.kind)};
@@ -917,13 +949,18 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
   drawDetails();
   glBufferData(0x8892,sizeof(Instance)*(n+1+pending),all,0x88e0);
   glDrawArraysInstanced(4,0,36,n);
-  glBindFramebuffer(0x8d40,0);glViewport(0,0,w,h);
+  glBindFramebuffer(0x8d40,target);glViewport(0,0,w,h);
   glClearColor(.675f,.801f,.924f,1);glClear(0x4100);glDisable(0xb71);glUseProgram(sky);glDrawArrays(4,0,3);glEnable(0xb71);glUseProgram(main);
   glBindTexture(3553,depth);vec(main,"eye",cam.p,cam.xoff);vec(main,"forward",cam.d,0);
   vec(main,"rightAxis",cam.r,2.f*cam.focal*h/w);vec(main,"upAxis",cam.u,2.f*cam.focal);
   vec(main,"mist",{air.start/scene.dims.unit(),air.end/scene.dims.unit(),float(air.fog)},0);
   V shift=lattice(scene.phase);vec(main,"workspace",{shift.x,shift.z,scene.dims.grid/scene.dims.unit()},edit?1.f:0.f);
   glDrawArraysInstanced(4,0,36,n+1);drawDetails();
+  if(glass){
+   glEnable(0x0be2);glBlendFunc(0x0302,0x0303);glDepthMask(0);
+   glBufferData(0x8892,sizeof(Instance)*glass,panes,0x88e0);
+   glDrawArraysInstanced(4,0,36,glass);glDepthMask(1);glDisable(0x0be2);
+  }
   if(d){
    int particles=effects(all+n+1,*d,time);
    if(particles){

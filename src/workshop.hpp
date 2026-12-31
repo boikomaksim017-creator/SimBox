@@ -8,7 +8,7 @@ inline void Application::readRecipe(int slot){
  if(slot)w.recipe=scene.recipes.get(slot);
  else{
   w.recipe={};w.recipe.surface=ink.surface;
-  w.recipe.rho=clamp(ink.kg/volume(ink.form,scene.dims.edge),.1f,50000.f);
+  w.recipe.rho=clamp(ink.kg/partVolume(ink.form,scene.dims.edge,ink.part),.1f,50000.f);
   w.recipe.color=scene.recipes.has(ink.recipe)?scene.recipes.get(ink.recipe).color:palette[ink.surface.kind].rgb;
   formatText(w.recipe.name,"Материал %d",scene.recipes.count+1);
  }

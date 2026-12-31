@@ -1,7 +1,8 @@
 #pragma once
 #include "graphics.hpp"
 #include "impact_audio.hpp"
-#include "map_file.hpp"
+#include "recovery.hpp"
+#include "video.hpp"
 #include "pavilion.hpp"
 constexpr u32 orange=0xff812d,muted=0xb3bfcd,white=0xf5f7fb,panel=0xf7161c24,
  border=0x343e4a,well=0x27313d,inactive=0x7d8b9b;
@@ -144,7 +145,48 @@ static int pickNodes(const NodeShape* cells,int count,V eye,V ray,const ShardWor
  return found;
 }
 enum Mode{EDIT,BAKE,PLAYBACK};
+static bool closeX(float x,float y){
+ bool hot=hover(x,y,30,30);u32 c=hot?white:muted;
+ if(hot)box(x,y,30,30,0x394659);
+ line(x+9,y+9,x+21,y+21,1.8f,c);line(x+21,y+9,x+9,y+21,1.8f,c);
+ return hot&&input.click;
+}
 struct Application {
+ Recovery recovery;
+ Movie video;
+ enum ExportStep {CLOSED,SETUP,WRITING,DONE,VIDEO_ERROR};
+ ExportStep exporting;
+ int resolution,frameRate;
+ void videoPanel(int w,int h);
+ void showVideo(){playing=scrub=false;audio.pause();exporting=SETUP;notice=nullptr;}
+ void closeVideo(){
+  video.cancel();if(renderer.offscreen)renderer.releaseTarget();
+  exporting=CLOSED;
+ }
+ bool offer,replaceSave;
+ const char* fault;
+ void recoverPanel();
+ void resumeRun();
+ void bootRecovery(){
+  offer=recovery.inspect();
+  if(recovery.warning)fault="Не удалось проверить автосохранение";
+ }
+ void checkpoint(){
+  if(!recovery.save(sim,file,scene,options)){
+   recovery.warning=true;recovery.savedAt=seconds();
+   fault="Автосохранение не удалось. Проверьте место и права на запись";
+  }
+ }
+ void faultBanner(){
+  if(!fault)return;
+  float w=width(fault,14)+71,x=(W-w)*.5f,y=69;
+  box(x,y,w,42,0xff381f22);label(x+16,y+21,fault,14,0xffba91);
+  if(closeX(x+w-37,y+6)){fault=nullptr;input.click=false;}
+ }
+ void endSession(){
+  if(mode==BAKE&&started&&sim.busy&&!measure&&recovery.enabled)checkpoint();
+  closeVideo();audio.shutdown();sim.stop();
+ }
  enum Problem {NO_ISSUE,BAKE_ISSUE,READ_ISSUE};
  Problem issue;const char* reason;int failedFrame;
  struct {bool open;Atmosphere draft;float drag;} environment;
@@ -275,7 +317,7 @@ struct Application {
   sim.estimate=0;tool=0;tab=0;cam.frame(k);edit();
  }
  bool init(){
-  map.defaults();meter.keepDensity=true;options.defaults();sim.detect();threads=clamp(cpus(),1,MAX_THREADS);load(2);setMaterial(1);speedIndex=4;
+  resolution=1;frameRate=1;map.defaults();meter.keepDensity=true;options.defaults();sim.detect();threads=clamp(cpus(),1,MAX_THREADS);load(2);setMaterial(1);speedIndex=4;
   return renderer.init();
  }
  float speed(){return speedIndex==0?.01f:speedIndex==1?.05f:speedIndex==2?.25f:speedIndex==3?.5f:speedIndex==4?1.f:2.f;}
@@ -285,6 +327,7 @@ struct Application {
  }
  void start(bool trial){
   if(mode!=EDIT)return;
+  if(!trial&&recovery.pending){offer=replaceSave=true;return;}
   field.finish(true);
   if(!scene.n){notify("Добавьте блоки перед расчётом");return;}
   meter.reset();if(building)map.cancel();
@@ -317,28 +360,40 @@ struct Application {
   else if(started)formatText(info,"%s     /     Шаг %d из %d     /     %.1f с",sim.scanning?"Поиск зон разрушения":"Расчёт",sim.tick,sim.endTick,sim.elapsed);
   else formatText(info,"Подготовка расчёта");
   label(x+24,y+104,info,15,muted);
-  if(sim.partial&&!read)formatText(info,"Готово %.3f из %d с. При выходе в редактор запись удалится.",sim.recordedTime(),options.duration);
+  if(sim.partial&&!read&&recovery.pending)formatText(info,"Готово %.3f из %d с. Точка восстановления останется на диске.",sim.recordedTime(),options.duration);
+  else if(sim.partial&&!read)formatText(info,"Готово %.3f из %d с. При выходе в редактор запись удалится.",sim.recordedTime(),options.duration);
   else formatText(info,read?"Запись доступна до выхода в редактор.":"Настройки сцены сохранены в редакторе.");
   label(x+24,y+138,info,15);
-  bool leave=btn(x+24,y+174,176,39,"В редактор    Esc",0,14)||input.press[27];
+  bool leave=closeX(x+550,y+17);
+  label(x+24,y+193,"Крестик — к сцене",13,muted);
+  if(!read&&recovery.pending){
+   formatText(info,"С шага %d",recovery.last.tick);
+   if(btn(x+185,y+174,166,39,info,1,14)){resumeRun();return;}
+  }
   bool skip=read&&btn(x+210,y+174,146,39,failedFrame+1<sim.cache.frames?"Пропустить кадр":"В начало",0,14);
   bool accept=(available&&btn(x+366,y+174,206,39,read?"Повторить    Enter":"Смотреть    Enter",2,15))||input.press[13];
-  if(leave||(accept&&!available))edit();
+  if(leave)edit();
   else if(read&&(accept||skip)){
    if(skip)t=failedFrame+1<sim.cache.frames?(failedFrame+1)/double(options.rate):0;
    issue=NO_ISSUE;
-  }else if(accept)startReplay(false);
+  }else if(accept&&available)startReplay(false);
  }
  void work(){
   if(!started){
    if(!sim.begin(scene,options,measure)){failedBake();return;}
-   started=true;return;
+   started=true;recovery.savedAt=seconds();return;
   }
   double end=seconds()+.012;
-  while(sim.busy&&seconds()<end)if(!sim.step()){failedBake();return;}
+  while(sim.busy&&seconds()<end){
+   bool scan=sim.scanning;
+   if(!sim.step()){failedBake();return;}
+   if(sim.busy&&!measure&&recovery.enabled&&
+      (seconds()-recovery.savedAt>=30||scan!=sim.scanning||
+       (!recovery.pending&&!recovery.warning&&sim.tick>=maxv(1,sim.endTick/10))))checkpoint();
+  }
   if(!sim.busy){
    if(measure){mode=EDIT;notify("Проба завершена. Оценка указана внизу");}
-   else startReplay(true);
+   else{startReplay(true);if(issue==NO_ISSUE&&recovery.pending)recovery.discard();}
   }
  }
  void numeric(float x,float y,float w,const char* name,float* real,int* whole,float lo,float hi,float step,const char* fmt){
@@ -386,8 +441,11 @@ struct Application {
    if((int)mode==i)rect(x,54,s,3,orange);
    if(i<2){line(x+62,24,x+67,29,2,inactive);line(x+67,29,x+62,34,2,inactive);}x+=91;
   }
-  if(mode==PLAYBACK){if(btn(W-186,11,166,35,"В редактор    Esc"))edit();}
-  else{label(W-108,29,"v0.8.1",13,muted,2);if(btn(W-94,12,74,34,"Tab",0,14))hidden=true;}
+  if(mode==PLAYBACK){
+   if(btn(W-335,11,139,35,"Экспорт    V",2,14))showVideo();
+   if(btn(W-186,11,166,35,"В редактор    Esc"))edit();
+  }
+  else{label(W-108,29,"v0.9.0",13,muted,2);if(btn(W-94,12,74,34,"Tab",0,14))hidden=true;}
  }
  void sidebar(){
   float x=17,y=76,w=213;
@@ -608,9 +666,15 @@ struct Application {
   formatText(v,options.fine()?"%.2f МиБ +":"%.2f МиБ",bytes/1048576.);label(482,y+25,options.disk?"Кэш на диске":options.video?"Кэш в VRAM":"Кэш в RAM",13,muted);
   label(482,y+57,v,18,over?0xff786b:white);
   if(clicked(462,y,169,94))tab=1;
-  label(660,y+25,"Оценка времени",13,muted);
-  if(sim.estimate>0){formatText(v,"~ %.2f с",sim.estimate);label(660,y+57,v,18);}
-  else if(btn(660,y+42,135,31,"Проба",0,15))start(true);
+  if(recovery.pending){
+   formatText(v,"Автосохранение     %d / %d",recovery.last.tick,recovery.last.end);
+   label(660,y+25,v,13,muted);
+   if(btn(660,y+42,175,31,"Продолжить",1,15)){offer=true;replaceSave=false;}
+  }else{
+   label(660,y+25,"Оценка времени",13,muted);
+   if(sim.estimate>0){formatText(v,"~ %.2f с",sim.estimate);label(660,y+57,v,18);}
+   else if(btn(660,y+42,135,31,"Проба",0,15))start(true);
+  }
   if(btn(W-310,y+18,288,56,over?"Изменить лимит":"Запечь     [ Пробел ]",2,18)){
    if(over)tab=1;else start(false);
   }
@@ -867,7 +931,17 @@ struct Application {
    formatText(msg,"%s   /   Пик %d Гц   /   Шагов %d   /   Отсечек %d",options.local()?"Узлы++":"Узлы+",balance.peakHz,balance.steps,balance.clamps);
   }
   label(x+25,y+150,msg,15,muted);
-  if(btn(x+25,y+183,460,40,"Отменить     Esc"))edit();
+  if(measure||!recovery.enabled){
+   if(btn(x+25,y+183,460,40,"Отменить     Esc"))edit();
+  }else{
+   if(recovery.pending)formatText(msg,"На диске   /   шаг %d",recovery.last.tick);
+   else formatText(msg,"Автосохранение каждые 30 с");
+   label(x+25,y+171,msg,12,muted);
+   if(btn(x+25,y+193,166,36,"Отменить    Esc",0,14))edit();
+   if(started&&mode==BAKE&&btn(x+201,y+193,284,36,"Сохранить и приостановить",1,14)){
+    checkpoint();if(!recovery.warning)edit();
+   }
+  }
  }
  void pointer(){
   if(!input.click||mode==BAKE||field.active()||meter.ruler||overInstruments())return;
@@ -881,7 +955,7 @@ struct Application {
   int index=mode==PLAYBACK&&options.nodes?pickNodes(recorded,scene.n,cam.p,dir,options.fine()?&sim.lattice.debris:nullptr):pick(poses,scene.n,cam.p,dir,&scene,&entry,-1,!options.detail.grid);
   if(mode==PLAYBACK||tool==0){selected=index;return;}
   if(index<0&&tool==1){notify("Выберите поверхность блока");return;}
-  if(scene.count>=MAX_SHOTS){notify("Уже установлено 12 событий");return;}
+  if(scene.count>=MAX_SHOTS){fault="Уже установлено 12 событий";return;}
   Event e=brush;e.projectile=tool==2;e.dir=dir;e.p=cam.p;
   if(eventIndex>=0&&scene.events[eventIndex].projectile==e.projectile){
    Event old=scene.events[eventIndex];e.delay=old.delay;
@@ -906,9 +980,16 @@ struct Application {
    audio.pause();closePanel();renderer.draw(cam,poses,scene,-1,winW,winH);
    renderer.overlay();input.reset();return;
   }
-  if(issue!=NO_ISSUE){
-   audio.pause();issuePanel();renderer.draw(cam,poses,scene,-1,winW,winH);
+  if(mode==PLAYBACK&&issue==NO_ISSUE){
+   if(p['V']&&exporting==CLOSED)showVideo();
+   if(exporting!=CLOSED){videoPanel(winW,winH);return;}
+  }
+  if(offer||issue!=NO_ISSUE){
+   audio.pause();if(offer)recoverPanel();else issuePanel();renderer.draw(cam,poses,scene,-1,winW,winH);
    renderer.overlay();input.reset();return;
+  }
+  if(fault&&hover(W*.5f+width(fault,14)*.5f-1.5f,75,30,30)&&input.click){
+   fault=nullptr;input.reset();
   }
   options.unitScale=scene.dims.unit();
   editDigits();
@@ -994,11 +1075,42 @@ struct Application {
   pointer();
   if(modified){sim.estimate=0;map.dirty=true;}
   if(notice&&clock<noticeUntil){float w=width(notice,15)+52;box((W-w)*.5f,120,w,43,panel);label(W*.5f,141,notice,15,orange,1);}
+  faultBanner();
   renderer.draw(cam,poses,scene,selected,winW,winH,nullptr,mode==PLAYBACK&&options.nodes?recorded:nullptr,
    mode==PLAYBACK&&options.nodes?&sim.lattice.debris:nullptr,float(t),!options.detail.grid,
    mode==PLAYBACK?sim.flights:nullptr,&options,&sim.structure);renderer.overlay();input.reset();
  }
 };
+inline void Application::resumeRun(){
+ offer=replaceSave=false;issue=NO_ISSUE;
+ map.history.mark(scene,&options);
+ if(!recovery.restore(sim,file,scene,options)){
+  edit();fault="Не удалось прочитать точку восстановления. Файлы оставлены на диске";return;
+ }
+ field.finish(false);meter.reset();map.reset(scene);map.copied=0;map.dirty=true;
+ building=hidden=measure=playing=scrub=false;selected=-1;notice=nullptr;
+ mapChanged(true);syncTools();setMaterial(0);started=true;mode=BAKE;
+ for(int i=0;i<scene.n;i++)poses[i]={scene.center(i),{0,0,0,1}};
+}
+inline void Application::recoverPanel(){
+ auto& h=recovery.last;
+ float x=W*.5f-278,y=Ht*.5f-119;
+ rect(0,0,W,Ht,0x9909121b);box(x,y,556,238,0x151d27,10);
+ label(x+25,y+32,"Продолжить расчёт?",21);
+ char s[188];
+ formatText(s,"%s    /    Шаг %d из %d",h.scan?"Поиск зон разрушения":"Симуляция",h.tick,h.end);
+ label(x+25,y+78,s,16,orange);
+ formatText(s,"%d блоков    /    %d кадров    /    %.1f с расчёта",h.blocks,h.frames,h.elapsed);
+ label(x+25,y+109,s,15);
+ label(x+25,y+146,replaceSave?"Новый расчёт удалит прежнюю точку восстановления.":"Закройте окно, чтобы оставить точку на потом.",14,muted);
+ bool close=closeX(x+510,y+17)||input.press[27];
+ bool fresh=replaceSave&&btn(x+24,y+178,236,39,"Удалить и начать новый",0,14);
+ bool resume=btn(x+270,y+178,262,39,"Продолжить     Enter",2,15)||input.press[13];
+ if(close){offer=replaceSave=false;}
+ else if(fresh){offer=replaceSave=false;recovery.discard();start(false);}
+ else if(resume)resumeRun();
+}
+#include "video_panel.hpp"
 #include "impact_panel.hpp"
 #include "workshop.hpp"
 #include "environment.hpp"
