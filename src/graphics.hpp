@@ -194,8 +194,12 @@ void main(){
    }else if(severity>.45){
     path=min(path,abs(st.x+.65*abs(st.y+.12)+wobble*1.5+.22*sin(seed)));
    }
-   float stroke=.006+.024*severity;
-   c*=1.-.8*(1.-smoothstep(stroke,stroke+.012,path))*
+   float stroke=.009+.022*severity;
+   // Subpixel line coverage prevents the distant crack from degenerating
+   // into isolated black dots on the deck.
+   float aa=clamp(.65*length(fwidth(xy)),.008,.24);
+   float cover=min(1.,1.65*stroke/aa)*(1.-smoothstep(max(0.,stroke-aa*.45),stroke+aa,path));
+   c*=1.-(.34+.52*severity)*cover*
        (1.-smoothstep(.16+severity,.27+severity,abs(st.y)));
   }
   c*=mix(.72,1.,smoothstep(0.,.78,world.y));
@@ -404,7 +408,7 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
    for(int k=0;k<d->track.visible;k++){
     const auto& sample=d->track.view[k];auto& a=d->parts[sample.id];
     int kind=scene.surface[a.owner].kind;
-    float rough=laws[kind].roughness;u32 seed=sample.id*97;
+    float rough=laws[kind].roughness;u32 seed=a.seed*97;
     auto& obj=all[n++];
     obj={sample.pose,-1.f,.82f+.23f*rnd(seed),selected==a.owner?1.f:0.f,float(kind)};
     obj.detail={-1,63,0,rnd(seed+1)};
@@ -415,6 +419,7 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
      p.y*=1-rough*rnd(seed+3*u+3);
      p.z*=1-rough*rnd(seed+3*u+4);
      if(kind==4||kind==7)p.z*=.38f+.62f*rnd(seed+31);
+     if(a.cornerBit&(1<<u))p=p*.48f;
      obj.nodes[u]=sample.pose.p+rotate(sample.pose.q,p);
     }
    }

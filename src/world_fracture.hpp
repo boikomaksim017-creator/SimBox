@@ -2,8 +2,9 @@
 #include "world.hpp"
 
 // Persistent IDs survive parent replacement. Only live poses are written.
-// Budget counts leaves, so an 8-way tree needs at most 8/7 as many IDs.
-constexpr int maxLeaves=100000,maxPieces=114288;
+// Every binary edge chip or octree split adds at least one leaf. There
+// can never be more internal nodes than leaves, even at mixed depths.
+constexpr int maxLeaves=100000,maxPieces=2*maxLeaves;
 struct ShardSample {int id;Pose pose;};
 struct ShardTrack {
  struct Page {ShardSample* ram;u64 offset;int count;};
@@ -106,7 +107,8 @@ inline Q deltaSpin(Q q,V omega,float dt){
 struct ShardWorld {
  struct Fragment {
   Pose pose;V v,spin,axis[3],half;
-  float mass,radius,peak,wear,age;
+  float mass,radius,peak,wear,age,slideWork;
+  int seed,cornerBit,wornCorner;
   int owner,level,next;bool dead;
   float extent(V d)const{return ab(dot(d,axis[0]))*half.x+ab(dot(d,axis[1]))*half.y+ab(dot(d,axis[2]))*half.z;}
   V arm(V d)const{
@@ -133,14 +135,14 @@ struct ShardWorld {
   float risk,peak,slide,wear,shock,damage,local[8];bool refined,retired;
   V sum;
  } cells[MAX_N];
- int used,live,hot,splits,secondary,refined,blocked,deepest,wearBreaks,heads[BUCKETS];
- double time;
+ int used,live,hot,splits,secondary,chips,refined,blocked,deepest,wearBreaks,heads[BUCKETS];
+ int substep;float time;
  bool enabled,scanning;
  Options opt;const Scene* scene;
  ShardTrack track;FractureLog log;
  void init(const Scene& src,Options settings,bool scan,bool retain=false){
-  scene=&src;opt=settings;time=0;scanning=scan;enabled=settings.fine()&&!scan;
-  used=live=hot=splits=secondary=refined=blocked=deepest=wearBreaks=0;
+  scene=&src;opt=settings;time=0;substep=0;scanning=scan;enabled=settings.fine()&&!scan;
+  used=live=hot=splits=secondary=chips=refined=blocked=deepest=wearBreaks=0;
   track.clear();log.reset(src.n);
   u64 budget=u64(settings.ramMB)*1048576,base=settings.bytes(src.n);
   track.freeBytes=(!settings.disk&&budget>base)?budget-base:0;
@@ -171,7 +173,7 @@ struct ShardWorld {
  void event(int i,V p,V n,float power,int type){
   if(!scanning)log.add(time,p,n,power,scene->surface[i].kind,type);
  }
- bool room(int cost)const{return live+cost<=opt.detail.limit&&used+8<=maxPieces;}
+ bool room(int cost)const{return live+cost<=opt.detail.limit&&used+cost+1<=maxPieces;}
  // Eight equal-volume children inherit the velocity field about the parent's
  // centre of mass. Grain runs along X: long splinters use one X slab.
  void split(Fragment parent,float energy,const V* nodal=nullptr,float release=0){
@@ -186,7 +188,7 @@ struct ShardWorld {
    V offset={a&1?h.x:-h.x,a&2?h.y:-h.y,a&4?h.z:-h.z};
    if(fibres){offset.x=0;offset.y=(2*(a&3)-3)*h.y;}
    V r=rotate(parent.pose.q,offset);
-   auto& f=parts[used++];live++;f={};f.owner=i;f.level=parent.level+1;
+   auto& f=parts[used++];live++;f={};f.seed=used-1;f.owner=i;f.level=parent.level+1;
    f.mass=parent.mass*.125f;f.pose={parent.pose.p+r,parent.pose.q};
    f.half=h;f.axes();f.radius=len(h);
    f.v=nodal?parent.v+(nodal[a]-parent.v)*.62f:parent.v+cross(parent.spin,r);
@@ -236,6 +238,34 @@ struct ShardWorld {
   split(root,load,velocities,release);
   event(i,root.pose.p,{0,1,0},.6f*load,CRUSH);return true;
  }
+ // A glancing scrape may release one corner before the whole fragment
+ // fails. Allocate two new IDs: seeking backwards restores the old surface.
+ void spall(Fragment& a){
+  int delta=minv(2,opt.detail.levels()-a.level);
+  if(delta<=0||!room(1))return;
+  float scale=1.f/(1<<delta),fraction=scale*scale*scale;
+  auto& core=parts[used++];auto& flake=parts[used++];
+  core=flake=a;a.dead=true;live++;chips++;
+  core.wear=core.slideWork=flake.wear=flake.slideWork=0;
+  core.cornerBit=1<<a.wornCorner;
+  flake.cornerBit=0;flake.level+=delta;flake.age=0;flake.seed=used-1;
+  deepest=maxv(deepest,flake.level);
+  flake.mass*=fraction;core.mass-=flake.mass;
+  flake.half=flake.half*scale;flake.radius=len(flake.half);
+  V edge=NodeShape::corner(a.wornCorner)*(2/blockSide);
+  V offset={edge.x*a.half.x,edge.y*a.half.y,edge.z*a.half.z};
+  // Separate along a lateral axis to keep a chip from being born in the
+  // floor. Offset the core in proportion to the mass removed.
+  int side=ab(a.axis[0].y)<ab(a.axis[2].y)?0:2;
+  float lateral=side==0?offset.x:offset.z;
+  V drift=rotate(a.pose.q,offset)*(1-scale)+a.axis[side]*(2*scale*lateral);
+  if(a.pose.p.y+drift.y*(1-fraction)<flake.extent({0,1,0})+.004f)
+   drift.y=(flake.extent({0,1,0})+.004f-a.pose.p.y)/(1-fraction);
+  V v=cross(a.spin,drift)+unit(drift)*minv(1.f,a.slideWork*2);
+  core.pose.p+=drift*(-fraction);flake.pose.p+=drift*(1-fraction);
+  core.v+=v*(-fraction);flake.v+=v*(1-fraction);
+  event(a.owner,flake.pose.p,unit(drift),.26f,SCRAPE);
+ }
  // Impulse at the contact patch. The opposite impulse is applied to
  // another fragment, a weighted set of live nodes, or the immovable floor.
  template<class Target>
@@ -257,7 +287,12 @@ struct ShardWorld {
     float mu=opt.friction*(ma.friction+mb.friction)/1.16f;
     float jt=minv(mu*j,speed/(a.mobility(ra,t)+target.angular(t)));
     impulse+=t*(-jt);
-    if(opt.detail.crumbs&&speed>1.f)a.wear+=jt*speed*wa*.018f*laws[ma.kind].wear;
+    if(opt.detail.crumbs&&speed>1.f){
+     float wear=jt*speed*wa*.018f*laws[ma.kind].wear;
+     a.wear+=wear;a.slideWork+=wear;
+     V leading=ra+t*(.24f*a.radius);
+     a.wornCorner=(dot(leading,a.axis[0])>0?1:0)|(dot(leading,a.axis[1])>0?2:0)|(dot(leading,a.axis[2])>0?4:0);
+    }
    }
    a.kick(ra,impulse);
    a.peak=maxv(a.peak,j*wa);
@@ -389,8 +424,13 @@ struct ShardWorld {
    float load=a.peak/(threshold(a.owner)*(.9f+.16f*a.level));
    float release=minv(1.f,a.peak*.12f*laws[scene->surface[a.owner].kind].roughness);a.peak=0;
    if(opt.detail.fatigue)a.wear+=.1f*load*load;
-   if(!opt.detail.secondary||a.age<dt*.95f||a.level>=opt.detail.levels()||
-      (load<1.f&&a.wear<1))continue;
+   if(!opt.detail.secondary||a.age<dt*.95f||a.level>=opt.detail.levels())continue;
+   if(load<1.f&&a.wear<1){
+    if(opt.detail.crumbs&&a.slideWork>.11f&&!a.cornerBit){
+     if(room(1))spall(a);else {blocked++;a.slideWork=0;}
+    }
+    continue;
+   }
    if(!room(7)){if(load>=1.f)blocked++;continue;}
    if(a.wear>=1)wearBreaks++;
    secondary++;

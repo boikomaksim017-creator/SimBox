@@ -319,8 +319,8 @@ static int smokeTest(){
  app.t=2.8;frame();shot("fracture-after");
  app.t=.1;frame();if(d.track.visible)return 116;
  app.t=1.02;frame();if(d.track.visible!=saved)return 117;
- printf("Bridge: %d hot, %d refined, %d at 1.02 s, %d final, %d secondary splits, L%d, %d cues, %.1f MiB extra, %.2f sec PASS\n",
-  d.hot,d.refined,saved,d.live,d.secondary,d.deepest,d.log.count,d.track.bytes/1048576.,app.sim.elapsed);
+ printf("Bridge: %d hot, %d refined, %d at 1.02 s, %d final, %d secondary splits, %d chips, L%d, %d cues, %.1f MiB extra, %.2f sec PASS\n",
+  d.hot,d.refined,saved,d.live,d.secondary,d.chips,d.deepest,d.log.count,d.track.bytes/1048576.,app.sim.elapsed);
  fflush(stdout);
  if(getenv("SIMBOX_CAPTURE_FRACTURE")){
 #ifndef _WIN32

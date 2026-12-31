@@ -311,7 +311,7 @@ struct Application {
   label(x,y+10,"Дробление",16,white);
   char v[120];formatText(v,"L%d    /    %.2f см",d.levels(),60./(1<<d.levels()));
   label(x+w,y+10,v,14,orange,2);y+=29;
-  integer(x,y,w,"Глубина    0 – 4",d.depth,0,4);y+=32;
+  integer(x,y,w,"Глубина    0 — 4",d.depth,0,4);y+=32;
   number(x,y,w,"Мин. размер, см",d.minCM,3.75f,60,3.75f,"%.2f");y+=32;
   integer(x,y,w,"Лимит осколков",d.limit,8,maxLeaves,128);y+=34;
   auto toggle=[&](const char* title,int& setting,bool locked=false){
@@ -558,7 +558,8 @@ struct Application {
    label(x+17,top+19,s,14,orange);
    formatText(s,"Запись    %.2f МиБ    %s",pieces.track.bytes/1048576.,pieces.track.diskBytes?"Диск":"RAM");
    label(x+17,top+44,s,13,muted);
-   label(x+17,top+68,pieces.blocked?"В расчёте достигнут лимит":options.survey()?"Расчёт в два прохода":"Расчёт в один проход",13,pieces.blocked?orange:muted);
+   formatText(s,"За весь расчёт    /    Сколов   %d",pieces.chips);
+   label(x+17,top+68,pieces.blocked?"Лимит достигнут за время записи":s,13,pieces.blocked?orange:muted);
   }
   box(x,y,282,selected<0?(options.nodes?206:162):(options.nodes?378:269),panel,9);
   label(x+17,y+25,"Запись",18);

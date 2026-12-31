@@ -413,7 +413,7 @@ struct NodeLattice {
   }
  }
  bool advance(Masonry& g,Pool& pool,Particle* body,Pose* pose){
-  debris.time+=1./(options.hz*options.sub*options.slices());predict();
+  debris.time=float(++debris.substep)/(options.hz*options.sub*options.slices());predict();
   int loops=options.passes()+options.iterations;
   for(int it=0;it<loops;it++){
    solveCells(pool,it);

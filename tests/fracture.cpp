@@ -92,6 +92,18 @@ int main(){
   auto& link=w.lattice.state[0].link[0];
   assert((link.damage>0)==bool(fatigue)&&!w.lattice.shape[0].broken);
  }
+ // A glancing scrape should shave an edge rather than multiplying the
+ // whole fragment. The remaining piece and flake preserve the same mass.
+ for(int crumbs=0;crumbs<2;crumbs++){
+  o.detail.crumbs=crumbs;o.detail.depth=3;
+  assert(w.begin(s,o)&&d.retire(0,w.lattice.shape[0],speeds,1));
+  assert(d.live==8);
+  auto& worn=d.parts[0];worn.pose.p={-2,.15f,1};worn.v={14,-3,0};worn.spin={};
+  w.lattice.shape[0].broken=NodeShape::rubble;
+  assert(w.step());checkMass();
+  assert(d.chips==crumbs&&d.live==8+crumbs);
+  if(crumbs)assert(worn.dead&&d.parts[8].cornerBit&&d.parts[9].level==3);
+ }
  // Contact against an attached node face transfers an opposite impulse.
  assert(w.begin(s,o));w.lattice.bounds();
  auto piece=a;piece.owner=0;piece.pose.p=s.home[0]+V{.415f,0,0};piece.v={-3,0,0};
