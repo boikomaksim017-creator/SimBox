@@ -5,7 +5,7 @@
 void* glAddress(const char*);
 void report(const char*);
 #define FUNCTIONS(X) \
- X(void,Clear,u32) X(void,ClearColor,float,float,float,float) X(void,Viewport,int,int,int,int) \
+ X(void,DepthMask,byte) X(void,Clear,u32) X(void,ClearColor,float,float,float,float) X(void,Viewport,int,int,int,int) \
  X(void,Enable,u32) X(void,Disable,u32) X(void,BlendFunc,u32,u32) X(u32,GetError) \
  X(u32,CreateShader,u32) X(void,ShaderSource,u32,int,const char**,int*) X(void,CompileShader,u32) \
  X(void,GetShaderiv,u32,u32,int*) X(void,GetShaderInfoLog,u32,int,int*,char*) \
@@ -44,6 +44,9 @@ layout(location=0) in vec3 position;
 layout(location=1) in vec4 rotation;
 layout(location=2) in vec4 stone;
 layout(location=3) in vec3 nodes[8];
+layout(location=11) in vec4 detail;
+flat out vec4 fractureData;
+flat out vec3 particleTint;
 vec3 cornerAt(vec3 p){return nodes[(p.x>0.?1:0)+(p.y>0.?2:0)+(p.z>0.?4:0)];}
 uniform vec4 eye,forward,rightAxis,upAxis;
 uniform int pass;
@@ -57,7 +60,18 @@ void main(){
  vec3 a=n.yzx,b=cross(n,a);
  vec3 p=n+x*a+y*b;
  meta=stone;
- if(stone.w<0.){world=vec3(x*180.,position.y,y*180.);normal=vec3(0.,1.,0.);}
+ fractureData=vec4(detail.x,float((int(detail.y)>>face)&1),detail.zw);
+ particleTint=nodes[1];
+ if(stone.w< -2.5){
+  vec3 r=rightAxis.xyz,u=upAxis.xyz;
+  if(stone.w< -3.5){
+   vec3 tangent=nodes[0]-forward.xyz*dot(nodes[0],forward.xyz);
+   if(dot(tangent,tangent)>.00001){u=normalize(tangent);r=cross(forward.xyz,u);}
+   u*=4.;
+  }
+  world=position+stone.x*(x*r+y*u);normal=forward.xyz;p=vec3(x,y,0.);
+ }
+ else if(stone.w<0.){world=vec3(x*180.,position.y,y*180.);normal=vec3(0.,1.,0.);}
  else if(stone.x<0.){
   world=cornerAt(p);
   vec3 start=cornerAt(n-a-b),end=cornerAt(n+a+b);
@@ -78,6 +92,8 @@ void main(){
 )GL";
 static const char fs3d[]=R"GL(#version 330 core
 in vec3 localPos,world,normal,lightpos;
+flat in vec4 fractureData;
+flat in vec3 particleTint;
 flat in vec4 meta;
 out vec4 color;
 uniform vec4 eye;
@@ -97,6 +113,14 @@ float shade(){
  return s/9.;
 }
 void main(){
+ if(meta.w< -2.5){
+  float r=dot(localPos.xy,localPos.xy);
+  if(r>1.)discard;
+  float opacity=meta.y*(1.-r);
+  if(meta.w< -3.5)color=vec4(1.,.51+.45*(1.-r),.1,opacity);
+  else color=vec4(particleTint,opacity*(.75+.25*sbStoneHash(floor(localPos*33.))));
+  return;
+ }
  vec3 n=normalize(normal),c;
  vec3 sun=normalize(vec3(-.59,1.,.8));
  float lighting=shade()*min(1.,1.24*max(dot(n,sun),0.));
@@ -129,6 +153,7 @@ void main(){
   vec3 p=abs(localPos);
   float e=min(max(p.x,p.y),min(max(p.x,p.z),max(p.y,p.z)));
   float edge=smoothstep(.87,.99,e);
+  if(fractureData.z>.5)edge=0.;
   float grain=(sbStoneHash(floor(world*135.))-.5)*.043+(sbStoneHash(floor(world*19.))-.5)*.023;
   c=mix(vec3(.395,.407,.46),vec3(1.,.90,.765),lighting);
   c+=vec3(.065,.065,.09)*n.y;
@@ -149,7 +174,30 @@ void main(){
    c+=.25*pow(1.-clamp(dot(viewDir,n),0.,1.),3.)+.5*pow(max(0.,dot(n,normalize(sun+viewDir))),24.);
   }
   c+=.038*max(dot(n,vec3(-1.,0.,0.)),0.);
-  c*=1.-.27*smoothstep(.89,1.,e);
+  if(fractureData.z<.5)c*=1.-.27*smoothstep(.89,1.,e);
+  if(fractureData.y>.5){
+   float rough=sbStoneHash(floor(localPos*31.));
+   c=c*(.89+.19*rough)+vec3(.07,.061,.05)+grain*1.8;
+  }
+  if(fractureData.x>0.){
+   vec2 xy=p.z>.9999?localPos.xy:p.x>.9999?localPos.zy:localPos.xz;
+   float seed=fractureData.w*54.;
+   float severity=fractureData.x;
+   float a=mat==2?1.57:seed;
+   mat2 twist=mat2(cos(a),-sin(a),sin(a),cos(a));
+   vec2 st=twist*xy;
+   float wobble=.054*sin(11.*st.y+seed)+.027*sin(23.*st.y)+.014*sin(51.*st.y+seed);
+   float path=abs(st.x+.22*sin(seed)+wobble);
+   if(mat==4||mat==7){
+    float angle=atan(st.y,st.x+.00001);
+    path=abs(sin(4.*angle+seed+wobble*4.))*length(st)*.25;
+   }else if(severity>.45){
+    path=min(path,abs(st.x+.65*abs(st.y+.12)+wobble*1.5+.22*sin(seed)));
+   }
+   float stroke=.006+.024*severity;
+   c*=1.-.8*(1.-smoothstep(stroke,stroke+.012,path))*
+       (1.-smoothstep(.16+severity,.27+severity,abs(st.y)));
+  }
   c*=mix(.72,1.,smoothstep(0.,.78,world.y));
   if(meta.z==1.)c=mix(c,vec3(1.,.405,.035),.23+.77*smoothstep(.78,.93,e));
   if(meta.z==2.)c=mix(c,vec3(.10,.84,1.),.20+.68*smoothstep(.78,.93,e));
@@ -201,7 +249,7 @@ struct Camera {
   return unit(d+r*((x-width*(.5f+.5f*xoff))/(height*focal))+u*((height*.5f-y)/(height*focal)));
  }
 };
-struct Instance {Pose pose;float half,shade,select,mode;V nodes[8];};
+struct Instance {Pose pose;float half,shade,select,mode;V nodes[8];Q detail;};
 struct Vertex {float x,y,u,v;u32 rgb;};
 struct Glyph {int x,y,w,h,dx,dy;float advance;};
 static Glyph table[12000];static byte atlas[1024*1024];
@@ -249,7 +297,7 @@ static void label(float x,float cy,const char*s,float size=15,u32 color=0xf2f5fa
 }
 struct Renderer {
  u32 sky,main,shadow,flat,vao,buffer,depth,fb,ui,vertices,font;
- Instance all[8*MAX_N+2];
+ Instance all[maxLeaves+MAX_N+10002];
  bool init(){
 #define LOAD(ret,name,...) if(!(gl##name=(decltype(gl##name))glAddress("gl"#name))){report("OpenGL 3.3 required: gl"#name);return false;}
   FUNCTIONS(LOAD)
@@ -274,6 +322,7 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
   for(int k=0;k<8;k++){
    glEnableVertexAttribArray(3+k);glVertexAttribPointer(3+k,3,0x1406,0,sizeof(Instance),44+k*sizeof(V));glVertexAttribDivisor(3+k,1);
   }
+  glEnableVertexAttribArray(11);glVertexAttribPointer(11,4,0x1406,0,sizeof(Instance),44+8*sizeof(V));glVertexAttribDivisor(11,1);
   glGenFramebuffers(1,&fb);glBindFramebuffer(0x8d40,fb);
   glFramebufferTexture2D(0x8d40,0x8d00,3553,depth,0);glDrawBuffer(0);glReadBuffer(0);
   if(glCheckFramebufferStatus(0x8d40)!=0x8cd5){report("Depth buffer unavailable");return false;}
@@ -292,7 +341,39 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
   return true;
  }
  void vec(u32 pr,const char* name,V v,float w){glUniform4f(glGetUniformLocation(pr,name),v.x,v.y,v.z,w);}
- void draw(Camera& cam,Pose* pose,const Scene& scene,int selected,int w,int h,MapEditor* edit=nullptr,const NodeShape* cells=nullptr){
+ // Expand recorded impacts into a deterministic, depth-tested particle
+ // field at playback time. No integration state depends on the frame rate.
+ int effects(Instance* out,const ShardWorld& d,float time){
+  int count=0;const auto& log=d.log;
+  int end=log.first(time+.000001f);
+  for(int j=maxv(log.first(time-2.25f),end-2400);j<end;j++){
+   auto& c=log.cues[j];float age=time-c.time;
+   bool sparks=c.type==SPARK;
+   if(!sparks&&(!d.opt.detail.dust||c.kind==3||c.kind==5))continue;
+   if(!sparks&&c.type==STRIKE&&c.power<.2f)continue;
+   if(age<0||age>(sparks?.46f:2.25f))continue;
+   float strength=c.power*(c.type==CRACK?.42f:c.type==STRIKE?.45f:1.f);
+   int amount=sparks?12:2+int(9*strength);
+   for(int a=0;a<amount&&count<10000;a++){
+    u32 seed=j*2371479u+a*61u;
+    float life=(sparks?.46f:2.25f)*(.45f+.55f*rnd(seed));
+    if(age>=life)continue;
+    float t=age/life,fade=1-t;
+    V v={2*rnd(seed+1)-1,2*rnd(seed+2)-.75f,2*rnd(seed+3)-1};
+    v=(v+c.normal*.32f)*(sparks?3+4*rnd(seed+4):.25f+1.5f*strength);
+    V p=c.p+v*(sparks?age:age/(1+age*1.6f));
+    p.y+=sparks?-4.9f*age*age:.35f*age;
+    if(p.y<0&&sparks)continue;
+    float size=sparks?.013f+.008f*fade:(.09f+.52f*strength)*(.5f+1.25f*t)*(.68f+.6f*rnd(seed+5));
+    float opacity=sparks?fade:minv(.19f,.032f+.13f*strength)*fade*fade;
+    auto& fx=out[count++];fx={};fx.pose.p=p;fx.half=size;fx.shade=opacity;fx.mode=sparks?-4.f:-3.f;
+    fx.nodes[0]=v+V{0,-9.8f*age,0};
+    fx.nodes[1]=c.kind==1?V{.8f,.49f,.31f}:c.kind==4||c.kind==7?V{.79f,.95f,1}:V{.84f,.78f,.69f};
+   }
+  }
+  return count;
+ }
+ void draw(Camera& cam,Pose* pose,const Scene& scene,int selected,int w,int h,MapEditor* edit=nullptr,const NodeShape* cells=nullptr,const ShardWorld* d=nullptr,float time=0,bool hideGrid=false){
   int n=0;
   for(int i=0;i<scene.n;i++){
    float highlight=selected==i?1.f:0.f;
@@ -304,11 +385,38 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
    float tone=scene.surface[i].kind+((scene.home[i].y>(scene.preset==2?9.6f:scene.preset==1?17.4f:50.f)||scene.home[i].y<.56f)?.5f:0.f);
    float shade=.94f+.12f*rnd(i*7547);
    if(cells&&(cells[i].broken&NodeShape::rubble)){
+    if(d&&d->enabled)continue;
     for(V p:cells[i].p)all[n++]={{p,{0,0,0,1}},NodeLattice::chip,shade,highlight,tone};
    }else{
     all[n]={pose[i],cells?-1.f:.5f*blockSide,shade,highlight,tone};
-    if(cells)memcpy(all[n].nodes,cells[i].p,8*sizeof(V));
+    int mask=d?d->log.exposed(i,time):0;
+    all[n].detail={d?d->log.crack(i,time):0.f,float(mask),hideGrid?1.f:0.f,rnd(87*i+19)};
+    if(hideGrid){all[n].shade=1;all[n].mode=float(scene.surface[i].kind);if(!cells)all[n].half=.3f;}
+    if(cells)for(int j=0;j<8;j++){
+     V p=cells[i].p[j];
+     if(hideGrid)p+=(p-pose[i].p)*((pitch-blockSide)/blockSide);
+     all[n].nodes[j]=p;
+    }
     n++;
+   }
+  }
+  if(d&&d->enabled){
+   for(int k=0;k<d->track.visible;k++){
+    const auto& sample=d->track.view[k];auto& a=d->parts[sample.id];
+    int kind=scene.surface[a.owner].kind;
+    float rough=laws[kind].roughness;u32 seed=sample.id*97;
+    auto& obj=all[n++];
+    obj={sample.pose,-1.f,.82f+.23f*rnd(seed),selected==a.owner?1.f:0.f,float(kind)};
+    obj.detail={-1,63,0,rnd(seed+1)};
+    for(int u=0;u<8;u++){
+     V p={u&1?a.half.x:-a.half.x,u&2?a.half.y:-a.half.y,u&4?a.half.z:-a.half.z};
+     // Chip each corner inward within the oriented contact envelope.
+     p.x*=1-rough*rnd(seed+3*u+2);
+     p.y*=1-rough*rnd(seed+3*u+3);
+     p.z*=1-rough*rnd(seed+3*u+4);
+     if(kind==4||kind==7)p.z*=.38f+.62f*rnd(seed+31);
+     obj.nodes[u]=sample.pose.p+rotate(sample.pose.q,p);
+    }
    }
   }
   all[n]={{{},{0,0,0,1}},0,1,0,-1};
@@ -332,6 +440,14 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
   vec(main,"rightAxis",cam.r,2.f*cam.focal*h/w);vec(main,"upAxis",cam.u,2.f*cam.focal);
   V shift=lattice(scene.phase);vec(main,"workspace",{shift.x,shift.z,0},edit?1.f:0.f);
   glDrawArraysInstanced(4,0,36,n+1);
+  if(d){
+   int particles=effects(all+n+1,*d,time);
+   if(particles){
+    glEnable(0x0be2);glBlendFunc(0x0302,0x0303);glDepthMask(0);
+    glBufferData(0x8892,sizeof(Instance)*particles,all+n+1,0x88e0);
+    glDrawArraysInstanced(4,0,6,particles);glDepthMask(1);
+   }
+  }
   if(pending){
    glEnable(0x0be2);glBlendFunc(0x0302,0x0303);
    glBufferData(0x8892,sizeof(Instance)*pending,all+n+1,0x88e0);

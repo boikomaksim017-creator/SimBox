@@ -21,11 +21,11 @@ struct MapFile {
   int n,count,phase,preset;
   int duration,hz,rate,sub,iterations;
   float gravity,drag,friction,restitution,strength;
-  int nodes,quality;
+  int nodes,quality;Detail detail;
   Event events[MAX_SHOTS];
   Record blocks[MAX_N];
  } data;
- static_assert(sizeof(Record)==36&&sizeof(Event)==48&&sizeof(Data)==76+48*MAX_SHOTS+36*MAX_N);
+ static_assert(sizeof(Record)==36&&sizeof(Event)==48&&sizeof(Data)==120+48*MAX_SHOTS+36*MAX_N);
  byte used[mapVolume];
  PathChar path[1024],temporary[1032];
  static bool range(float v,float low,float high){return v>=low&&v<=high;}
@@ -44,7 +44,7 @@ struct MapFile {
  }
  bool verify(u32 length){
   const Data& d=data;
-  if(length<sizeof(Data)-sizeof(d.blocks)||d.magic!=0x31584253u||d.version!=2||d.nodes<0||d.nodes>1||d.quality<0||d.quality>2||
+  if(length<sizeof(Data)-sizeof(d.blocks)||d.magic!=0x31584253u||d.version!=3||!d.detail.valid()||d.nodes<0||d.nodes>1||d.quality<0||d.quality>2||
     d.n<0||d.n>MAX_N||d.count<0||d.count>MAX_SHOTS||d.phase<0||d.phase>3||
     d.preset<0||d.preset>3||length!=size()||checksum()!=d.checksum)return false;
   if(d.duration<1||d.duration>60||d.hz<10||d.hz>1000||d.rate<1||d.rate>d.hz||
@@ -69,7 +69,7 @@ struct MapFile {
  bool encode(const Scene& scene,const Options& settings){
   if(scene.n<0||scene.n>MAX_N||scene.count<0||scene.count>MAX_SHOTS)return false;
   memset(&data,0,sizeof(data));Data& d=data;
-  d.magic=0x31584253u;d.version=2;d.nodes=settings.nodes;d.quality=settings.quality;d.n=scene.n;d.count=scene.count;d.phase=scene.phase;d.preset=scene.preset;
+  d.magic=0x31584253u;d.version=3;d.detail=settings.detail;d.nodes=settings.nodes;d.quality=settings.quality;d.n=scene.n;d.count=scene.count;d.phase=scene.phase;d.preset=scene.preset;
   d.duration=settings.duration;d.hz=settings.hz;d.rate=settings.rate;d.sub=settings.sub;d.iterations=settings.iterations;
   d.gravity=settings.gravity;d.drag=settings.drag;d.friction=settings.friction;d.restitution=settings.restitution;d.strength=settings.strength;
   for(int i=0;i<d.count;i++)d.events[i]=scene.events[i];
@@ -81,7 +81,7 @@ struct MapFile {
   scene.n=d.n;scene.count=d.count;scene.phase=d.phase;scene.preset=d.preset;
   for(int i=0;i<scene.count;i++)scene.events[i]=d.events[i];
   for(int i=0;i<scene.n;i++){scene.home[i]=position(d.blocks[i].cell,d.phase);scene.set(i,d.blocks[i].paint);}
-  o.nodes=d.nodes!=0;o.quality=d.quality;
+  o.detail=d.detail;o.nodes=d.nodes!=0;o.quality=d.quality;
   if(o.nodes){o.video=false;o.device=0;}
   o.duration=d.duration;o.hz=d.hz;o.rate=d.rate;o.sub=d.sub;o.iterations=d.iterations;
   o.gravity=d.gravity;o.drag=d.drag;o.friction=d.friction;o.restitution=d.restitution;o.strength=d.strength;
@@ -152,14 +152,17 @@ struct MapFile {
   bytes=u32(fread(&data,1,sizeof(data),f));
   bool ok=fread(&extra,1,1,f)==0&&!ferror(f);fclose(f);
 #endif
-  // Version 1 stored events immediately after strength. Validate the
-  // original byte stream before inserting the two new settings.
-  if(ok&&data.version==1&&bytes>=68+48*MAX_SHOTS&&bytes<=sizeof(data)-8){
+  // Authenticate the original layout before moving the payload.
+  if(ok&&(data.version==1||data.version==2)){
+   u32 at=data.version==1?68:76,delta=120-at;
+   if(bytes<at+48*MAX_SHOTS||bytes>sizeof(data)-delta||data.n<0||data.n>MAX_N||bytes+delta!=size())return false;
    byte* p=(byte*)&data;u32 sum=2166136261u;
    for(u32 i=12;i<bytes;i++)sum=(sum^p[i])*16777619u;
-   if(data.checksum!=sum||data.n<0||data.n>MAX_N||bytes+8!=size())return false;
-   for(u32 i=bytes;i>68;i--)p[i+7]=p[i-1];
-   data.nodes=0;data.quality=1;data.version=2;data.checksum=checksum();bytes+=8;
+   if(data.checksum!=sum)return false;
+   for(u32 i=bytes;i>at;i--)p[i+delta-1]=p[i-1];
+   if(data.version==1){data.nodes=0;data.quality=1;}
+   data.detail=Detail::standard();data.detail.depth=0;data.detail.fatigue=0;
+   data.version=3;data.checksum=checksum();bytes+=delta;
   }
   return ok&&verify(bytes);
  }

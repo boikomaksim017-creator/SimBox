@@ -1,5 +1,5 @@
 #pragma once
-#include "world.hpp"
+#include "world_fracture.hpp"
 
 // Axial truss per voxel. SI units, game calibration (not engineering data).
 // Yield changes the unloaded length; tensile and crushing limits are strains.
@@ -15,6 +15,7 @@ constexpr BeamMaterial response[materialCount]={
  { 3.8e6f,.015f, 0.f,.024f,.046f,.04f}  // ice
 };
 struct NodeLattice {
+ ShardWorld debris;
  struct Beam {float rest,original,alpha,lambda,damage;};
  struct Particle8 {V v[8],old[8],incoming[8];float inv[8],floorSpeed[8],impact[8];Beam link[28];};
  struct Corner {V lambda;float damage;};
@@ -27,7 +28,8 @@ struct NodeLattice {
   int bit=1<<axis;
   return (index&(bit-1))|((index&~(bit-1))<<1)|bit;
  }
- void init(const Scene& src,Options o,int count){
+ void init(const Scene& src,Options o,int count,bool scan=false,bool retain=false){
+  debris.init(src,o,scan,retain);
   scene=&src;options=o;n=src.n;fractures=0;
   dt=1.f/(o.hz*o.sub*o.slices());
   memset(seams,0,count*sizeof(Seam));
@@ -48,6 +50,7 @@ struct NodeLattice {
   }
  }
  void kick(int i,V center,V dir,float radius,float power,bool shot,Particle& body){
+  if(debris.cells[i].retired)return;
   auto& b=state[i];auto& s=shape[i];Surface mat=scene->surface[i];
   for(int k=0;k<8;k++){
    V d=s.p[k]-center;
@@ -56,12 +59,15 @@ struct NodeLattice {
    if(!b.inv[k]&&hit>options.strength*(2*mat.hardness+mat.bond))b.inv[k]=8.f/scene->kg[i];
    if(!b.inv[k])continue;
    V force=shot?dir*.8f+unit(d)*.38f:unit(d)+V{0,.32f,0};
-   b.v[k]+=force*(hit*blockKg/scene->kg[i]);
+   float speed=hit*blockKg/scene->kg[i];
+   debris.cells[i].shock=maxv(debris.cells[i].shock,speed);
+   b.v[k]+=force*speed;
   }
   body.pinned=0;for(float w:b.inv)body.pinned|=w==0;
  }
  void predict(){
   for(int i=0;i<n;i++){
+   if(debris.cells[i].retired)continue;
    auto& b=state[i];auto& s=shape[i];
    for(int k=0;k<8;k++){
     b.impact[k]=b.floorSpeed[k]=0;b.old[k]=s.p[k];b.incoming[k]={};if(!b.inv[k])continue;
@@ -84,7 +90,12 @@ struct NodeLattice {
    if(s.broken&(1u<<id))continue;
    Beam& l=b.link[id];if(!pass)l.lambda=0;
    V d=s.p[j]-s.p[a];float length=len(d);if(length<1.e-7f)continue;
-   float inc=(length-l.rest-l.alpha*l.lambda)/(b.inv[a]+b.inv[j]+l.alpha);
+   float alpha=l.alpha;
+   if(options.detail.fatigue){
+    auto& local=debris.cells[i].local;
+    alpha/=maxv(.12f,1.f-.7f*l.damage-.14f*(local[a]+local[j]));
+   }
+   float inc=(length-l.rest-alpha*l.lambda)/(b.inv[a]+b.inv[j]+alpha);
    V shift=d*(inc/length);l.lambda+=inc;
    s.p[a]+=shift*b.inv[a];s.p[j]+=shift*(-b.inv[j]);
   }
@@ -116,7 +127,8 @@ struct NodeLattice {
    if(!pass)pin.lambda={};
    V gap=(y[v]-x[u])*nearW-(y[u]-x[v])*offset;
    float w=nearW*nearW*(a.inv[u]+b.inv[v])+offset*offset*(a.inv[v]+b.inv[u]);
-   V inc=(gap-pin.lambda*soft)*(1.f/(w+soft));pin.lambda+=inc;
+   float compliance=options.detail.fatigue?soft/(1-.78f*pin.damage):soft;
+   V inc=(gap-pin.lambda*compliance)*(1.f/(w+compliance));pin.lambda+=inc;
    x[u]+=inc*(a.inv[u]*nearW);x[v]+=inc*(-a.inv[v]*offset);
    y[v]+=inc*(-b.inv[v]*nearW);y[u]+=inc*(b.inv[u]*offset);
    if(last){
@@ -126,7 +138,14 @@ struct NodeLattice {
     float shear=len(f-axis*axial)/11500.f;
     float demand=root(normal*normal+shear*shear)/(e.capacity*options.strength);
     peak=maxv(peak,demand);
-    if(demand>1)pin.damage+=dt*18.f*(demand-1)*(demand-1);
+    if(options.fine()&&!options.detail.fatigue){if(demand>2.25f)pin.damage=1;}
+    else if(demand>1)pin.damage+=dt*18.f*(demand-1)*(demand-1);
+    if(options.detail.fatigue)pin.damage+=fatigueStep(demand,pin.damage,
+      .5f*(laws[scene->surface[i].kind].creep+laws[scene->surface[j].kind].creep),dt);
+    if(pin.damage>.1f){
+     debris.cells[i].damage=maxv(debris.cells[i].damage,.64f*pin.damage);
+     debris.cells[j].damage=maxv(debris.cells[j].damage,.64f*pin.damage);
+    }
     if(pin.damage>=1){pin.damage=1;continue;}
     force+=f;moment+=cross(x[u]-center-axis*(blockSide*.5f),f);
    }
@@ -135,8 +154,40 @@ struct NodeLattice {
   if(last){
    e.force=force;e.moment=moment;e.damage=1-alive*.25f;
    e.measure(unit(shape[j].center()-center),options.strength);e.demand=peak;
-   if(!alive)g.sever(id,*scene);
+   if(!alive){expose(g,id);g.sever(id,*scene);}
   }
+ }
+ // Subdivide the deformed cell into 8 trilinear octants. Evaluate all
+ // 28 local extension modes in each octant. The most damaged octants
+ // lose stiffness first and receive higher fracture resolution.
+ float localDamage(int i,float limit,BeamMaterial m){
+  auto& s=shape[i];auto& c=debris.cells[i];float peak=0;
+  V grid[27];
+  for(int z=0;z<3;z++)for(int y=0;y<3;y++)for(int x=0;x<3;x++){
+   V p={};for(int k=0;k<8;k++)p+=s.p[k]*(.125f*(k&1?x:2-x)*(k&2?y:2-y)*(k&4?z:2-z));
+   grid[x+y*3+z*9]=p;
+  }
+  constexpr int offsets[]={0,1,3,4,9,10,12,13};
+  for(int oct=0;oct<8;oct++){
+   V* p=grid+offsets[oct];float stress=0;int k=0;
+   for(int a=0;a<7;a++)for(int b=a+1;b<8;b++,k++){
+    float strain=2*len(p[offsets[a]]-p[offsets[b]])/state[i].link[k].rest-1;
+    stress=maxv(stress,ab(strain)/(limit*(strain>=0?m.stretch:m.crush)));
+   }
+   float hit=state[i].impact[oct]/debris.threshold(i);
+   float load=maxv(stress,hit);peak=maxv(peak,load);
+   float f=maxv(load-.8f,0.f);
+   if(options.detail.fatigue)c.local[oct]=minv(1.f,c.local[oct]+dt*f*f*7);
+   else c.local[oct]=clamp(f*.5f,0.f,1.f);
+  }
+  return peak;
+ }
+ void expose(Masonry& g,int id){
+  if(debris.scanning)return;
+  auto& e=g.joints[id];int face=e.axis*2;
+  auto& t=debris.log.marks[e.a].face[face];if(t<=debris.time)return;
+  t=float(debris.time);debris.log.marks[e.b].face[face+1]=t;
+  debris.event(e.a,(shape[e.a].center()+shape[e.b].center())*.5f,e.direction(),.35f,CRACK);
  }
  // Plasticity and failure depend on the elastic strain after projection,
  // so increasing the number of iterations does not multiply damage.
@@ -144,7 +195,17 @@ struct NodeLattice {
   auto& s=shape[i];if(s.broken&NodeShape::rubble)return;
   auto& b=state[i];Surface mat=scene->surface[i];auto m=response[mat.kind];
   float limit=root(mat.hardness)*options.strength;
+  auto& c=debris.cells[i];int kind=mat.kind;
+  float impact=maxv(c.peak,c.shock);
+  float load=impact/debris.threshold(i);
+  if(options.fine()&&options.detail.crumbs)c.wear+=laws[kind].wear*c.slide*dt*minv(1.f,c.peak)*.18f;
+  if(impact>1.8f&&debris.time>=debris.log.marks[i].nextSound){
+   debris.event(i,s.center(),{0,1,0},impact*.055f,c.slide>impact?SCRAPE:STRIKE);
+   debris.log.marks[i].nextSound=debris.time+.05f;
+  }
+  c.peak=c.slide=c.shock=0;
   int k=0,broken=0;bool unsafe=false;
+  bool capacity=!debris.enabled||debris.room(8);
   for(int x=0;x<7;x++)for(int y=x+1;y<8;y++,k++){
    if(s.broken&(1u<<k)){broken++;continue;}
    auto& l=b.link[k];V d=s.p[y]-s.p[x];float length=len(d);
@@ -166,9 +227,15 @@ struct NodeLattice {
     ratio=maxv(ratio,wave/(limit*(closing<0?m.crush:m.stretch)));
     if(wave>amount&&m.flow>0){amount=wave;strain=closing<0?-wave:wave;}
    }
+   if(kind==2&&(x^y)==1)ratio*=.62f;
+   load=maxv(load,ratio);
+   if(options.detail.fatigue)l.damage+=fatigueStep(ratio,l.damage,laws[kind].creep,dt);
    if(mat.kind==4&&ratio>1.1f)l.damage=1;
-   if(ratio>1)l.damage+=dt*42*(ratio-1)*(ratio-1);
-   if(ratio>3||l.damage>=1){
+   if(options.fine()&&!options.detail.fatigue){if(ratio>1.6f)l.damage=1;}
+   else if(ratio>1)l.damage+=dt*42*(ratio-1)*(ratio-1);
+   l.damage=minv(1.f,l.damage);
+   c.damage=maxv(c.damage,l.damage);
+   if(capacity&&(ratio>3||l.damage>=1)){
     s.broken|=1u<<k;fractures++;broken++;continue;
    }
    if(m.flow>0&&amount>m.yield){
@@ -181,10 +248,32 @@ struct NodeLattice {
    V impulse=axis*(dot(b.v[y]-b.v[x],axis)*minv(.25f,m.loss*dt*240)/w);
    b.v[x]+=impulse*b.inv[x];b.v[y]+=impulse*(-b.inv[y]);
   }
-  if(!broken)return;
+  c.risk=maxv(c.risk,maxv(load,c.damage));
+  if(debris.enabled&&!c.refined&&(!options.detail.adaptive||c.risk>.83f)){
+   c.refined=true;debris.refined++;
+  }
+  if(c.refined&&(load>.12f||broken)){
+   float local=localDamage(i,limit,m);
+   load=maxv(load,local*.72f);
+  }
+  c.damage=maxv(c.damage,maxv(c.wear,float(broken)/8.f));
+  if(!debris.scanning)debris.log.mark(i,debris.time,s.center(),kind,c.damage);
+  bool crushed=debris.enabled&&(c.wear>=1||load>=1.8f||impact>debris.threshold(i));
+  if(!capacity&&(crushed||c.damage>=1)){
+   if(c.damage<2)debris.blocked++;
+   c.damage=2;return;
+  }
+  if(!broken&&!crushed)return;
   for(int a=0;a<7;a++)for(int z=a+1;z<8;z++)
    if(len(s.p[z]-s.p[a])>1.65f*len(NodeShape::corner(z)-NodeShape::corner(a)))unsafe=true;
-  if(broken>=(mat.kind==4?4:8)||unsafe){
+  if(broken>=(mat.kind==4?4:8)||unsafe||crushed){
+   if(debris.enabled){
+    if(!debris.retire(i,s,b.v,load))return;
+    if(c.wear>=1)debris.wearBreaks++;
+    for(int id:g.link[i])if(id>=0&&!g.joints[id].broken)expose(g,id);
+    fractures+=28-broken;s.broken=(NodeShape::rubble<<1)-1;
+    g.separate(i,*scene);return;
+   }
    // Once too many struts are gone, release the eight nodal masses,
    // centre the chips inside the old envelope before the next contact.
    fractures+=28-broken;s.broken=(NodeShape::rubble<<1)-1;
@@ -201,11 +290,12 @@ struct NodeLattice {
  // broad phase from CURRENT positions, without filtering connected cells.
  static constexpr float chip=.104f;
  struct Hull {V lo,hi,c,axis[3];int i,node,next,x,y,z;};
- Hull hull[8*MAX_N];int head[BUCKETS],used;
+ Hull hull[8*MAX_N];int head[BUCKETS],used;float span;
  float radius(int i)const{return shape[i].broken&NodeShape::rubble?chip:0;}
  void bounds(){
-  used=0;float span=1.2f;
+  used=0;span=1.2f;
   for(int i=0;i<n;i++){
+   if(debris.cells[i].retired)continue;
    const auto& s=shape[i];
    if(s.broken&NodeShape::rubble){
     for(int k=0;k<8;k++){
@@ -284,6 +374,14 @@ struct NodeLattice {
   float friction=options.friction*(ma.friction+mb.friction)/1.16f;
   V rel=x.travel-y.travel;
   V slide=rel-norm*dot(norm,rel);
+  if(approach<0){
+   float speed=len(slide)/dt;
+   debris.observe(a.i,-approach*x.inv/mobility,speed);
+   debris.observe(b.i,-approach*y.inv/mobility,speed);
+   if(!debris.scanning&&ma.kind==3&&mb.kind==3&&(-approach>1.5f||speed>1.5f)&&debris.time>=debris.log.marks[a.i].nextSound){
+    debris.event(a.i,(a.c+b.c)*.5f,norm,(speed-approach)*.15f,SPARK);debris.log.marks[a.i].nextSound=debris.time+.042f;
+   }
+  }
   float depth=minv(best,.08f);
   if(approach<-.85f)depth=maxv(depth,minv(.08f,-bounce*approach*dt-dot(norm,rel)));
   V push=norm*depth-slide*minv(1.f,friction*depth/maxv(len(slide),1.e-7f));
@@ -300,6 +398,7 @@ struct NodeLattice {
   }
  }
  void floorContact(int i){
+  if(debris.cells[i].retired)return;
   auto& b=state[i];auto& s=shape[i];float h=.004f+radius(i);
   auto surface=scene->surface[i];
   for(int k=0;k<8;k++){
@@ -307,13 +406,14 @@ struct NodeLattice {
    V d=p-b.old[k];d.y=0;
    float bounce=clamp(options.restitution*surface.restitution/.24f,0.f,1.f);
    float lift=h-p.y;
+   debris.observe(i,maxv(0.f,-b.v[k].y),len(d)/dt);
    if(b.v[k].y<-.85f){b.impact[k]=-b.v[k].y;b.floorSpeed[k]=-bounce*b.v[k].y;}
    float slide=minv(1.f,options.friction*surface.friction/.58f*lift/maxv(len(d),1.e-7f));
    p+=V{0,lift,0}-d*slide;
   }
  }
  bool advance(Masonry& g,Pool& pool,Particle* body,Pose* pose){
-  predict();
+  debris.time+=1./(options.hz*options.sub*options.slices());predict();
   int loops=options.passes()+options.iterations;
   for(int it=0;it<loops;it++){
    solveCells(pool,it);
@@ -322,6 +422,7 @@ struct NodeLattice {
    for(int i=0;i<n;i++)floorContact(i);
   }
   for(int i=0;i<n;i++){
+   if(debris.cells[i].retired)continue;
    auto& b=state[i];auto& s=shape[i];
    for(int k=0;k<8;k++){
     V p=s.p[k];if(!(dot(p,p)<1.e12f))return false;
@@ -337,6 +438,10 @@ struct NodeLattice {
    }else for(int k=0;k<8;k++)if(b.floorSpeed[k]>0)
     b.v[k].y=maxv(b.v[k].y,b.floorSpeed[k]);
    finishCell(i,g);
+  }
+  if(debris.enabled&&!debris.advance(*this,dt))return false;
+  for(int i=0;i<n;i++){
+   auto& b=state[i];auto& s=shape[i];
    auto& a=body[i];if(s.broken&NodeShape::rubble)a.pinned=0;
    V c=s.center(),v={};for(V u:b.v)v+=u*.125f;
    a.x=c.x;a.y=c.y;a.z=c.z;a.vx=v.x;a.vy=v.y;a.vz=v.z;

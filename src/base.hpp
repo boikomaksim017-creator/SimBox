@@ -135,17 +135,35 @@ struct NodeShape {
 };
 inline NodeShape interpolate(const NodeShape& a,const NodeShape& b,float f){
  if(f<=0)return a;if(f>=1)return b;
+ if((a.broken^b.broken)&NodeShape::rubble)return a;
  NodeShape s=a;for(int k=0;k<8;k++)s.p[k]+=(b.p[k]-a.p[k])*f;return s;
 }
+// SBX stores flags as 32-bit integers so malformed maps can be rejected.
+struct Detail {
+ int depth,limit;float minCM;
+ int adaptive,scan,secondary,fatigue,crumbs,dust,grid,sound;
+ static Detail standard(){return {2,4096,7.5f,1,1,1,1,1,1,1,1};}
+ bool valid()const{
+  if(depth<0||depth>4||limit<8||limit>100000||!(minCM>=3.75f&&minCM<=60))return false;
+  int flags=adaptive|scan|secondary|fatigue|crumbs|dust|grid|sound;
+  return flags==0||flags==1;
+ }
+ int levels()const{
+  int n=0;while(n<depth&&60.f/(2<<n)>=minCM)n++;return n;
+ }
+};
+static_assert(sizeof(Detail)==44);
 struct Options{
  int duration,hz,rate,sub,iterations,threads,device,ramMB;
  float gravity,drag,friction,restitution,strength;
  bool disk,video;int videoMB;
- bool nodes;int quality;
- int minHz()const{return 120<<quality;}
- int passes()const{return 2<<quality;}
+ bool nodes;int quality;Detail detail;
+ bool fine()const{return nodes&&detail.levels()>0;}
+ bool survey()const{return fine()&&detail.adaptive&&detail.scan;}
+ int minHz()const{return nodes&&!quality?180:120<<quality;}
+ int passes()const{return nodes&&!quality?3:2<<quality;}
  int slices()const{return (minHz()+hz*sub-1)/(hz*sub);}
- void defaults(){*this={10,60,60,1,2,1,0,256,9.81f,.12f,.58f,.24f,1.f,false,false,256,false,1};}
+ void defaults(){*this={10,60,60,1,2,1,0,256,9.81f,.12f,.58f,.24f,1.f,false,false,256,false,1,Detail::standard()};}
  int frames()const{return duration*rate+1;}
  int steps()const{return duration*hz*sub;}
  u64 bytes(int n)const{return u64(n)*frames()*(sizeof(Pose)+(nodes?sizeof(NodeShape):0));}

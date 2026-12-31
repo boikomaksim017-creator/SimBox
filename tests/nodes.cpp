@@ -34,6 +34,8 @@ static void drop(int quality,bool disk){
 }
 int main(){
  world.detect();o.defaults();o.nodes=true;o.gravity=0;o.duration=1;
+ // The test injects a velocity directly after initialization, with no reset.
+ o.detail.scan=0;
  s.make(3);for(int i=0;i<8;i++){s.add(i*3-10,2,0);s.set(i,palette[i].paint);}
  assert(world.begin(s,o));
  for(int i=0;i<s.n;i++){

@@ -1,0 +1,388 @@
+#pragma once
+#include "world.hpp"
+
+// Persistent IDs survive parent replacement. Only live poses are written.
+// Budget counts leaves, so an 8-way tree needs at most 8/7 as many IDs.
+constexpr int maxLeaves=100000,maxPieces=114288;
+struct ShardSample {int id;Pose pose;};
+struct ShardTrack {
+ struct Page {ShardSample* ram;u64 offset;int count;};
+ Page pages[60001];Temp disk;
+ int frames,loaded[2],visible;
+ u64 freeBytes,bytes,diskBytes;
+ ShardSample buffer[2][maxLeaves],view[maxLeaves];
+ void clear(){
+  for(int i=0;i<frames;i++)if(pages[i].ram)free(pages[i].ram);
+  frames=visible=0;loaded[0]=loaded[1]=-1;
+  bytes=diskBytes=0;disk.close();
+ }
+ bool write(int count){
+  if(frames>=60001||count>maxLeaves)return false;
+  auto& page=pages[frames++];page={nullptr,diskBytes,count};
+  if(!count)return true;
+  u32 size=count*sizeof(ShardSample);bytes+=size;
+  if(size<=freeBytes)page.ram=(ShardSample*)malloc(size);
+  if(page.ram){
+   memcpy(page.ram,buffer[0],size);freeBytes-=size;return true;
+  }
+  if(!disk.f&&!disk.open())return false;
+  diskBytes+=size;return disk.put(buffer[0],size);
+ }
+ ShardSample* at(int frame){
+  auto& p=pages[frame];if(p.ram)return p.ram;
+  int i=frame&1;
+  if(p.count&&loaded[i]!=frame){
+   if(!disk.get(p.offset,buffer[i],p.count*sizeof(ShardSample)))return nullptr;
+   loaded[i]=frame;
+  }
+  return buffer[i];
+ }
+ bool sample(double time,int hz){
+  visible=0;if(!frames)return true;
+  double frame=clamp(time*hz,0.,double(frames-1));int a=int(frame),b=minv(a+1,frames-1);
+  auto x=at(a),y=at(b);if(!x||!y)return false;
+  // Do not blend different generations across a topology change.
+  for(int k=0,j=0;k<pages[a].count;k++){
+   view[k]=x[k];while(j<pages[b].count&&y[j].id<x[k].id)j++;
+   if(j<pages[b].count&&y[j].id==x[k].id)view[k].pose=blend(x[k].pose,y[j].pose,float(frame-a));
+  }
+  visible=pages[a].count;return true;
+ }
+};
+enum ImpactType {CRACK,CRUSH,STRIKE,SCRAPE,SPARK};
+struct ImpactCue {float time;V p,normal;float power;int kind,type;};
+struct FractureLog {
+ static constexpr int capacity=65536;
+ ImpactCue cues[capacity];int count,dropped;
+ struct Marks {float cracks[4],face[6],nextSound;};
+ Marks marks[MAX_N];
+ void reset(int n){
+  count=dropped=0;
+  for(int i=0;i<n;i++){
+   for(float& t:marks[i].cracks)t=1000;
+   for(float& t:marks[i].face)t=1000;
+   marks[i].nextSound=0;
+  }
+ }
+ int first(float time)const{
+  int a=0,b=count;
+  while(a<b){int m=(a+b)/2;if(cues[m].time<time)a=m+1;else b=m;}
+  return a;
+ }
+ void add(float t,V p,V normal,float power,int kind,int type){
+  if(count==capacity){dropped++;return;}
+  cues[count++]={t,p,normal,clamp(power,.03f,1.f),kind,type};
+ }
+ void mark(int i,float t,V p,int kind,float level){
+  if(level<.12f)return;
+  int k=clamp(int(4*level),0,3);
+  if(marks[i].cracks[k]>t){
+   if(marks[i].cracks[0]>t)add(t,p,{0,1,0},level,kind,CRACK);
+   for(int a=0;a<=k;a++)marks[i].cracks[a]=minv(marks[i].cracks[a],t);
+  }
+ }
+ float crack(int i,float time)const{
+  float f=0;for(float t:marks[i].cracks)if(t<=time)f+=.25f;return f;
+ }
+ int exposed(int i,float time)const{
+  int mask=0;for(int k=0;k<6;k++)if(marks[i].face[k]<=time)mask|=1<<k;return mask;
+ }
+};
+struct BreakLaw {float impact,wear,creep,roughness;};
+// Peak normal speed in m/s at preset strength, abrasion, delayed damage,
+// and internal roughness. Axial plasticity is solved in the node lattice.
+constexpr BreakLaw laws[8]={
+ {12,.95f,.48f,.33f},{9,.78f,.42f,.23f},{18,.28f,.22f,.13f},{38,.06f,.08f,.10f},
+ {5,.14f,.12f,.58f},{48,.03f,.05f,.09f},{15,.61f,.26f,.41f},{7,.32f,.33f,.45f}
+};
+inline float fatigueStep(float ratio,float damage,float rate,float dt){
+ float stress=maxv(0.f,ratio-.59f);
+ return dt*rate*stress*stress*(1+2*damage);
+}
+inline Q deltaSpin(Q q,V omega,float dt){
+ V a=omega*(dt*.5f),b={q.x,q.y,q.z},v=b+a*q.w+cross(a,b);
+ return normalized({v.x,v.y,v.z,q.w-dot(a,b)});
+}
+struct ShardWorld {
+ struct Fragment {
+  Pose pose;V v,spin,axis[3],half;
+  float mass,radius,peak,wear,age,birth;
+  int owner,level,next;bool dead;
+  float extent(V d)const{return ab(dot(d,axis[0]))*half.x+ab(dot(d,axis[1]))*half.y+ab(dot(d,axis[2]))*half.z;}
+  V arm(V d)const{
+   // Centroid of the support feature. A face-on collision has no false torque.
+   V arm={};float h[]={half.x,half.y,half.z};
+   for(int k=0;k<3;k++){
+    float s=dot(d,axis[k]);if(ab(s)>.045f)arm+=axis[k]*(s>0?h[k]:-h[k]);
+   }
+   return arm;
+  }
+  void axes(){
+   axis[0]=rotate(pose.q,{1,0,0});axis[1]=rotate(pose.q,{0,1,0});axis[2]=rotate(pose.q,{0,0,1});
+  }
+  V invI(V d)const{
+   float a=half.x*half.x,b=half.y*half.y,c=half.z*half.z;
+   return (axis[0]*(dot(d,axis[0])/(b+c))+axis[1]*(dot(d,axis[1])/(a+c))+axis[2]*(dot(d,axis[2])/(a+b)))*(3/mass);
+  }
+  float mobility(V r,V dir)const{
+   V t=cross(r,dir);return 1/mass+dot(t,invI(t));
+  }
+  void kick(V r,V impulse){v+=impulse*(1/mass);spin+=invI(cross(r,impulse));}
+ } parts[maxPieces];
+ struct Cell {
+  float birth,risk,peak,slide,wear,shock,damage,local[8];bool refined,retired;
+  V sum;
+ } cells[MAX_N];
+ int used,live,hot,splits,secondary,refined,blocked,deepest,wearBreaks,heads[BUCKETS];
+ double time;
+ bool enabled,scanning;
+ Options opt;const Scene* scene;
+ ShardTrack track;FractureLog log;
+ void init(const Scene& src,Options settings,bool scan,bool retain=false){
+  scene=&src;opt=settings;time=0;scanning=scan;enabled=settings.fine()&&!scan;
+  used=live=hot=splits=secondary=refined=blocked=deepest=wearBreaks=0;
+  track.clear();log.reset(src.n);
+  u64 budget=u64(settings.ramMB)*1048576,base=settings.bytes(src.n);
+  track.freeBytes=(!settings.disk&&budget>base)?budget-base:0;
+  for(int i=0;i<src.n;i++){
+   auto& c=cells[i];float risk=retain?c.risk:0;c={};c.risk=risk;
+   if(risk>.74f){hot++;c.refined=true;refined++;}
+  }
+ }
+ bool save(){
+  int count=0;
+  for(int k=0;k<used;k++)if(!parts[k].dead)track.buffer[0][count++]={k,parts[k].pose};
+  return track.write(count);
+ }
+ float threshold(int i)const{
+  auto m=scene->surface[i];return laws[m.kind].impact*root(m.hardness/palette[m.kind].paint.surface.hardness)*opt.strength;
+ }
+ void observe(int i,float impact,float slide){
+  auto& c=cells[i];c.peak=maxv(c.peak,impact);c.slide=maxv(c.slide,slide);
+ }
+ void event(int i,V p,V n,float power,int type){
+  if(!scanning)log.add(time,p,n,power,scene->surface[i].kind,type);
+ }
+ bool room(int cost)const{return live+cost<=opt.detail.limit&&used+8<=maxPieces;}
+ // Eight equal-volume children inherit the velocity field about the parent's
+ // centre of mass. Grain runs along X: long splinters use one X slab.
+ void split(Fragment parent,float energy,const V* nodal=nullptr){
+  int i=parent.owner,kind=scene->surface[i].kind,start=used;
+  if(parent.level){live--;splits++;}
+  deepest=maxv(deepest,parent.level+1);
+  bool fibres=kind==2&&!parent.level;
+  V h=parent.half*.5f;
+  if(fibres)h={parent.half.x,parent.half.y*.25f,parent.half.z*.5f};
+  V mean={};
+  for(int a=0;a<8;a++){
+   V offset={a&1?h.x:-h.x,a&2?h.y:-h.y,a&4?h.z:-h.z};
+   if(fibres){offset.x=0;offset.y=(2*(a&3)-3)*h.y;}
+   V r=rotate(parent.pose.q,offset);
+   auto& f=parts[used++];live++;f={};f.owner=i;f.level=parent.level+1;
+   f.mass=parent.mass*.125f;f.pose={parent.pose.p+r,parent.pose.q};f.birth=time;
+   f.half=h;f.axes();f.radius=len(h);
+   f.v=nodal?parent.v+(nodal[a]-parent.v)*.62f:parent.v+cross(parent.spin,r);
+   f.spin=parent.spin;
+   mean+=f.v*.125f;
+  }
+  for(int a=start;a<start+8;a++){
+   auto& f=parts[a];f.v+=parent.v-mean;
+   // Refine highly strained octants first in the dynamic fracture zone.
+   float local=(nodal?cells[i].local[a]:0);
+   float residual=energy*.57f+minv(1.f,local)*.45f;
+   if(f.level>=opt.detail.levels()||(!opt.detail.crumbs&&f.level>=2))continue;
+   if(opt.detail.adaptive&&residual<1.05f+.48f*rnd(a*117+29))continue;
+   if(!room(7)){blocked++;continue;}
+   f.dead=true;split(f,residual);
+  }
+ }
+ bool retire(int i,NodeShape& s,const V* velocities,float load){
+  if(!room(8)){blocked++;return false;}
+  auto& c=cells[i];c.retired=true;c.birth=time;
+  Fragment root={};root.pose.p=s.center();root.mass=scene->kg[i];root.owner=i;
+  root.half={.296f,.296f,.296f};
+  V x={},y={};
+  for(int a=0;a<8;a++){
+   x+=s.p[a]*(a&1?1.f:-1.f);y+=s.p[a]*(a&2?1.f:-1.f);
+   root.v+=velocities[a]*.125f;
+  }
+  x=unit(x);V z=unit(cross(x,y));y=cross(z,x);
+  // Recover the deformed parent's orthonormal frame even near a half turn.
+  float tr=x.x+y.y+z.z;
+  if(tr>0)root.pose.q=normalized({y.z-z.y,z.x-x.z,x.y-y.x,1+tr});
+  else if(x.x>y.y&&x.x>z.z)root.pose.q=normalized({1+x.x-y.y-z.z,y.x+x.y,z.x+x.z,y.z-z.y});
+  else if(y.y>z.z)root.pose.q=normalized({x.y+y.x,1+y.y-x.x-z.z,z.y+y.z,z.x-x.z});
+  else root.pose.q=normalized({x.z+z.x,y.z+z.y,1+z.z-x.x-y.y,x.y-y.x});
+  for(int k=0;k<8;k++)root.spin+=cross(s.p[k]-root.pose.p,velocities[k]-root.v)*(.25f/(blockSide*blockSide));
+  split(root,load,velocities);
+  event(i,root.pose.p,{0,1,0},.6f*load,CRUSH);return true;
+ }
+ // Impulse at the contact patch. The opposite impulse is applied to
+ // another fragment, a weighted set of live nodes, or the immovable floor.
+ template<class Target>
+ void resolve(Fragment& a,V n,float depth,V ra,V vb,float wb,Surface mb,Target& target){
+  Surface ma=scene->surface[a.owner];
+  float wa=1/a.mass;
+  V relative=a.v+cross(a.spin,ra)-vb;
+  float approach=-dot(relative,n);
+  V fix=n*(minv(depth,.45f*a.radius)*.86f/(wa+wb));
+  a.pose.p+=fix*wa;
+  V impulse={};
+  if(approach>0){
+   float restitution=approach<.75f?0:clamp(opt.restitution*(ma.restitution+mb.restitution)/.48f,0.f,.85f);
+   float j=(1+restitution)*approach/(a.mobility(ra,n)+target.angular(n));
+   impulse=n*j;
+   V slide=relative+n*approach;float speed=len(slide);
+   if(speed>.0001f){
+    V t=slide*(1/speed);
+    float mu=opt.friction*(ma.friction+mb.friction)/1.16f;
+    float jt=minv(mu*j,speed/(a.mobility(ra,t)+target.angular(t)));
+    impulse+=t*(-jt);
+    if(opt.detail.crumbs&&speed>1.f)a.wear+=jt*speed*wa*.018f*laws[ma.kind].wear;
+   }
+   a.kick(ra,impulse);
+   a.peak=maxv(a.peak,j*wa);
+   if(approach>2.2f&&time>=log.marks[a.owner].nextSound){
+    int type=ma.kind==3&&mb.kind==3?SPARK:speed>approach?SCRAPE:STRIKE;
+    event(a.owner,a.pose.p+ra,n,approach*.038f,type);log.marks[a.owner].nextSound=time+.04f;
+   }
+  }
+  target.react(fix*(-1),impulse*(-1));
+ }
+ void ground(Fragment& a){
+  V up={0,1,0};float depth=a.extent(up)+.004f-a.pose.p.y;if(depth<=0)return;
+  struct Floor {
+   float angular(V)const{return 0;}
+   void react(V,V){}
+  } floor;
+  resolve(a,up,depth,a.arm({0,-1,0}),{},0,palette[0].paint.surface,floor);
+  if(len(a.v)<.18f&&len(a.spin)*a.radius<.15f){a.spin=a.spin*.86f;a.v=a.v*.90f;}
+ }
+ void collide(Fragment& a,Fragment& b){
+  V delta=a.pose.p-b.pose.p;float radius=a.radius+b.radius;
+  if(dot(delta,delta)>=radius*radius)return;
+  float overlap=10;V normal={};
+  auto axis=[&](V d){
+   float r=dot(d,d);if(r<1.e-7f)return true;d=d*(1/root(r));
+   float s=dot(d,delta),o=a.extent(d)+b.extent(d)-ab(s);
+   if(o<=0)return false;
+   if(o<overlap){overlap=o;normal=s<0?d*(-1):d;}return true;
+  };
+  for(int i=0;i<3;i++)if(!axis(a.axis[i])||!axis(b.axis[i]))return;
+  for(V x:a.axis)for(V y:b.axis)if(!axis(cross(x,y)))return;
+  V ra=a.arm(normal*(-1)),rb=b.arm(normal);
+  // A common contact point limits artificial torque on glancing impacts.
+  V point=(a.pose.p+ra+b.pose.p+rb)*.5f;
+  ra=point-a.pose.p;rb=point-b.pose.p;
+  struct Other {
+   Fragment& b;V r;
+   float angular(V d)const{return b.mobility(r,d);}
+   void react(V fix,V j){
+    b.pose.p+=fix*(1/b.mass);b.kick(r,j);b.peak=maxv(b.peak,len(j)/b.mass);
+   }
+  } target{b,rb};
+  resolve(a,normal,overlap,ra,b.v+cross(b.spin,rb),1/b.mass,scene->surface[b.owner],target);
+ }
+ template<class Lattice,class Hull>
+ void touch(Fragment& a,Lattice& world,const Hull& box){
+  if(cells[box.i].retired)return;
+  V d=a.pose.p-box.c;
+  if(ab(d.x)>box.hi.x-box.c.x+a.radius||ab(d.y)>box.hi.y-box.c.y+a.radius||
+     ab(d.z)>box.hi.z-box.c.z+a.radius)return;
+  float best=10;V normal={};
+  auto axis=[&](V u){
+   float r=dot(u,u);if(r<1.e-7f)return true;
+   u=u*((dot(d,u)<0?-1.f:1.f)/root(r));
+   float depth=world.support(box,u)-dot(a.pose.p,u)+a.extent(u);
+   if(depth<=0)return false;
+   if(depth<best){best=depth;normal=u;}return true;
+  };
+  for(int j=0;j<3;j++)
+   if(!axis(cross(box.axis[(j+1)%3],box.axis[(j+2)%3]))||!axis(a.axis[j]))return;
+  for(V x:a.axis)for(V y:box.axis)if(!axis(cross(x,y)))return;
+  auto f=world.feature(box,normal);
+  struct Nodes {
+   Lattice& lattice;int id;decltype(f) contact;
+   float angular(V)const{return contact.inv;}
+   void react(V fix,V j){
+    lattice.correct(id,contact.mask,fix*contact.share);
+    auto& b=lattice.state[id];
+    for(int k=0;k<8;k++)if(contact.mask&(1<<k))b.v[k]+=j*(contact.share*b.inv[k]);
+   }
+  } target{world,box.i,f};
+  V before=a.v;
+  resolve(a,normal,best,a.arm(normal*(-1)),f.velocity,f.inv,scene->surface[box.i],target);
+  float load=len(a.v-before)*a.mass/scene->kg[box.i];observe(box.i,load,0);
+ }
+ void impulse(V center,V dir,float radius,float power,bool shot){
+  for(int k=0;k<used;k++){
+   auto& f=parts[k];if(f.dead)continue;
+   V d=f.pose.p-center;float p=power*maxv(0.f,1.f-len(d)/radius)*blockKg/scene->kg[f.owner];
+   V dv=(shot?dir*.8f+unit(d)*.38f:unit(d)+V{0,.32f,0})*p;
+   f.kick(f.arm(unit(d)*(-1)),dv*f.mass);f.peak=maxv(f.peak,len(dv));
+  }
+ }
+ template<class Lattice> bool advance(Lattice& world,float dt){
+  if(!live)return true;
+  int sub=1;float span=.01f;
+  for(int k=0;k<used;k++)if(!parts[k].dead){
+   auto& a=parts[k];span=maxv(span,2.01f*a.radius);
+   sub=maxv(sub,clamp(1+int(minv(7.f,len(a.v)*dt/(.65f*a.radius))),1,8));
+  }
+  float h=dt/sub;
+  for(int s=0;s<sub;s++){
+   for(int k=0;k<used;k++){
+    auto& a=parts[k];if(a.dead)continue;
+    a.age+=h;a.v.y-=opt.gravity*h;a.v=a.v*(1.f/(1+opt.drag*h));
+    a.v=a.v*minv(1.f,.8f*a.radius/maxv(1.e-8f,len(a.v)*h));
+    a.spin=a.spin*minv(1.f/(1+.08f*h),.7f/maxv(1.e-8f,len(a.spin)*h));
+    a.pose.p+=a.v*h;a.pose.q=deltaSpin(a.pose.q,a.spin,h);a.axes();
+    if(!(dot(a.pose.p,a.pose.p)<1.e10f))return false;
+   }
+   for(int iter=0;iter<opt.iterations;iter++){
+    memset(heads,255,sizeof(heads));
+    for(int k=0;k<used;k++){
+     auto& a=parts[k];if(a.dead)continue;
+     auto near=[&](float size,auto each){
+      int i=fl(a.pose.p.x/size),j=fl(a.pose.p.y/size),l=fl(a.pose.p.z/size);
+      for(int x=i-1;x<=i+1;x++)for(int y=j-1;y<=j+1;y++)for(int z=l-1;z<=l+1;z++)each(x,y,z);
+     };
+     near(span,[&](int x,int y,int z){
+      for(int j=heads[bucket(x,y,z)];j>=0;j=parts[j].next){
+       auto& b=parts[j];V p=b.pose.p;
+       if(fl(p.x/span)==x&&fl(p.y/span)==y&&fl(p.z/span)==z)collide(a,b);
+      }
+     });
+     int id=bucket(fl(a.pose.p.x/span),fl(a.pose.p.y/span),fl(a.pose.p.z/span));
+     a.next=heads[id];heads[id]=k;
+     if(world.used)near(world.span,[&](int x,int y,int z){
+      for(int j=world.head[bucket(x,y,z)];j>=0;j=world.hull[j].next){
+       auto& b=world.hull[j];if(b.x==x&&b.y==y&&b.z==z)touch(a,world,b);
+      }
+     });
+     ground(a);
+    }
+   }
+  }
+  int end=used;
+  for(int k=0;k<end;k++){
+   auto& a=parts[k];if(a.dead)continue;
+   float load=a.peak/(threshold(a.owner)*(.9f+.16f*a.level));a.peak=0;
+   if(opt.detail.fatigue)a.wear+=.1f*load*load;
+   if(!opt.detail.secondary||a.age<dt*.95f||a.level>=opt.detail.levels()||
+      (!opt.detail.crumbs&&a.level>=2)||(load<1.f&&a.wear<1))continue;
+   if(!room(7)){if(load>=1.f)blocked++;continue;}
+   if(a.wear>=1)wearBreaks++;
+   secondary++;
+   a.dead=true;split(a,load);event(a.owner,a.pose.p,{0,1,0},load*.34f,CRUSH);
+  }
+  // Keep the retired source pose at its mass centroid for inspection.
+  for(int i=0;i<scene->n;i++)if(cells[i].retired)cells[i].sum={};
+  for(int j=0;j<used;j++)if(!parts[j].dead){
+   auto& a=parts[j];cells[a.owner].sum+=a.pose.p*(a.mass/scene->kg[a.owner]);
+  }
+  for(int i=0;i<scene->n;i++)if(cells[i].retired)
+   for(V& p:world.shape[i].p)p=cells[i].sum;
+  return true;
+ }
+};

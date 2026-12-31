@@ -8,6 +8,7 @@ static void shot(const char* name){
  fclose(file);
 }
 static int smokeTest(){
+ app.audio.muteDevice=true;
  auto frame=[](){app.frame(1440,840,.016);if(glGetError()!=0){report("GL error");exit(2);} };
  auto click=[&](int x,int y){app.mouseX=x;app.mouseY=y;input.click=true;frame();};
  auto key=[&](int k){input.press[k]=true;frame();};
@@ -279,6 +280,61 @@ static int smokeTest(){
   }
  }
  printf("Nodes: 8 materials, mesh selection, beams, deformation and rewind PASS\n");
+ key(27);app.load(2);app.options.defaults();
+ click(1214,139);frame();
+ if(app.tab!=3)return 104;
+ click(1230,227);frame();
+ if(!app.options.nodes||app.options.quality!=1)return 105;
+ click(1320,217);enter("3");key(13);
+ click(1330,247);enter("7,5");key(13);
+ click(1330,280);enter("4096");key(13);
+ click(1374,490);frame();
+ auto& detail=app.options.detail;
+ if(detail.depth!=3||detail.minCM!=7.5f||detail.limit!=4096||detail.grid||!app.options.survey())return 106;
+ click(1137,141);click(1132,253);click(1355,310);enter("3");key(13);
+ if(app.options.quality!=0||detail.levels()!=3||!detail.scan)return 107;
+ click(1254,250);click(1215,141);frame();shot("fracture-settings");
+ if(!app.file.encode(app.scene,app.options))return 108;
+ if(getenv("SIMBOX_PACKAGE_EXAMPLES")){
+  const char* name="Bridge-Fracture.sbx";int i=0;do{app.file.path[i]=PathChar(name[i]);}while(name[i++]);
+  if(app.file.exists()||!app.file.write()||!app.file.read())return 109;
+ }
+ key(32);app.work();frame();shot("fracture-scan");
+ if(!app.sim.scanning||app.sim.cache.frames)return 110;
+ key(27);if(app.mode!=EDIT||app.sim.busy)return 111;
+ key(32);app.work();
+ while(app.mode==BAKE&&app.sim.scanning)app.work();
+ if(app.mode!=BAKE||app.sim.lattice.debris.hot==0)return 112;
+ frame();shot("fracture-final");
+ while(app.mode==BAKE)app.work();
+ if(app.mode!=PLAYBACK)return 113;
+ auto& d=app.sim.lattice.debris;
+ app.playing=false;app.speedIndex=3;app.showMass=false;
+ app.cam.yaw=.29f;app.cam.tilt=-.21f;app.cam.basis();
+ app.cam.p=V{0,6.1f,0}-app.cam.d*27.f;
+ app.t=.55;frame();shot("fracture-before");
+ if(d.track.visible||app.sim.cache.massAt(app.t,app.options.rate).struts)return 114;
+ app.t=1.02;frame();shot("fracture-impact");
+ int saved=d.track.visible;if(!saved||!d.log.count)return 115;
+ app.t=2.8;frame();shot("fracture-after");
+ app.t=.1;frame();if(d.track.visible)return 116;
+ app.t=1.02;frame();if(d.track.visible!=saved)return 117;
+ printf("Bridge: %d hot, %d refined, %d at 1.02 s, %d final, %d secondary splits, L%d, %d cues, %.1f MiB extra, %.2f sec PASS\n",
+  d.hot,d.refined,saved,d.live,d.secondary,d.deepest,d.log.count,d.track.bytes/1048576.,app.sim.elapsed);
+ fflush(stdout);
+ if(getenv("SIMBOX_CAPTURE_FRACTURE")){
+  FILE* pcm=fopen("fracture.pcm","wb");if(!pcm)return 118;
+  app.hidden=true;app.cam.p=V{0,6.6f,0}-app.cam.d*22.f;
+  for(int k=0;k<150;k++){
+   char name[64];formatText(name,"fracture-%03d",k);
+   app.t=(24+k)/60.;frame();shot(name);
+   for(int a=0;a<800;a+=400){
+    short samples[800];ImpactAudio::mix(samples,400,d.log,app.t+a/48000.,.5f,app.cam.p,app.cam.r);
+    if(fwrite(samples,2,800,pcm)!=800)return 119;
+   }
+  }
+  if(fclose(pcm))return 120;
+ }
  printf("Rendering, input, edit, cancel, playback, scrubbing, event tools: PASS\n");
  return 0;
 }

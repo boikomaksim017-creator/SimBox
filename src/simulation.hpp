@@ -123,7 +123,7 @@ struct Simulation {
  int owner[MAX_N],largest,linksLost;
  bool grounded[MAX_N],awake;
  MassFrame previous;
- bool fired[MAX_SHOTS],busy,trial,recheck;
+ bool fired[MAX_SHOTS],busy,trial,recheck,scanning;
  float damage[MAX_N];Particle body[MAX_N],tmp[MAX_N];
  Pose now[MAX_N],last[MAX_N],snap[MAX_N],released[MAX_N];
  double startTime,elapsed,estimate;int endTick;
@@ -160,7 +160,7 @@ struct Simulation {
   }
  }
  void detect(){compute.detect();}
- void stop(){compute.stop();busy=false;cache.clear();}
+ void stop(){compute.stop();busy=false;cache.clear();lattice.debris.track.clear();}
  bool fail(const char* msg){stop();error=msg;return false;}
  void hash(const Particle* b){
   memset(grid,255,BUCKETS*sizeof(int));
@@ -169,6 +169,7 @@ struct Simulation {
  }
  bool begin(const Scene& src,Options opts,bool test=false){
   stop();scene=src;opt=opts;n=scene.n;trial=test;error=nullptr;
+  if(!opt.detail.valid())return fail("Проверьте детализацию");
   if(opt.nodes&&(opt.device||opt.video))return fail("Для узлов выберите CPU и RAM или диск");
   if(opt.quality<0||opt.quality>2)return fail("Проверьте точность");
   if(n<=0||n>MAX_N||opt.hz<1||opt.hz>1000||opt.rate<1||opt.rate>opt.hz||
@@ -181,6 +182,11 @@ struct Simulation {
   if(test){budget.duration=1;budget.rate=minv(60,budget.rate);budget.disk=false;budget.video=false;budget.ramMB=128;}
   if(!compute.start(opt))return fail("Ошибка устройства. Выберите другой режим");
   if(!cache.init(budget,n,&compute))return fail("Не удалось создать кэш. Проверьте лимит");
+  scanning=opt.survey();startTime=seconds();elapsed=0;
+  endTick=trial?minv(45,opt.steps()):opt.steps();
+  return resetStage(false);
+ }
+ bool resetStage(bool retain){
   moving=tick=0;memset(fired,0,sizeof(fired));memset(damage,0,sizeof(damage));
   pieceCount=linksLost=0;awake=false;recheck=true;
   for(int i=0;i<n;i++){V p=scene.home[i];body[i]={};body[i].kg=scene.kg[i];
@@ -189,15 +195,18 @@ struct Simulation {
    body[i].x=p.x;body[i].y=p.y;body[i].z=p.z;now[i]={p,{0,0,0,1}};orient(body[i],now[i].q);}
   structure.build(scene,opt.strength);
   labelComponents();
-  if(opt.nodes)lattice.init(scene,opt,structure.count);
+  if(opt.nodes){
+   Options settings=opt;if(scanning){settings.quality=0;settings.iterations=1;}
+   lattice.init(scene,settings,structure.count,scanning,retain);
+  }
   else structure.preload.solve(structure.joints,structure.count,body,n,opt.gravity);
   for(int k=0;k<structure.count;k++){
    auto& f=structure.joints[k];f.measure(f.direction(),opt.strength);
    if(f.demand>1)awake=true;
   }
   previous=heaviest();
-  if(!cache.put(now,previous,opt.nodes?lattice.shape:nullptr))return fail("Ошибка записи кэша");
-  busy=true;elapsed=0;startTime=seconds();endTick=trial?minv(45,opt.steps()):opt.steps();
+  if(!scanning&&((opt.fine()&&!lattice.debris.save())||!cache.put(now,previous,opt.nodes?lattice.shape:nullptr)))return fail("Ошибка записи кэша");
+  busy=true;
   return true;
  }
  void dropGuide(int id){
@@ -263,6 +272,7 @@ struct Simulation {
  }
  void impact(const Event& e,V center){
   if(opt.nodes){
+   lattice.debris.impulse(center,e.dir,e.radius,e.power,e.projectile!=0);
    for(int i=0;i<n;i++)lattice.kick(i,center,e.dir,e.radius,e.power,e.projectile!=0,body[i]);
    return;
   }
@@ -311,10 +321,17 @@ struct Simulation {
    V p=e.p+e.dir*((t-e.delay)*e.speed);
    int hit=-1;float best=dt*e.speed;
    for(int i=0;i<n;++i){
+    if(opt.nodes&&lattice.debris.cells[i].retired)continue;
     V d=pos(body[i])-p;float u=dot(d,e.dir),s=.22f-dot(d,d)+u*u;
     if(s<0||u+root(s)<0)continue;
     float enter=maxv(0.f,u-root(s));
     if(enter<=best){best=enter;hit=i;}
+   }
+   if(opt.nodes)for(int j=0;j<lattice.debris.used;j++){
+    auto& a=lattice.debris.parts[j];if(a.dead)continue;
+    V d=a.pose.p-p;float u=dot(d,e.dir),s=a.radius*a.radius-dot(d,d)+u*u;
+    if(s<0||u+root(s)<0)continue;
+    float enter=maxv(0.f,u-root(s));if(enter<=best){best=enter;hit=a.owner;}
    }
    if(hit!=-1){e.power=e.mass*e.speed/blockKg;e.radius=clamp(1.05f+e.power*.055f,1.1f,4.2f);
     impact(e,p+e.dir*best);fired[k]=true;}
@@ -441,14 +458,19 @@ struct Simulation {
  }
  bool step(){
   int frequency=opt.hz*opt.sub;float dt=1.f/frequency;
-  bool save=!trial&&(tick+1)*opt.rate>=cache.frames*frequency;
+  bool save=!trial&&!scanning&&(tick+1)*opt.rate>=cache.frames*frequency;
   if(save)memcpy(last,now,n*sizeof(Pose));
   if(save&&opt.nodes)memcpy(lattice.previous,lattice.shape,n*sizeof(NodeShape));
   triggers(float(tick)/frequency,dt);
   if(opt.nodes){
    int before=structure.broken;
-   for(int s=0;s<opt.slices();s++)
+   int slices=lattice.options.slices();
+   for(int s=0;s<slices;s++){
     if(!lattice.advance(structure,compute.cpu,body,now))return fail("Нестабильный шаг. Увеличьте точность");
+    if(save&&opt.fine()&&s+1==maxv(1,(cache.frames*frequency-tick*opt.rate)*slices/opt.rate)){
+     if(!lattice.debris.save())return fail("Ошибка записи осколков. Проверьте диск");
+    }
+   }
    linksLost+=structure.broken-before;labelComponents();
   }else{
    if(recheck)supports();
@@ -467,10 +489,17 @@ struct Simulation {
    float f=float(cache.frames*frequency-tick*opt.rate)/opt.rate;
    for(int i=0;i<n;++i)snap[i]=blend(last[i],now[i],f);
    if(opt.nodes)for(int i=0;i<n;i++)lattice.snap[i]=interpolate(lattice.previous[i],lattice.shape[i],f);
+   if(opt.fine())for(int i=0;i<n;i++)if(lattice.debris.cells[i].retired){
+    bool visible=lattice.debris.cells[i].birth<=float(cache.frames)/opt.rate+1.e-6f;
+    if(visible&&!(lattice.snap[i].broken&NodeShape::rubble))lattice.snap[i]=lattice.shape[i];
+    if(!visible)lattice.snap[i]=lattice.previous[i];
+    snap[i].p=lattice.snap[i].center();
+   }
    if(!cache.put(snap,MassFrame::blendAt(previous,measured,f),opt.nodes?lattice.snap:nullptr))return fail("Ошибка записи. Проверьте место на диске");
   }
   previous=measured;
   ++tick;elapsed=seconds()-startTime;
+  if(tick>=endTick&&scanning){scanning=false;return resetStage(true);}
   if(tick>=endTick){if(!opt.video||trial)compute.stop();busy=false;
    if(trial){estimate=elapsed*opt.steps()/endTick;cache.clear();}
   }
