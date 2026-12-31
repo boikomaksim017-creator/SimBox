@@ -174,7 +174,7 @@ void main(){
   float az=(float(tile%40)+.5*(1.+x))*6.28318531/40.;
   float lat=((float(tile/40)+.5*(1.+y))/24.-.5)*3.14159265;
   p=vec3(cos(az)*cos(lat),sin(lat),sin(az)*cos(lat));
-  world=position+stone.x*p;normal=p;
+  world=position+stone.x*rot(p);normal=rot(p);
  }
  else if(rim){world=rimPoint(p);normal=n;}
  else if(shard){world=shardPoint(p);normal=n;}
@@ -184,6 +184,13 @@ void main(){
   vec3 side=k<3?cornerAt(n+a-b):cornerAt(n-a+b);
   vec3 faceNormal=k<3?cross(side-start,end-start):cross(end-start,side-start);
   normal=dot(faceNormal,faceNormal)>1.e-14?normalize(faceNormal):n;
+ }else if(detail.z>=2.){
+  // Collapse the two upper corners of each end face to its apex.
+  p.x*=.5*(1.-p.y);
+  if(abs(n.x)>.5)n=normalize(vec3(2.*n.x,1.,0.));
+  vec3 localPoint=p+vec3(0.,1./3.,0.);
+  if(detail.z>2.5){localPoint=localPoint.zyx;n=n.zyx;}
+  world=position+rot(localPoint*stone.x);normal=rot(n);
  }else {world=position+rot(p*stone.x);normal=rot(n);}
  localPos=p;
  vec3 light=normalize(vec3(-.59,1.,.8));
@@ -277,8 +284,8 @@ void main(){
  float lighting=shade()*min(1.,1.24*max(dot(n,sun),0.));
  float distanceToEye=length(eye.xyz-world);
  if(meta.w<0.){
-  vec2 uv=world.xz;
-  if(workspace.w>0.)uv=uv/.60-workspace.xy+.5;
+  vec2 uv=world.xz/workspace.z;
+  vec2 cells=world.xz/.60-workspace.xy+.5;
   vec2 scale=max(fwidth(uv),vec2(.0001));
   vec2 l=abs(fract(uv+.5)-.5)/scale;
   vec2 h=abs(fract(uv*.2+.5)-.5)*5./scale;
@@ -287,29 +294,55 @@ void main(){
   c+=vec3(.078*grid+.067*thick)*(1.-smoothstep(25.,65.,distanceToEye))*(1.-smoothstep(49.9,50.,max(abs(uv.x),abs(uv.y))));
   if(workspace.w>0.){
    vec2 axis=abs(world.xz)/max(fwidth(world.xz),vec2(.0001));
-   float rim=max(abs(uv.x),abs(uv.y));
+   float rim=max(abs(cells.x),abs(cells.y));
    c=mix(c,vec3(.30,.38,.45),.48*smoothstep(39.9,40.,rim));
    if(rim<40.){
-    c=mix(c,vec3(.22,.37,.45),.18*grid+.17*thick);
+    vec2 gap=abs(fract(cells+.5)-.5)/max(fwidth(cells),vec2(.0001));
+    float guides=1.-min(1.,min(gap.x,gap.y));
+    c=mix(c,vec3(.22,.37,.45),.30*guides);
+    c=mix(c,vec3(.88,.96,1.),(.21*grid+.12*thick)*(1.-smoothstep(.26,1.,max(scale.x,scale.y))));
     c=mix(c,vec3(1.,.29,.17),.68*max(0.,1.-axis.y*.65));
     c=mix(c,vec3(.10,.51,.84),.68*max(0.,1.-axis.x*.65));
    }
   }
   if(meta.w< -1.5){
    float a=clamp(grid*.38+thick*.3,0.,.65);
-   if(a<.03||max(abs(uv.x),abs(uv.y))>40.)discard;
+   if(a<.03||max(abs(cells.x),abs(cells.y))>40.)discard;
    color=vec4(.15,.43,.58,a);return;
   }
  }else if(meta.w>=8.){
   vec3 viewDir=normalize(eye.xyz-world);
-  float ring=abs(n.y),aa=max(.004,fwidth(ring)*.55);
-  vec3 coat=mix(vec3(.085,.096,.117),vec3(1.,.235,.035),smoothstep(.185-aa,.185+aa,ring));
-  coat=mix(coat,vec3(1.,.91,.73),1.-smoothstep(.075-aa,.075+aa,ring));
-  float rim=pow(1.-clamp(dot(viewDir,n),0.,1.),3.);
-  vec3 h=normalize(sun+viewDir);
-  c=coat*(.43+.64*lighting+.15*n.y)+vec3(.31,.43,.58)*rim;
-  c+=vec3(1.,.90,.69)*lighting*pow(max(0.,dot(n,h)),68.)*.84;
-  c*=mix(.70,1.,smoothstep(0.,meta.x,world.y));
+  // Object-space grain and sky/ground reflections stay stable on rewind.
+  int mat=int(meta.w)-9;
+  float aa=1.-smoothstep(.007,.062,length(fwidth(localPos)));
+  float grit=aa*(sbStoneHash(floor(localPos*97.))-.5);
+  float patches=sbTrace(localPos.y*4.2+localPos.x*2.+localPos.z*3.,3.);
+  vec3 coat=vec3(.26,.285,.32);
+  float gloss=.42,metal=.38;
+  if(mat==0){coat=vec3(.71,.675,.61)+.14*grit+.08*patches;gloss=.1;metal=0.;}
+  if(mat==1){coat=vec3(.67,.295,.176)+.12*grit+.08*patches;gloss=.09;metal=0.;}
+  if(mat==2){
+   float growth=length(localPos.xz+vec2(.65,.12))+.03*patches;
+   coat=vec3(.72,.445,.218)*(.91+.085*sin(85.*growth)+.05*grit);gloss=.29;metal=0.;
+  }
+  if(mat==3){coat=vec3(.55,.59,.65)+.035*grit;gloss=.76;metal=.87;}
+  if(mat==4){coat=vec3(.29,.64,.68);gloss=.98;metal=.23;}
+  if(mat==5){coat=vec3(.119,.13,.15)+.025*grit;gloss=.14;metal=0.;}
+  if(mat==6){coat=vec3(.51,.472,.435)+.25*grit+.15*patches;gloss=.13;metal=0.;}
+  if(mat==7){coat=vec3(.59,.805,.89)+.075*patches;gloss=.74;metal=.1;}
+  vec3 reflection=reflect(-viewDir,n);
+  float band=smoothstep(-.28,.19,reflection.y);
+  vec3 environment=mix(vec3(.32,.33,.365),vec3(.88,.93,1.)-.36*max(0.,reflection.y),band);
+  float rim=pow(1.-clamp(dot(viewDir,n),0.,1.),4.);
+  float spec=pow(max(0.,dot(n,normalize(sun+viewDir))),12.+195.*gloss*gloss);
+  c=coat*(.42+.59*lighting+.17*n.y)*(1.-.7*metal);
+  c+=environment*(metal*(.38+.43*band)+rim*(.12+gloss*.43));
+  c+=vec3(1.,.945,.851)*lighting*spec*gloss;
+  c*=mix(.60,1.,smoothstep(0.,1.4*meta.x,world.y));
+  if(meta.z>0.){
+   vec3 tint=meta.z==4.?vec3(1.,.19,.10):meta.z==1.?vec3(1.,.405,.035):vec3(.04,.9,.78);
+   color=vec4(mix(c,tint,.31+.69*rim),meta.z>=3.?.52+.48*rim:1.);return;
+  }
  }else{
   vec3 p=abs(localPos);
   float e=min(max(p.x,p.y),min(max(p.x,p.z),max(p.y,p.z)));
@@ -475,6 +508,7 @@ static void label(float x,float cy,const char*s,float size=15,u32 color=0xf2f5fa
 }
 struct Renderer {
  u32 sky,main,shadow,flat,vao,buffer,depth,fb,ui,vertices,font;
+ Instance balls[2*MAX_N+MAX_SHOTS];
  Instance all[maxLeaves+MAX_N+10002],rims[MAX_N];int rimCount,wedges;
  bool init(){
 #define LOAD(ret,name,...) if(!(gl##name=(decltype(gl##name))glAddress("gl"#name))){report("OpenGL 3.3 required: gl"#name);return false;}
@@ -594,12 +628,12 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
            const Flight* flights=nullptr,const Options* settings=nullptr,const Masonry* graph=nullptr){
   bool joined=hideGrid&&cells&&d&&graph;
   if(joined)stitch(*graph,cells,d->log,time,scene.n);
-  Instance balls[MAX_SHOTS];int shots=0;rimCount=wedges=0;
+  int shots=0,ghosts=0;rimCount=wedges=0;
   if(settings)for(int k=0;k<scene.count;k++){
-   const auto& e=scene.events[k];if(!e.projectile)continue;
+   auto e=scene.inWorld(scene.events[k]);if(!e.projectile)continue;
    if(flights&&(!flights[k].count||time<e.delay))continue;
-   V center=flights?flights[k].sample(time,*settings).p:launch(e).p;
-   balls[shots++]={{center,{0,0,0,1}},e.ballRadius(),1,0,8};
+   V center=flights?flights[k].sample(time,scene.inWorld(*settings)).p:launch(e).p;
+   balls[shots++]={{center,{0,0,0,1}},e.ballRadius(),1,0,float(8+e.material)};
   }
   int n=0;
   for(int i=0;i<scene.n;i++){
@@ -608,6 +642,10 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
     Cell c=gridCell(scene.home[i],scene.phase);
     if(edit->slice&&c.y>edit->level)continue;
     if(edit->selection.has(c))highlight=2.f;
+   }
+   if(scene.form[i]==SPHERE){
+    balls[shots++]={pose[i],.5f*blockSide,1,highlight,float(9+scene.surface[i].kind)};
+    continue;
    }
    float tone=scene.surface[i].kind+((scene.home[i].y>(scene.preset==2?9.6f:scene.preset==1?17.4f:50.f)||scene.home[i].y<.56f)?.5f:0.f);
    float shade=.94f+.12f*rnd(i*7547);
@@ -622,6 +660,7 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
      if(graph->link[i][side]>=0&&!(mask&(1<<side)))mask|=1<<(18+side);
     all[n].detail={d?d->log.crack(i,time):0.f,float(mask),hideGrid?1.f:0.f,rnd(87*i+19)};
     if(hideGrid){all[n].shade=1;all[n].mode=float(scene.surface[i].kind);if(!cells)all[n].half=.3f;}
+    if(scene.form[i]>=PRISM){all[n].detail.z=float(scene.form[i]);all[n].half=.5f*blockSide;}
     if(cells)for(int j=0;j<8;j++){
      V p=cells[i].p[j];
      if(joined){
@@ -688,7 +727,14 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
    for(int k=0;k<edit->amount;k++){
     if(!edit->action(scene,k)&&!edit->overflow)continue;
     V p=position(edit->plan[k],scene.phase);
-    all[n+1+pending++]={{p,{0,0,0,1}},.303f,1.f,(edit->tool==ERASE||edit->overflow)?4.f:3.f,float(edit->inks[k].surface.kind)};
+    Paint ink=edit->tool==ERASE&&!edit->overflow?scene.paint(edit->at(edit->plan[k])):edit->inks[k];
+    float highlight=(edit->tool==ERASE||edit->overflow)?4.f:3.f;
+    if(ink.form==SPHERE)balls[shots+ghosts++]={{p,{0,0,0,1}},.299f,1.f,highlight,float(9+ink.surface.kind)};
+    else{
+     if(ink.form>=PRISM)p.y-=blockSide/6;
+     all[n+1+pending++]={{p,{0,0,0,1}},.299f,1.f,highlight,float(ink.surface.kind)};
+     all[n+pending].detail.z=float(ink.form);
+    }
    }
   }
   glBindVertexArray(vao);glBindBuffer(0x8892,buffer);
@@ -714,7 +760,7 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
   glClearColor(.675f,.801f,.924f,1);glClear(0x4100);glDisable(0xb71);glUseProgram(sky);glDrawArrays(4,0,3);glEnable(0xb71);glUseProgram(main);
   glBindTexture(3553,depth);vec(main,"eye",cam.p,cam.xoff);vec(main,"forward",cam.d,0);
   vec(main,"rightAxis",cam.r,2.f*cam.focal*h/w);vec(main,"upAxis",cam.u,2.f*cam.focal);
-  V shift=lattice(scene.phase);vec(main,"workspace",{shift.x,shift.z,0},edit?1.f:0.f);
+  V shift=lattice(scene.phase);vec(main,"workspace",{shift.x,shift.z,scene.dims.grid/scene.dims.unit()},edit?1.f:0.f);
   glDrawArraysInstanced(4,0,36,n+1);drawDetails();
   if(d){
    int particles=effects(all+n+1,*d,time);
@@ -723,6 +769,11 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
     glBufferData(0x8892,sizeof(Instance)*particles,all+n+1,0x88e0);
     glDrawArraysInstanced(4,0,6,particles);glDepthMask(1);
    }
+  }
+  if(ghosts){
+   glEnable(0x0be2);glBlendFunc(0x0302,0x0303);
+   glBufferData(0x8892,sizeof(Instance)*ghosts,balls+shots,0x88e0);
+   glDrawArraysInstanced(4,0,40*24*6,ghosts);
   }
   if(pending){
    glEnable(0x0be2);glBlendFunc(0x0302,0x0303);

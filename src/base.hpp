@@ -148,8 +148,8 @@ struct Detail {
   int flags=adaptive|scan|secondary|fatigue|crumbs|dust|grid|sound;
   return flags==0||flags==1;
  }
- int levels()const{
-  int n=0;while(n<depth&&(crumbs||n<2)&&60.f/(2<<n)>=minCM)n++;return n;
+ int levels(float scale=1)const{
+  int n=0;while(n<depth&&(crumbs||n<2)&&60.f*scale/(2<<n)>=minCM)n++;return n;
  }
 };
 static_assert(sizeof(Detail)==44);
@@ -158,7 +158,9 @@ struct Options{
  float gravity,drag,friction,restitution,strength;
  bool disk,video;int videoMB;
  bool nodes;int quality;Detail detail;
- bool fine()const{return nodes&&detail.levels()>0;}
+ float unitScale=1; // metres per solver unit, supplied by the active scene
+ int levels()const{return detail.levels(unitScale);}
+ bool fine()const{return nodes&&levels()>0;}
  bool survey()const{return fine()&&detail.adaptive&&detail.scan;}
  int minHz()const{return nodes&&!quality?180:120<<quality;}
  int passes()const{return nodes&&!quality?3:2<<quality;}
@@ -169,9 +171,28 @@ struct Options{
  u64 bytes(int n)const{return u64(n)*frames()*(sizeof(Pose)+(nodes?sizeof(NodeShape):0));}
 };
 constexpr float defaultDiameter=.36f;
+// Reference densities in kg/m³. Legacy block masses are deliberately
+// independent, so opening an existing experiment never changes its load.
+constexpr float densities[]={2400,1800,650,7850,2500,1100,2700,917};
+enum BodyForm {BLOCK,SPHERE,PRISM,PRISM_X};
+inline const char* formTitle(int shape){
+ return shape==BLOCK?"Куб":shape==SPHERE?"Шар":shape==PRISM?"Призма Z":"Призма X";
+}
+inline float volume(int shape,float size){
+ return size*size*size*(shape==BLOCK?1.f:shape==SPHERE?.5235987756f:.5f);
+}
 struct Event {
  V p,dir;float power,radius,delay,mass,speed;int projectile;
  float diameter;
+ int material; // 0 manual, otherwise 1 + palette index
+ float massKg()const{
+  return material>0&&material<=8?volume(SPHERE,2*ballRadius())*densities[material-1]:mass;
+ }
+ float density()const{return massKg()/volume(SPHERE,2*ballRadius());}
+ bool validBall()const{
+  return material>=0&&material<=8&&(material||(mass>=1&&mass<=100))&&(!diameter||(diameter>=.05f&&diameter<=3))&&speed>=5&&speed<=300&&
+   ballRadius()>=.025f&&ballRadius()<=1.5f&&delay>=0&&delay<=5&&ab(len(dir)-1)<.001f;
+ }
  float ballRadius()const{return (diameter>0?diameter:defaultDiameter)*.5f;}
 };
 // Per-block properties are copied when a brush touches the map. A preset
@@ -182,7 +203,7 @@ struct Surface {
 };
 struct Paint {
  Surface surface;
- float kg;
+ float kg;int form;
 };
 constexpr int materialCount=8;
 struct Material {const char* title;u32 rgb;Paint paint;};
@@ -198,16 +219,34 @@ constexpr Material palette[materialCount]={
 };
 inline bool samePaint(Paint a,Paint b){
  Surface x=a.surface,y=b.surface;
- return a.kg==b.kg&&x.kind==y.kind&&x.bond==y.bond&&x.hardness==y.hardness&&x.friction==y.friction&&x.restitution==y.restitution;
+ return a.form==b.form&&a.kg==b.kg&&x.kind==y.kind&&x.bond==y.bond&&x.hardness==y.hardness&&x.friction==y.friction&&x.restitution==y.restitution;
 }
+struct Dimensions {
+ float edge=blockSide,grid=1.f;
+ float unit()const{return edge/blockSide;}
+ float spacing()const{return pitch*unit();}
+ bool valid()const{return edge>=.10f&&edge<=2.f&&grid>=.05f&&grid<=10.f;}
+};
 struct Scene {
+ Dimensions dims;
+ int form[MAX_N];
+ bool freeForms()const{for(int i=0;i<n;i++)if(form[i])return true;return false;}
+ V center(int i)const{return home[i]-V{0,form[i]>=PRISM?blockSide/6:0,0};}
+ float density(int i)const{return kg[i]/volume(form[i],dims.edge);}
+ Event inWorld(Event e)const{
+  float u=dims.unit();
+  if(e.projectile){e.mass=e.massKg();e.diameter=2*e.ballRadius()/u;e.speed/=u;}
+  else{e.power/=u;e.radius/=u;}
+  return e;
+ }
+ Options inWorld(Options o)const{o.unitScale=dims.unit();o.gravity/=o.unitScale;return o;}
  int preset,n,count,phase; V home[MAX_N];float kg[MAX_N];Surface surface[MAX_N];Event events[MAX_SHOTS];
- Paint paint(int i)const{return {surface[i],kg[i]};}
- void set(int i,Paint m){surface[i]=m.surface;kg[i]=m.kg;}
+ Paint paint(int i)const{return {surface[i],kg[i],form[i]};}
+ void set(int i,Paint m){form[i]=m.form;surface[i]=m.surface;kg[i]=m.kg;}
  void add(float x,float y,float z,float mass=blockKg){if(n==MAX_N)return;set(n,palette[0].paint);kg[n]=mass;home[n++]={x*pitch,(y+.5f)*pitch,z*pitch};}
  void erase(int i){--n;home[i]=home[n];set(i,paint(n));}
  void make(int type){
-  n=count=0;preset=type;phase=type==2?1:type==0?2:0;
+  dims={};n=count=0;preset=type;phase=type==2?1:type==0?2:0;
   if(type==3)return;
   if(type==0){
    for(int x=0;x<25;++x)for(int y=0;y<10;++y)for(int z=0;z<2;++z)add(x-12,y,z-.5f);

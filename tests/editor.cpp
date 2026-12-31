@@ -71,24 +71,24 @@ m.turns=1;
  assert(file.read());file.data.blocks[1].paint.kg=300;assert(!file.verify(file.size()));
  assert(file.read());file.data.blocks[1].paint.surface.kind=100;
  file.data.checksum=file.checksum();assert(!file.verify(file.size()));
- // Exercise all three previous disk layouts including a shot and a C4.
+ // Exercise all four previous disk layouts including a shot and a C4.
  assert(file.read());s.events[s.count++]={{2,2,7},{0,0,-1},0,5,.25f,18,44,1,.84f};
  assert(file.encode(s,opt)&&file.write()&&file.read());file.unpack(loaded,playback);
  assert(loaded.events[1].diameter==.84f);
  file.data.events[1].diameter=0;file.data.checksum=file.checksum();assert(!file.verify(file.size()));
- for(int version=1;version<=3;version++){
+ for(int version=1;version<=4;version++){
   assert(file.encode(s,opt));
-  u32 at=version==1?68:version==2?76:120,delta=120-at+4*MAX_SHOTS;
-  auto* raw=(byte*)&file.data;u32 bytes=file.size()-delta;
-  for(int k=0;k<MAX_SHOTS;k++)for(int j=0;j<48;j++)raw[at+48*k+j]=raw[120+52*k+j];
-  for(u32 i=at+48*MAX_SHOTS;i<bytes;i++)raw[i]=raw[i+delta];
+  u32 at=version==1?68:version==2?76:120,stride=version<4?48:52;
+  auto* raw=(byte*)&file.data;u32 start=at+stride*MAX_SHOTS,bytes=start+36*s.n;
+  for(int k=0;k<MAX_SHOTS;k++)for(int j=0;j<int(stride);j++)raw[at+stride*k+j]=raw[128+56*k+j];
+  for(int i=0;i<s.n;i++)for(int j=0;j<36;j++)raw[start+36*i+j]=raw[128+56*MAX_SHOTS+40*i+j];
   file.data.version=version;file.data.checksum=2166136261u;
   for(u32 i=12;i<bytes;i++)file.data.checksum=(file.data.checksum^raw[i])*16777619u;
   FILE* out=fopen("SimBox-Map-99.sbx","wb");assert(out&&fwrite(raw,1,bytes,out)==bytes);assert(!fclose(out));
   assert(file.read());file.unpack(loaded,playback);
   assert(playback.nodes==(version>1)&&playback.quality==(version==1?1:2)&&playback.gravity==3.7f);
-  assert(playback.detail.depth==(version==3?4:0)&&loaded.n==s.n&&loaded.events[0].delay==.75f);
-  assert(loaded.events[1].diameter==defaultDiameter&&loaded.events[1].speed==44);
+  assert(playback.detail.depth==(version>=3?4:0)&&loaded.n==s.n&&loaded.events[0].delay==.75f);
+  assert(loaded.events[1].diameter==(version==4?.84f:defaultDiameter)&&loaded.events[1].speed==44);
   for(int i=0;i<s.n;i++)assert(samePaint(loaded.paint(i),s.paint(i)));
  }
  remove("SimBox-Map-99.sbx");

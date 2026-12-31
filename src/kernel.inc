@@ -24,7 +24,7 @@ typedef struct {
  float x,y,z,vx,vy,vz,hit;
  int live,part,pinned;
  Axis axis[3],omega;
- int struck;
+ int struck,form;
  float strike,kg,mu,bounce;
 } Particle;
 #define BUCKETS 16384
@@ -78,6 +78,95 @@ FUNC Axis feature3(const Axis* axes,Axis direction,Axis target){
  }
  return r;
 }
+// Free solids use the same local coordinates as the renderer and projectile
+// sweep. The origin of a triangular prism is its centroid, 1/3 above base.
+FUNC Axis prismAxis(const Particle* a,int k){return a->axis[a->form==3?2-k:k];}
+FUNC Axis prismVertex(const Particle* a,int k){
+ float x=k==0?-.296f:k==1?.296f:0.f,y=k==2?.394666667f:-.197333333f;
+ return plus3(mul3(prismAxis(a,0),x),mul3(prismAxis(a,1),y));
+}
+FUNC float reach(const Particle* a,Axis dir){
+ if(!a->form)return extent3(a->axis,dir);
+ if(a->form==1)return .296f;
+ float m=-1.f;
+ for(int k=0;k<3;k++){float q=product(prismVertex(a,k),dir);if(q>m)m=q;}
+ return m+.296f*mag1(product(dir,prismAxis(a,2)));
+}
+FUNC Axis supportPoint(const Particle* a,Axis dir,Axis target){
+ if(!a->form)return feature3(a->axis,dir,target);
+ if(a->form==1)return mul3(dir,.296f);
+ Axis z=prismAxis(a,2),sum=ax(0,0,0);
+ float dz=product(dir,z),count=0.f,best=reach(a,dir)-.296f*mag1(dz);
+ for(int k=0;k<3;k++){
+  Axis v=prismVertex(a,k);
+  if(product(v,dir)>=best-.0001f){sum=plus3(sum,v);count+=1.f;}
+ }
+ float tz=product(target,z);
+ return plus3(mul3(sum,1.f/count),mul3(z,mag1(dz)<.0001f?(tz<-.296f?-.296f:lesser(tz,.296f)):(dz>0?.296f:-.296f)));
+}
+FUNC Axis shapeAxis(const Particle* a,int k,int edge){
+ if(!a->form)return a->axis[k];
+ if(k<2)return prismAxis(a,k==0?(edge?0:1):2);
+ float sign=k==2?1.f:-1.f;
+ return plus3(mul3(prismAxis(a,0),sign*(edge?1.f:2.f)),mul3(prismAxis(a,1),edge?2.f:1.f));
+}
+FUNC Axis closestSolid(const Particle* a,Axis p){
+ if(!a->form)return feature3(a->axis,ax(0,0,0),p);
+ Axis z=prismAxis(a,2);float t=product(z,p);
+ Axis d=minus3(p,mul3(z,t)),best=d;
+ if(product(d,prismAxis(a,1))<-.197333333f ||
+    2.f*mag1(product(d,prismAxis(a,0)))+product(d,prismAxis(a,1))>.394666667f){
+  float value=100.f;
+  for(int j=0;j<3;j++){
+   Axis v=prismVertex(a,j),u=minus3(prismVertex(a,(j+1)%3),v);
+   float f=product(minus3(d,v),u)/product(u,u);
+   Axis q=plus3(v,mul3(u,f<0.f?0.f:lesser(1.f,f))),delta=minus3(d,q);
+   if(product(delta,delta)<value){value=product(delta,delta);best=q;}
+  }
+ }
+ return plus3(best,mul3(z,t<-.296f?-.296f:lesser(t,.296f)));
+}
+FUNC int solidContact(const Particle* a,const Particle* b,Axis d,Axis* normal,float* depth,float skin){
+ if(!a->form&&!b->form)return separating3(a->axis,b->axis,d,normal,depth,skin);
+ if(a->form==1||b->form==1){
+  Axis delta=d;
+  if(b->form!=1)delta=minus3(d,closestSolid(b,d));
+  if(a->form!=1)delta=plus3(d,closestSolid(a,mul3(d,-1.f)));
+  float r=a->form==b->form?.592f:.296f,sq=product(delta,delta);
+  if(sq>=(r+skin)*(r+skin))return 0;
+  if(sq>1.e-12f){*normal=mul3(delta,invlen(sq));*depth=r-(float)sqrt(sq);return 1;}
+  if(a->form==b->form){*normal=ax(0,1,0);*depth=r;return 1;}
+ }
+ // Facet normals and edge cross-products. Test both translation signs
+ // separately because a triangle is not centrally symmetric.
+ int na=a->form==1?0:a->form?4:3,nb=b->form==1?0:b->form?4:3;
+ *depth=2.f;
+ for(int k=0;k<na+nb+na*nb;k++){
+  int pair=k-na-nb;
+  Axis v=k<na?shapeAxis(a,k,0):k<na+nb?shapeAxis(b,k-na,0):
+   cross3(shapeAxis(a,pair/nb,1),shapeAxis(b,pair%nb,1));
+  float sq=product(v,v);if(sq<1.e-7f)continue;
+  v=mul3(v,invlen(sq));
+  for(int sign=0;sign<2;sign++){
+   Axis opposite=mul3(v,-1.f);
+   float h=reach(a,opposite)+reach(b,v)-product(v,d);
+   if(h<=-skin)return 0;
+   if(h<*depth-.000001f){*depth=h;*normal=v;}
+   v=opposite;
+  }
+ }
+ return 1;
+}
+// Inverse principal inertia times mass, transformed to world coordinates.
+FUNC Axis inverseTurn(const Particle* a,Axis v){
+ if(a->form<2)return mul3(v,a->form?28.5336f:17.12f);
+ Axis x=prismAxis(a,0),y=prismAxis(a,1),z=prismAxis(a,2);
+ return mul3(plus3(plus3(mul3(x,7.2f*product(v,x)),mul3(y,8.f*product(v,y))),
+  mul3(z,(72.f/7.f)*product(v,z))),1.f/(.592f*.592f));
+}
+FUNC float spinMass(const Particle* a,Axis v){
+ return a->form?product(v,inverseTurn(a,v)):17.12f*product(v,v);
+}
 FUNC void contact(int i,MEM const Particle* state,MEM Particle* out,MEM const int* grid,
                   float bounce,float friction,float dt){
  Particle a=state[i];
@@ -86,7 +175,6 @@ FUNC void contact(int i,MEM const Particle* state,MEM Particle* out,MEM const in
  if(a.pinned){out[i]=a;return;}
  int ix=cellcoord(a.x),iy=cellcoord(a.y),iz=cellcoord(a.z);
  Axis dp=ax(0,0,0),dv=dp,dw=dp,v=ax(a.vx,a.vy,a.vz);
- const float inertiaInv=17.12f; // Cube mass divided by I_cm, 6 / side^2.
  int touches=0;
  for(int x=ix-1;x<=ix+1;x++)for(int y=iy-1;y<=iy+1;y++)for(int z=iz-1;z<=iz+1;z++){
   for(int j=grid[bucket(x,y,z)];j!=-1;j=grid[BUCKETS+j]){
@@ -96,11 +184,13 @@ FUNC void contact(int i,MEM const Particle* state,MEM Particle* out,MEM const in
    if(product(d,d)>1.052f)continue;
    if(cellcoord(b.x)!=x||cellcoord(b.y)!=y||cellcoord(b.z)!=z)continue;
    Axis n;float depth;
-   if(!overlap3(a.axis,b.axis,d,&n,&depth))continue;
+   if(!solidContact(&a,&b,d,&n,&depth,0.f))continue;
    float share=!b.pinned?b.kg/(a.kg+b.kg):1.f;
    dp=plus3(dp,mul3(n,.75f*share*depth));
-   Axis ra=feature3(a.axis,mul3(n,-1),mul3(d,-.5f));
-   Axis rb=feature3(b.axis,n,mul3(d,.5f));
+   Axis ra=supportPoint(&a,mul3(n,-1),mul3(d,-.5f));
+   Axis rb=supportPoint(&b,n,mul3(d,.5f));
+   if(a.form==1)rb=plus3(ra,d);
+   else if(b.form==1)ra=minus3(rb,d);
    // Use one point on both bodies to keep angular impulses consistent.
    ra=mul3(plus3(ra,minus3(rb,d)),.5f);rb=plus3(ra,d);
    Axis va=plus3(v,cross3(a.omega,ra));
@@ -108,9 +198,9 @@ FUNC void contact(int i,MEM const Particle* state,MEM Particle* out,MEM const in
    Axis rel=minus3(va,vb);float vn=product(rel,n);
    if(vn<0){
     Axis ar=cross3(ra,n),br=cross3(rb,n);
-    float effective=1.f+inertiaInv*product(ar,ar);
+    float effective=1.f+spinMass(&a,ar);
     // jn is impulse divided by the receiving block mass.
-    if(!b.pinned)effective+=(a.kg/b.kg)*(1.f+inertiaInv*product(br,br));
+    if(!b.pinned)effective+=(a.kg/b.kg)*(1.f+spinMass(&b,br));
     // Global controls scale the per-material coefficients. The symmetric
     // pair rule gives identical impulses in both Jacobi work items.
     float pairBounce=lesser(1.f,bounce*((a.bounce+b.bounce)/.48f));
@@ -119,7 +209,7 @@ FUNC void contact(int i,MEM const Particle* state,MEM Particle* out,MEM const in
     Axis tangent=minus3(rel,mul3(n,vn));
     float jt=lesser(.24f*share,pairFriction*jn*invlen(product(tangent,tangent)+1.e-10f));
     Axis impulse=minus3(mul3(n,jn),mul3(tangent,jt));
-    dv=plus3(dv,impulse);dw=plus3(dw,mul3(cross3(ra,impulse),inertiaInv));
+    dv=plus3(dv,impulse);dw=plus3(dw,inverseTurn(&a,cross3(ra,impulse)));
     if(-vn>a.hit)a.hit=-vn;
     if(jn>a.strike){a.struck=j;a.strike=jn;}
    }
@@ -131,20 +221,20 @@ FUNC void contact(int i,MEM const Particle* state,MEM Particle* out,MEM const in
  v=plus3(v,mul3(dv,relax));a.omega=plus3(a.omega,mul3(dw,relax));
  // A tilted block touches the ground with a corner or an edge.
  Axis up=ax(0,1,0);
- float h=extent3(a.axis,up)+.004f;
+ float h=reach(&a,ax(0,-1,0))+.004f;
  if(a.y<h+.0005f){
   a.y=h;
   bounce=lesser(1.f,bounce*(a.bounce/.24f));friction*=a.mu/.58f;
-  Axis r=feature3(a.axis,ax(0,-1,0),ax(0,0,0));
+  Axis r=supportPoint(&a,ax(0,-1,0),ax(0,0,0));
   Axis pointVelocity=plus3(v,cross3(a.omega,r));
   if(pointVelocity.y<0){
    float closing=-pointVelocity.y;
-   float amount=closing*(1.f+(closing>.9f?bounce:0.f))/(1.f+inertiaInv*(r.x*r.x+r.z*r.z));
+   float amount=closing*(1.f+(closing>.9f?bounce:0.f))/(1.f+spinMass(&a,cross3(r,up)));
    Axis slide=ax(pointVelocity.x,0,pointVelocity.z);
    float drag=lesser(.27f,amount*friction*invlen(product(slide,slide)+1.e-10f));
    Axis impulse=minus3(mul3(up,amount),mul3(slide,drag));
    v=plus3(v,impulse);
-   a.omega=plus3(a.omega,mul3(cross3(r,impulse),inertiaInv));
+   a.omega=plus3(a.omega,inverseTurn(&a,cross3(r,impulse)));
    if(closing>a.hit)a.hit=closing;
   }
   a.omega=mul3(a.omega,1.f/(1.f+dt*friction*9.f));

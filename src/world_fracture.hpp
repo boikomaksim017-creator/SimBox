@@ -187,7 +187,7 @@ struct ShardWorld {
   int limit=settings.detail.limit;
   reserve=minv(sites,limit/16);
   quota=maxv(8,limit/maxv(sites,1));
-  if(settings.detail.adaptive)quota=maxv(quota,8+7*maxv(0,settings.detail.levels()-1));
+  if(settings.detail.adaptive)quota=maxv(quota,8+7*maxv(0,settings.levels()-1));
  }
  // Poses are cached at the chosen recording rate. Birth/death steps
  // are exact, even for chips that split again before the next snapshot.
@@ -297,7 +297,7 @@ struct ShardWorld {
   // A damage score is used only to choose resolution, never as a force.
   if(opt.detail.adaptive){
    int group=start;
-   while(parts[group].level<opt.detail.levels()&&room(7)&&canRefine(parent.owner,7)){
+   while(parts[group].level<opt.levels()&&room(7)&&canRefine(parent.owner,7)){
     int best=group;float score=0;
     for(int k=group;k<group+8;k++){
      float s=parts[k].residual*(.85f+.15f*rnd(k*117+29));
@@ -310,7 +310,7 @@ struct ShardWorld {
   }
   // Spread the remainder breadth-first, skipping the priority path.
   for(int a=start;a<used;a++){
-   auto& f=parts[a];if(f.dead||f.level>=opt.detail.levels())continue;
+   auto& f=parts[a];if(f.dead||f.level>=opt.levels())continue;
    if(opt.detail.adaptive&&f.residual<1.05f+.48f*rnd(a*117+29))continue;
    if(!room(7)){blocked++;break;}
    if(!canRefine(f.owner,7))break;
@@ -343,7 +343,7 @@ struct ShardWorld {
  // A glancing scrape may release one corner before the whole fragment
  // fails. Allocate two new IDs: seeking backwards restores the old surface.
  void spall(Fragment& a){
-  int delta=minv(2,opt.detail.levels()-a.level);
+  int delta=minv(2,opt.levels()-a.level);
   if(delta<=0||!room(1)||!canRefine(a.owner,1))return;
   cells[a.owner].leaves++;
   float scale=1.f/(1<<delta),fraction=scale*scale*scale;
@@ -528,7 +528,7 @@ struct ShardWorld {
    float load=a.peak/(threshold(a.owner)*(.9f+.16f*a.level));
    float release=minv(1.f,a.peak*.12f*laws[scene->surface[a.owner].kind].roughness);a.peak=0;
    if(opt.detail.fatigue)a.wear+=.1f*load*load;
-   if(!opt.detail.secondary||a.age<dt*.95f||a.level>=opt.detail.levels())continue;
+   if(!opt.detail.secondary||a.age<dt*.95f||a.level>=opt.levels())continue;
    if(load<1.f&&a.wear<1){
     if(opt.detail.crumbs&&a.slideWork>.11f&&!a.cornerBit){
      if(room(1))spall(a);else {blocked++;a.slideWork=0;}

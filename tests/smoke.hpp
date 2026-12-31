@@ -517,6 +517,55 @@ static int smokeTest(){
   }
   if(fclose(pcm))return 153;
  }
+ key(27);app.load(0);app.options.defaults();key('B');click(290,28);
+ app.map.radius=0;app.map.height=1;app.map.onSurface=false;app.changeTool(BRUSH);
+ click(1335,180);click(1215,98);
+ if(app.map.brush.form!=SPHERE||app.map.brush.surface.kind!=3)return 154;
+ click(1200,312);click(1350,348);enter("2700");key(13);
+ if(!app.meter.densityInput||ab(app.map.brush.kg/volume(SPHERE,blockSide)-2700)>.01f)return 155;
+ click(660,403);if(app.scene.n!=1||app.scene.form[0]!=SPHERE)return 156;
+ float originalKg=app.scene.kg[0];
+ click(494,141);click(820,236);enter("0,5");key(13);
+ click(820,275);enter("0.25");key(13);
+ frame();shot("dimensions");click(800,442);
+ if(app.scene.dims.edge!=.5f||app.scene.dims.grid!=.25f||ab(app.scene.density(0)-2700)>.01f)return 157;
+ key('Z');if(app.scene.dims.edge!=blockSide||app.scene.kg[0]!=originalKg)return 158;
+ key('Y');if(app.scene.dims.edge!=.5f)return 159;
+ auto& lab=app.scene;lab.make(3);lab.phase=1;lab.dims={.5f,1};
+ for(int k=0;k<8;k++)for(int j=0;j<3;j++){
+  int i=lab.n;lab.add(k-3.5f,j==1?1:0,j==2?1:0);
+  lab.set(i,palette[k].paint);lab.form[i]=j;
+  lab.kg[i]=densities[k]*volume(j,lab.dims.edge);
+ }
+ app.options.duration=3;
+ app.map.reset(lab);app.mapChanged();app.setMaterial(3);
+ app.cam.yaw=.33f;app.cam.tilt=-.33f;app.cam.basis();app.cam.p=V{0,.5f,.3f}-app.cam.d*5.7f;
+ float screenX=1440*(.5f+app.cam.xoff*.5f);
+ Point at=app.cam.project(lab.center(10),1440,840);
+ app.mouseX=at.x;app.mouseY=at.y;key('I');frame();shot("material-lab");
+ key('L');click(460,430);click(880,435);frame();shot("measurement");
+ if(app.meter.points!=2||len(app.meter.b-app.meter.a)<1||lab.n!=24)return 160;
+ key(27);key('I');if(!app.building||app.meter.ruler||app.meter.info)return 161;
+ key(27);key('3');
+ for(int k=0;k<4;k++)click(1380,238);
+ click(1350,364);enter("0.2");key(13);
+ click(1350,322);enter("40");key(13);
+ if(app.brush.material!=4||ab(app.brush.massKg()-32.882f)>.001f)return 162;
+ click(int(screenX),420);
+ if(lab.count!=1||lab.events[0].material!=4)return 163;
+ lab.events[0]={{.3f,.9f,2.4f},{0,0,-1},0,0,.4f,30,40,1,.4f,4};
+ app.cam.p=V{0,.5f,.3f}-app.cam.d*7;
+ frame();shot("steel-ball");
+ if(!app.file.encode(lab,app.options))return 164;
+ if(getenv("SIMBOX_PACKAGE_EXAMPLES")){
+  const char* name="Material-Lab.sbx";int i=0;do{app.file.path[i]=PathChar(name[i]);}while(name[i++]);
+  if(app.file.exists()||!app.file.write()||!app.file.read())return 165;
+ }
+ app.file.unpack(lab,app.options);
+ key(32);while(app.mode==BAKE)app.work();
+ if(app.mode!=PLAYBACK||app.sim.flights[0].first<0)return 166;
+ app.playing=false;app.t=.41;frame();shot("materials-replay");
+ printf("Materials: density input, metric resize/undo, ruler, steel shot, mixed shape bake PASS\n");
  printf("Rendering, input, edit, cancel, playback, scrubbing, event tools: PASS\n");
  return 0;
 }

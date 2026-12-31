@@ -3,7 +3,7 @@ from PIL import ImageFont
 from pathlib import Path
 import sys
 font=ImageFont.truetype(sys.argv[1] if len(sys.argv)>1 else '/usr/share/fonts/truetype/open-sans/OpenSans-Semibold.ttf',32)
-codes=list(range(32,127))+list(range(1040,1104))+[1025,1105,215,176,8470,183,8212,8592,8594,178,8595,8593,8722,10216,10217]
+codes=list(range(32,127))+list(range(1040,1104))+[1025,1105,215,176,8470,183,8212,8592,8594,178,8595,8593,8722,10216,10217,179]
 data=[]
 for i,c in enumerate(codes):
  m,(x,y)=font.getmask2(chr(c),mode="L",anchor="ls")

@@ -168,7 +168,9 @@ struct MapEditor {
    for(int i=0;i<copied;i++){
     Cell p=clipboard[i].offset;
     for(int r=0;r<turns;r++)p={-p.z,p.y,p.x};
-    add({b.x+p.x,b.y+p.y,b.z+p.z},clipboard[i].ink);
+    Paint ink=clipboard[i].ink;
+    if((turns&1)&&ink.form>=PRISM)ink.form=ink.form==PRISM?PRISM_X:PRISM;
+    add({b.x+p.x,b.y+p.y,b.z+p.z},ink);
    }
   }else if(tool==BOX||tool==FRAME)rectangle(a,b,s.phase);
   else if(tool==FILL)fill(s,b);
@@ -211,7 +213,7 @@ struct MapEditor {
   bool changed=false;
   for(int i=s.n-1;i>=0;i--)if(selection.has(gridCell(s.home[i],s.phase))){
    Paint ink=brush;
-   if(bondOnly){ink=s.paint(i);ink.surface.bond=brush.surface.bond;}
+   if(bondOnly){if(s.form[i])continue;ink=s.paint(i);ink.surface.bond=brush.surface.bond;}
    if(!remove&&samePaint(s.paint(i),ink))continue;
    if(!changed)history.mark(s);
    if(remove)erase(s,i);else s.set(i,ink);

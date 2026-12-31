@@ -108,6 +108,29 @@ struct BallSweep {
    for(int k=1;k<=4;k<<=1)if(!(j&k))edge(p[j],p[j^k]);
   }
  }
+ void solid(V center,Q q,int form){
+  constexpr float b=blockSide*.5f;
+  if(!form){box(center,q,{b,b,b});return;}
+  if(!near(center,.52f))return;
+  if(form==SPHERE){
+   float r=radius;radius+=b;
+   float t=crossing(origin-center,travel);radius=r;
+   if(t<=1)accept(t,center+unit(origin+travel*t-center)*b);
+   return;
+  }
+  V p[6];
+  for(int k=0;k<6;k++){
+   float x=k%3==2?0:k%3==1?b:-b,y=k%3==2?4*b/3:-2*b/3,z=k>=3?b:-b;
+   p[k]=center+rotate(q,form==PRISM?V{x,y,z}:V{z,y,x});
+   accept(crossing(origin-p[k],travel),p[k]);
+  }
+  triangle(p[0],p[1],p[2],center);triangle(p[3],p[4],p[5],center);
+  for(int i=0;i<3;i++){
+   int j=(i+1)%3;
+   triangle(p[i],p[j],p[j+3],center);triangle(p[i],p[j+3],p[i+3],center);
+   edge(p[i],p[i+3]);edge(p[i],p[j]);edge(p[i+3],p[j+3]);
+  }
+ }
  void box(V center,Q q,V half){
   if(!near(center,len(half)))return;
   V p[8];for(int j=0;j<8;j++)p[j]=center+rotate(q,{j&1?half.x:-half.x,j&2?half.y:-half.y,j&4?half.z:-half.z});

@@ -22,11 +22,16 @@ inline void Application::mapFocus(bool top){
  cam.p=center-cam.d*maxv(scene.n?9.f:18.f,fit);
 }
 inline void Application::enterStudio(){
- field.finish(true);building=true;hidden=false;dragItem=0;selected=mapHover=-1;notice=nullptr;
+ meter.reset();field.finish(true);building=true;hidden=false;dragItem=0;selected=mapHover=-1;notice=nullptr;
  map.reset(scene);mapFocus();
 }
 inline void Application::mapChanged(bool focus){
  sim.estimate=0;selected=mapHover=-1;
+ options.unitScale=scene.dims.unit();
+ if(options.nodes&&scene.freeForms()){
+  options.nodes=false;
+  notify("Шары и призмы    /    Включена модель Блоки");
+ }
  eventIndex=scene.count?0:-1;tool=0;tab=0;
  if(focus){map.reset(scene);mapFocus();}
 }
@@ -54,7 +59,7 @@ inline void Application::fileCommand(bool save,bool quick){
   if(!file.encode(scene,options)||!file.write()){notify("Ошибка записи .sbx. Проверьте папку и параметры карты");return;}
  }else{
   if(!file.read()){notify("Карта не найдена или файл .sbx повреждён");return;}
-  map.history.mark(scene,&options);file.unpack(scene,options);mapChanged(true);
+  map.history.mark(scene,&options);file.unpack(scene,options);setMaterial(map.brush.surface.kind);mapChanged(true);
  }
  map.dirty=false;confirmUntil=0;
  if(quick){
@@ -67,17 +72,10 @@ static RayCell hitCell(const Scene& scene,const MapEditor& m,V eye,V ray){
  float best=300;RayCell hit={-1,1,1};
  for(int i=0;i<scene.n;i++){
   V p=scene.home[i];if(m.slice&&p.y>(m.level+1)*pitch)continue;
-  V offset=p-eye;float enter=0,exit=best;
-  int axis=1,sign=1;
-  for(int j=0;j<3;j++){
-   float d=j==0?ray.x:j==1?ray.y:ray.z;
-   float t=j==0?offset.x:j==1?offset.y:offset.z;
-   if(ab(d)<1.e-6f){if(ab(t)>.30f)exit=-1;continue;}
-   float l=(t-.30f)/d,r=(t+.30f)/d;
-   if(minv(l,r)>enter){enter=minv(l,r);axis=j;sign=d>0?-1:1;}
-   exit=minv(exit,maxv(l,r));
-  }
-  if(enter<=exit&&enter<best){best=enter;hit={i,axis,sign};}
+  int axis,sign;
+  float t=solidEntry(eye-scene.center(i),ray,scene.form[i],axis,sign,
+                      scene.form[i]?blockSide*.5f:pitch*.5f);
+  if(t<best){best=t;hit={i,axis,sign};}
  }
  return hit;
 }
@@ -95,7 +93,7 @@ inline void Application::studioPointer(){
  MapEditor& m=map;mapHover=-1;m.clearPlan();
  bool over=hidden||(input.y>63&&input.y<Ht-71&&input.x>247&&input.x<W-315&&
    !hover(W*.5f-222,73,400,44)&&!hover(W*.5f-306,Ht-122,560,39));
- if(!over||input.right||field.active()){
+ if(!over||input.right||field.active()||meter.ruler||overInstruments()){
   if(!input.hold||input.right)m.cancel();
   return;
  }
@@ -204,14 +202,18 @@ inline void Application::studioUI(){
  if(fresh||example){
   m.history.mark(scene);
   if(example)pavilion(scene,m);else scene.make(3);
-  mapChanged(true);m.dirty=true;m.onSurface=example;changeTool(BRUSH);
+  setMaterial(m.brush.surface.kind);mapChanged(true);m.dirty=true;m.onSurface=example;changeTool(BRUSH);
  }
  if(open||save)fileCommand(save,false);
  rect(687,15,1,29,border);
  bool undo=btn(704,12,104,34,"Отмена   Z",0,14)||key['Z'];
  bool redo=btn(814,12,106,34,"Повтор   Y",0,14)||key['Y'];
  if(undo||redo){
-  if(m.undo(scene,redo,options))mapChanged();else notify("История пуста");
+  float old=scene.dims.edge;
+  if(m.undo(scene,redo,options)){
+   if(old!=scene.dims.edge)setMaterial(m.brush.surface.kind);
+   mapChanged();
+  }else notify("История пуста");
  }
  if(btn(W-274,12,142,34,"К сцене    Esc",0,14)||key[27]){m.cancel();building=false;edit();return;}
  if(btn(W-124,12,108,34,"Запечь",2,15)||key[32]){start(false);return;}
@@ -270,22 +272,38 @@ inline void Application::studioUI(){
  }else if(m.tool==SELECT||m.tool==STAMP)label(x+12,y+159,"Ctrl+C    /    Ctrl+V",14,muted);
 
  x=W-304;y=75;w=288;
- box(x,y,w,447,panel,9);label(x+15,y+22,"Материал",17);
- if(btn(x+w-97,y+9,84,26,"Сброс",0,13))m.brush=palette[m.brush.surface.kind].paint;
+ box(x,y,w,447,panel,9);
+ for(int j=0;j<4;j++){
+  float f=x+10+(j==0?0:j==1?52:j==2?104:188);
+  if(btn(f,y+8,j<2?48:80,29,formTitle(j),m.brush.form==j,12.5f))setForm(j);
+ }
  for(int k=0;k<materialCount;k++){
   float a=x+11+(k%2)*136,b=y+45+(k/2)*41;
   bool active=m.brush.surface.kind==k;
   box(a,b,130,36,active?orange:hover(a,b,130,36)?0x516070:well,6);
   if(active)box(a+1.5f,b+1.5f,127,33,0x382a22,5);
   swatch(a+20,b+18,palette[k].rgb);label(a+39,b+18,palette[k].title,14,active?orange:white);
-  if(clicked(a,b,130,36))m.brush=palette[k].paint;
+  if(clicked(a,b,130,36))setMaterial(k);
  }
  rect(x+12,y+216,w-24,1,border);
- label(x+15,y+237,"Свойства кисти",16);
- label(x+w-13,y+237,field.active()?"Enter   /   Esc":"Ввод чисел",12,field.active()?orange:muted,2);
  Surface& props=m.brush.surface;
- number(x+13,y+258,262,"Масса, кг",m.brush.kg,.1f,1000,1,"%.1f");
- number(x+13,y+295,262,"Сцепление",props.bond,0,10,.05f,"%.2f");
+ float size=volume(m.brush.form,scene.dims.edge);
+ if(btn(x+12,y+224,127,27,meter.densityInput?"Ввод массы":"Ввод плотности",0,12.5f)){
+  meter.densityInput=!meter.densityInput;
+  meter.rho=m.brush.kg/size;
+ }
+ if(meter.densityInput){
+  formatText(s,"%.6g кг",double(m.brush.kg));
+  if(field.real!=&meter.rho)meter.rho=m.brush.kg/size;
+  number(x+13,y+258,262,"Плотность, кг/м³",meter.rho,.000001f/size,1.e9f/size,10,"%.5g");
+  m.brush.kg=clamp(meter.rho*size,.000001f,1.e9f);
+ }else{
+  formatText(s,"%.6g кг/м³",double(m.brush.kg/size));
+  number(x+13,y+258,262,"Масса, кг",m.brush.kg,.000001f,1.e9f,1,"%.5g");
+ }
+ label(x+w-14,y+237,s,13,0x86e5e8,2);
+ if(!m.brush.form)number(x+13,y+295,262,"Сцепление",props.bond,0,10,.05f,"%.2f");
+ else label(x+13,y+309,"Свободное тело   /   Без сцепления",13,muted);
  number(x+13,y+332,262,"Прочность",props.hardness,.05f,10,.05f,"%.2f");
  number(x+13,y+369,262,"Трение",props.friction,0,2,.02f,"%.2f");
  number(x+13,y+406,262,"Отскок",props.restitution,0,1,.02f,"%.2f");
@@ -355,7 +373,8 @@ inline void Application::studioUI(){
   }else if(m.amount)tip="Свойства уже совпадают. Выберите другой материал справа";
   else tip=m.fillMode==EMPTY_FILL?"Выберите слой и наведите на пустую клетку внутри контура":"Выберите материал справа и наведите на блок";
  }
- if(m.overflow)tip="За границей карты или превышен лимит блоков";
+ if(meter.ruler)tip="ЛКМ    Измерить      ПКМ    Обзор      L    Закрыть линейку";
+ else if(m.overflow)tip="За границей карты или превышен лимит блоков";
  float tw=width(tip,13)+34;
  box(center-tw*.5f,Ht-114,tw,33,0xdf131a22);
  label(center,Ht-97,tip,13,m.overflow?0xff8865:white,1);
@@ -363,7 +382,13 @@ inline void Application::studioUI(){
 
 inline void Application::studioFrame(int w,int h,double dt){
  auto& k=input.key;auto& p=input.press;
- if(p[9])hidden=!hidden;
+ if(meter.dialog){
+  Input saved=input;input.reset();studioUI();input=saved;
+  instruments();
+  renderer.draw(cam,poses,scene,-1,w,h,&map);
+  renderer.overlay();input.reset();return;
+ }
+ if(p[9]){hidden=!hidden;meter.reset();}
  if(p[27]&&(map.dragging||hidden)){map.cancel();hidden=false;p[27]=false;}
  if(input.right){
   cam.yaw+=input.dx*.004f;cam.tilt=clamp(cam.tilt-input.dy*.004f,-1.535f,1.535f);cam.basis();
@@ -372,7 +397,7 @@ inline void Application::studioFrame(int w,int h,double dt){
   V motion=cam.d*float(k['W']-k['S'])+cam.r*float(k['D']-k['A'])+V{0,float(k['E']-k['Q']),0};
   cam.p+=motion*(float(minv(dt,.09))*cam.speed*(k[16]?3.f:1.f));
  }
- if(input.wheel&&(hidden||(input.x>247&&input.x<W-315&&input.y>120&&input.y<Ht-72))){
+ if(input.wheel&&!overInstruments()&&(hidden||(input.x>247&&input.x<W-315&&input.y>120&&input.y<Ht-72))){
   if(k[17])map.radius=clamp(map.radius+int(input.wheel),0,9);
   else cam.p+=cam.d*(input.wheel*(k[16]?3.f:1.1f));
  }
@@ -381,8 +406,8 @@ inline void Application::studioFrame(int w,int h,double dt){
  studioPointer();
  if(!hidden)studioUI();
  else if(p[32])start(false);
- for(int i=0;i<scene.n;i++)poses[i]={scene.home[i],{0,0,0,1}};
- if(!hidden&&mapHover>=0&&mapHover<scene.n&&map.tool==PICK){
+ for(int i=0;i<scene.n;i++)poses[i]={scene.center(i),{0,0,0,1}};
+ if(!hidden&&!meter.info&&mapHover>=0&&mapHover<scene.n&&map.tool==PICK){
   char msg[128];Paint ink=scene.paint(mapHover);
   formatText(msg,"%s     %.1f кг     Сцепление %.2f",palette[ink.surface.kind].title,double(ink.kg),double(ink.surface.bond));
   float x=clamp(input.x+16,250.f,W-610.f),y=clamp(input.y+16,118.f,Ht-162.f);
@@ -392,13 +417,14 @@ inline void Application::studioFrame(int w,int h,double dt){
   Cell lo,hi;map.bounds(map.anchor,map.tip,lo,hi);
   if(map.tool==SELECT){lo=map.selection.a;hi=map.selection.b;}
   int dx=hi.x-lo.x+1,dy=hi.y-lo.y+1,dz=hi.z-lo.z+1;
-  char dim[120];formatText(dim,"X %d     Y %d     Z %d       /       %.1f × %.1f × %.1f м",dx,dy,dz,dx*.6,dy*.6,dz*.6);
+  char dim[120];formatText(dim,"X %d     Y %d     Z %d       /       %.1f × %.1f × %.1f м",dx,dy,dz,dx*scene.dims.spacing(),dy*scene.dims.spacing(),dz*scene.dims.spacing());
   float ww=width(dim,14)+32;
-  box((W-ww)*.5f-34,126,ww,35,panel);label(W*.5f-34,143,dim,14,white,1);
+  box((W-ww)*.5f-34,172,ww,35,panel);label(W*.5f-34,189,dim,14,white,1);
  }else if(notice&&clock<noticeUntil){
   float w0=width(notice,14)+32;
-  box((W-w0)*.5f-34,126,w0,37,panel);label(W*.5f-34,144,notice,14,orange,1);
+  box((W-w0)*.5f-34,172,w0,37,panel);label(W*.5f-34,190,notice,14,orange,1);
  }
+ if(!hidden&&building&&mode==EDIT)instruments();
  renderer.draw(cam,poses,scene,map.tool==PICK?mapHover:-1,w,h,building?&map:nullptr);
  renderer.overlay();input.reset();
 }

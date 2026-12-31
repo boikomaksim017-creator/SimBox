@@ -50,21 +50,53 @@ static void thumb(float x,float y,int k){
   }
  }
 }
-static int pick(Pose* ps,int n,V p,V dir){
- float best=150;int found=-1;
- for(int i=0;i<n;++i){
-  Q q=ps[i].q;q.w=-q.w;V a=rotate(q,p-ps[i].p),d=rotate(q,dir);
-  float near=0,far=best;
-  for(int j=0;j<3;j++){
-   float b=j==0?a.x:j==1?a.y:a.z,v=j==0?d.x:j==1?d.y:d.z;
-   if(ab(v)<1e-7f){if(ab(b)>.3f)far=-1;continue;}
-   float l=(-.3f-b)/v,r=(.3f-b)/v;near=maxv(near,minv(l,r));far=minv(far,maxv(l,r));
+static float sphereEntry(V a,V d,float radius){
+ float along=dot(a,d),h=radius*radius-dot(a-d*along,a-d*along);
+ if(h<0||along>root(h))return 1.e9f;
+ return maxv(0.f,-along-root(h));
+}
+// Ray in body coordinates, with origin at the centre of mass. Also return
+// the dominant cell direction for placing a neighbour on a curved face.
+static float solidEntry(V a,V d,int form,int& axis,int& sign,float half){
+ V normal={0,1,0};
+ float near=0,far=300;
+ if(form==SPHERE){
+  near=sphereEntry(a,d,half);normal=a+d*near;
+ }else{
+  auto plane=[&](V n,float h){
+   float speed=dot(n,d),gap=h-dot(n,a);
+   if(ab(speed)<1.e-7f){if(gap<0)far=-1;return;}
+   if(speed>0)far=minv(far,gap/speed);
+   else if(gap/speed>near){near=gap/speed;normal=n;}
+  };
+  if(form==PRISM_X){a={a.z,a.y,a.x};d={d.z,d.y,d.x};}
+  plane({0,0,1},half);plane({0,0,-1},half);
+  if(form>=PRISM){
+   plane({0,-1,0},2*half/3);plane({2,1,0},4*half/3);plane({-2,1,0},4*half/3);
+   if(form==PRISM_X)normal={normal.z,normal.y,normal.x};
+  }else{
+   plane({1,0,0},half);plane({-1,0,0},half);
+   plane({0,1,0},half);plane({0,-1,0},half);
   }
-  if(near<=far&&near<best){best=near;found=i;}
- }return found;
+ }
+ axis=ab(normal.y)>=maxv(ab(normal.x),ab(normal.z))?1:ab(normal.x)>ab(normal.z)?0:2;
+ sign=(axis==0?normal.x:axis==1?normal.y:normal.z)<0?-1:1;
+ return near<=far?near:1.e9f;
+}
+static int pick(Pose* ps,int n,V p,V dir,const Scene* scene=nullptr,float* distance=nullptr,int slice=-1,bool seamless=false){
+ float best=300;int found=-1;
+ for(int i=0;i<n;++i){
+  if(slice>=0&&scene&&scene->home[i].y>(slice+1)*pitch)continue;
+  Q q=ps[i].q;q.w=-q.w;int axis,sign,form=scene?scene->form[i]:0;
+  float t=solidEntry(rotate(q,p-ps[i].p),rotate(q,dir),form,axis,sign,
+                      seamless&&!form?.3f:blockSide*.5f);
+  if(t<best){best=t;found=i;}
+ }
+ if(distance)*distance=best;
+ return found;
 }
 // Intersect the two actual triangles of each drawn face when scrubbing.
-static int pickNodes(const NodeShape* cells,int count,V eye,V ray,const ShardWorld* debris=nullptr){
+static int pickNodes(const NodeShape* cells,int count,V eye,V ray,const ShardWorld* debris=nullptr,float* distance=nullptr){
  float best=150;int found=-1;
  for(int i=0;i<count;i++){
   const auto& cell=cells[i];
@@ -103,6 +135,7 @@ static int pickNodes(const NodeShape* cells,int count,V eye,V ray,const ShardWor
   }
   if(near<=far&&near<best){best=near;found=part.owner;}
  }
+ if(distance)*distance=best;
  return found;
 }
 enum Mode{EDIT,BAKE,PLAYBACK};
@@ -164,6 +197,8 @@ struct Application {
   }
   float* real=field.real;int* whole=field.whole;
   if(done)field.finish(true);
+  if(real==&meter.rho)map.brush.kg=clamp(meter.rho*volume(map.brush.form,scene.dims.edge),.000001f,1.e9f);
+  if(real==&meter.draft.edge||real==&meter.draft.grid)return;
   if(before!=(real?*real:float(*whole))){
    modified=true;sim.estimate=0;
    if(!building)map.dirty=true;
@@ -176,6 +211,18 @@ struct Application {
  bool building;int mapHover;double confirmUntil;int confirmSlot;
  void studioFrame(int w,int h,double dt);
  void studioUI();
+ struct Instruments {
+  bool ruler,info,dialog,keepDensity=true,densityInput;
+  int points;
+  V a,b;
+  Dimensions draft;
+  float rho;
+  void reset(){points=0;ruler=dialog=false;}
+ } meter;
+ void instruments();
+ bool overInstruments()const;
+ void setForm(int shape);
+ void setMaterial(int kind);
  void studioPointer();
  void mapFocus(bool top=false);
  void mapChanged(bool focus=false);
@@ -190,8 +237,8 @@ struct Application {
  float mouseX,mouseY;int widthPx,heightPx;
  void notify(const char* msg){notice=msg;noticeUntil=clock+4;}
  void edit(){
-  audio.pause();sim.stop();mode=EDIT;t=0;playing=scrub=hidden=false;selected=-1;dragItem=0;
-  for(int i=0;i<scene.n;i++)poses[i]={scene.home[i],{0,0,0,1}};
+  meter.reset();audio.pause();sim.stop();mode=EDIT;t=0;playing=scrub=hidden=false;selected=-1;dragItem=0;
+  for(int i=0;i<scene.n;i++)poses[i]={scene.center(i),{0,0,0,1}};
  }
  void load(int k){
   if(scene.n||scene.preset==3)map.history.mark(scene);
@@ -199,7 +246,7 @@ struct Application {
   sim.estimate=0;tool=0;tab=0;cam.frame(k);edit();
  }
  bool init(){
-  map.defaults();options.defaults();sim.detect();threads=clamp(cpus(),1,MAX_THREADS);load(2);speedIndex=4;
+  map.defaults();setMaterial(1);options.defaults();sim.detect();threads=clamp(cpus(),1,MAX_THREADS);load(2);speedIndex=4;
   return renderer.init();
  }
  float speed(){return speedIndex==0?.01f:speedIndex==1?.05f:speedIndex==2?.25f:speedIndex==3?.5f:speedIndex==4?1.f:2.f;}
@@ -211,7 +258,7 @@ struct Application {
   if(mode!=EDIT)return;
   field.finish(true);
   if(!scene.n){notify("Добавьте блоки перед расчётом");return;}
-  if(building)map.cancel();
+  meter.reset();if(building)map.cancel();
   hidden=false;notice=nullptr;measure=trial;mode=BAKE;started=false;dragItem=0;
  }
  void work(){
@@ -270,7 +317,7 @@ struct Application {
    if(i<2){line(x+62,24,x+67,29,2,inactive);line(x+67,29,x+62,34,2,inactive);}x+=91;
   }
   if(mode==PLAYBACK){if(btn(W-186,11,166,35,"В редактор    Esc"))edit();}
-  else{label(W-108,29,"v0.4.3",13,muted,2);if(btn(W-94,12,74,34,"Tab",0,14))hidden=true;}
+  else{label(W-108,29,"v0.5.0",13,muted,2);if(btn(W-94,12,74,34,"Tab",0,14))hidden=true;}
  }
  void sidebar(){
   float x=17,y=76,w=213;
@@ -302,6 +349,7 @@ struct Application {
   if(!options.nodes){
    label(x,y+12,"Дробление доступно в модели «Узлы»",14,muted);
    if(btn(x,y+38,w,34,"Включить узлы на CPU",2)){
+    if(scene.freeForms()){notify("Для узлов оставьте на карте только кубы");return;}
     options.nodes=true;options.device=0;options.video=false;modified=true;
    }
    label(x,y+103,"Точность физики сохранится.",14,white);
@@ -309,7 +357,7 @@ struct Application {
    return;
   }
   label(x,y+10,"Дробление",16,white);
-  char v[120];formatText(v,"L%d    /    %.2f см",d.levels(),60./(1<<d.levels()));
+  char v[120];formatText(v,"L%d    /    %.2f см",options.levels(),60.*scene.dims.unit()/(1<<options.levels()));
   label(x+w,y+10,v,14,orange,2);y+=29;
   integer(x,y,w,"Глубина    0 — 4",d.depth,0,4);y+=32;
   number(x,y,w,"Мин. размер, см",d.minCM,3.75f,60,3.75f,"%.2f");y+=32;
@@ -319,15 +367,15 @@ struct Application {
    if(btn(x+w-76,y,76,25,locked?"—":setting?"Вкл":"Выкл",setting&&!locked,13)&&!locked){setting=!setting;modified=true;}
    y+=29;
   };
-  toggle("Адаптивное дробление",d.adaptive,!d.levels());
-  toggle("Два прохода",d.scan,!d.adaptive||!d.levels());
-  toggle("Повторное дробление",d.secondary,d.levels()<2);
+  toggle("Адаптивное дробление",d.adaptive,!options.levels());
+  toggle("Два прохода",d.scan,!d.adaptive||!options.levels());
+  toggle("Повторное дробление",d.secondary,options.levels()<2);
   toggle("Накопление повреждений",d.fatigue);
-  toggle("Физическая крошка",d.crumbs,!d.levels());
+  toggle("Физическая крошка",d.crumbs,!options.levels());
   toggle("Пыль",d.dust);toggle("Швы блоков",d.grid);toggle("Звук",d.sound);
   y+=4;rect(x,y,w,1,border);
-  label(x,y+17,!d.levels()?"L0   /   Простые обломки версии 0.3":options.survey()?"1   Поиск зон    /    2   Запись разрушения":d.adaptive?"Один проход, уточнение при ударе":"Один проход, полное дробление",13,orange);
-  formatText(v,"Кэш осколков до %.1f МиБ",d.levels()?double(d.limit)*options.frames()*sizeof(ShardSample)/1048576.:0.);
+  label(x,y+17,!options.levels()?"L0   /   Простые обломки версии 0.3":options.survey()?"1   Поиск зон    /    2   Запись разрушения":d.adaptive?"Один проход, уточнение при ударе":"Один проход, полное дробление",13,orange);
+  formatText(v,"Кэш осколков до %.1f МиБ",options.levels()?double(d.limit)*options.frames()*sizeof(ShardSample)/1048576.:0.);
   label(x,y+39,v,13,muted);
   label(x,y+59,"Сверх лимита RAM запись идёт на диск",12.5f,muted);
   if(btn(x,y+79,w,28,"Сбросить детализацию",0,13)){d=Detail::standard();modified=true;}
@@ -346,6 +394,7 @@ struct Application {
    label(x,y+15,"Разрушение",14,muted);
    for(int i=0;i<2;i++)if(btn(x+107+i*96,y,93,30,i?"Узлы":"Блоки",options.nodes==bool(i),14)){
     if(options.nodes!=bool(i)){
+     if(i&&scene.freeForms()){notify("Шары и призмы работают в модели Блоки");continue;}
      options.nodes=i!=0;
      if(i){options.device=0;options.video=false;}
      modified=true;
@@ -417,9 +466,20 @@ struct Application {
    label(x+w/2,y+15,b,15,white,1);y+=52;
    Event& e=eventIndex>=0?scene.events[eventIndex]:brush;
    if(eventIndex<0)e.projectile=tool==2;
-   label(x,y+10,e.projectile?"Снаряд":"Заряд C4",17,orange);y+=41;
    if(e.projectile){
-    number(x,y,w,"Масса, кг",e.mass,1,100,1,"%.0f");y+=42;
+    int step=btn(x,y,34,30,"<")?-1:btn(x+w-34,y,34,30,">")?1:0;
+    if(step){e.material=(e.material+step+materialCount+1)%(materialCount+1);modified=true;}
+    formatText(b,"Шар    /    %s",e.material?palette[e.material-1].title:"Своя масса");
+    label(x+w*.5f,y+15,b,15,orange,1);
+   }else label(x,y+10,"Заряд C4",17,orange);
+   y+=41;
+   if(e.projectile){
+    if(!e.material)number(x,y,w,"Масса, кг",e.mass,1,100,1,"%.0f");
+    else{
+     formatText(b,"%.5g кг",double(e.massKg()));label(x,y+14,"Масса по объёму",14,muted);
+     label(x+w-4,y+14,b,16,white,2);
+    }
+    y+=42;
     number(x,y,w,"Скорость, м/с",e.speed,5,300,5,"%.0f");y+=42;
     number(x,y,w,"Диаметр, м",e.diameter,.05f,3.f,.05f,"%.2f");y+=42;
    }else{
@@ -434,8 +494,9 @@ struct Application {
     }
    }else label(x,y+15,"ЛКМ по сцене добавит событие",14,muted);
    if(e.projectile){
-    label(x,y+60,"Диаметр от 0,05 до 3 м. Масса отдельно.",13,muted);
-    label(x,y+82,"После запекания   J    К удару",13,orange);
+    formatText(b,"%.5g кг/м³      /      %.5g кДж",double(e.density()),.0005*e.massKg()*e.speed*e.speed);
+    label(x,y+59,b,14,white);
+    label(x,y+82,e.material?"Масса зависит от диаметра и материала":"Задайте массу и диаметр независимо",13,muted);
    }else{
     label(x,y+72,"Новый заряд получает значения",13,muted);
     label(x,y+93,"текущего инструмента.",13,muted);
@@ -467,11 +528,11 @@ struct Application {
  }
  void markers(){
   for(int k=0;k<scene.count;k++){
-   Event e=scene.events[k];Point p=cam.project(e.p, W,Ht);
+   Event e=scene.inWorld(scene.events[k]);Point p=cam.project(e.p, W,Ht);
    if(e.projectile){
     auto origin=launch(e);p=cam.project(origin.p,W,Ht);Point last=p;
     for(int j=1;j<=48;j++){
-     V a=origin.at(e.delay+j*.65/e.speed,options).p;
+     V a=origin.at(e.delay+j*.65/e.speed,scene.inWorld(options)).p;
      if(a.y<e.ballRadius())break;
      Point q=cam.project(a,W,Ht);
      if(j%2&&last.x>=0&&last.x<W&&q.x>=0&&q.x<W&&last.y>=0&&last.y<Ht&&q.y>=0&&q.y<Ht)
@@ -530,7 +591,7 @@ struct Application {
   }
   char msg[100];box(x,y,w,m.bearing?232:202,panel,8);
   label(x+15,y+22,"Самая тяжёлая часть",16,white);
-  formatText(msg,"%.2f т     /     высота %.2f м",m.kg*.001,double(m.center.y));
+  formatText(msg,"%.2f т     /     высота %.2f м",m.kg*.001,double(m.center.y*scene.dims.unit()));
   label(x+15,y+53,msg,15,muted);
   label(x+15,y+86,m.bearing?"Опрокидывание":m.demand>1?"Перегрузка связи":m.id>0?"В движении":m.angle>.0001f?"Упругий изгиб":"На опоре",15,orange);
   formatText(msg,"Макс. наклон     %.2f°",m.angle*57.29578);
@@ -540,7 +601,7 @@ struct Application {
   formatText(msg,"Разрывы на карте    %d / %d",m.failed,m.total);
   label(x+15,y+176,msg,14,muted);
   if(m.bearing){
-   formatText(msg,"Плечо силы тяжести    %.2f м",double(len(projection-m.pivot)));
+   formatText(msg,"Плечо силы тяжести    %.2f м",double(len(projection-m.pivot)*scene.dims.unit()));
    label(x+15,y+206,msg,14,white);
   }
  }
@@ -590,7 +651,7 @@ struct Application {
   }
   if(selected>=0){
    rect(x+15,y+155,250,1,border);formatText(s,"№ %d    %s    %.1f кг",selected+1,palette[scene.surface[selected].kind].title,double(scene.kg[selected]));label(x+17,y+182,s,16);
-   V p=poses[selected].p;formatText(s,"X  %.1f    Y  %.1f    Z  %.1f",double(p.x),double(p.y),double(p.z));label(x+17,y+213,s,14,muted);
+   V p=poses[selected].p*scene.dims.unit();formatText(s,"X  %.1f    Y  %.1f    Z  %.1f",double(p.x),double(p.y),double(p.z));label(x+17,y+213,s,14,muted);
    int f=clamp(int(t*options.rate),0,options.frames()-2);
    if(options.nodes){
     if(options.fine()&&(recorded[selected].broken&NodeShape::rubble)){
@@ -607,7 +668,7 @@ struct Application {
    }
    }
    Pose* a=sim.cache.at(f);Pose* b=sim.cache.at(f+1);
-   if(a&&b){formatText(s,"Скорость    %.2f м/с",double(len(a[selected].p-b[selected].p)*options.rate));label(x+17,y+243,s,14,muted);}
+   if(a&&b){formatText(s,"Скорость    %.2f м/с",double(len(a[selected].p-b[selected].p)*options.rate*scene.dims.unit()));label(x+17,y+243,s,14,muted);}
   }
  }
  // Inspect the actual first contact. Preserve the time chosen by
@@ -629,7 +690,7 @@ struct Application {
   V flatDir=unit({dir.x,0,dir.z});
   cam.yaw=(dir.x<0?-1.f:1.f)*float(acos(clamp(-flatDir.z,-1.f,1.f)))+.26f;
   cam.tilt=clamp(1.57079633f-float(acos(clamp(dir.y,-1.f,1.f)))-.14f,-1.51f,1.51f);
-  cam.basis();cam.p=f.contact-cam.d*maxv(1.95f,1.27f*scene.events[i].diameter);
+  cam.basis();cam.p=f.contact-cam.d*maxv(1.95f,1.27f*scene.events[i].diameter/scene.dims.unit());
   cam.p.y=maxv(.18f,cam.p.y);
   playing=scrub=false;selected=-1;
  }
@@ -638,10 +699,10 @@ struct Application {
    int k=(focusFlight+j)%scene.count;
    auto& f=sim.flights[k];if(!f.count)continue;
    focusFlight=k;playing=scrub=false;speedIndex=1;selected=-1;
-   auto& e=scene.events[k];int hit=f.impactKey();
+   auto e=scene.inWorld(scene.events[k]);int hit=f.impactKey();
    double target=hit>=0?f.keys[hit].time:minv(double(options.duration),e.delay+3./e.speed);
    t=maxv(double(e.delay),target-maxv(1.7,double(e.diameter)*1.6)/e.speed);
-   V center=f.sample(target,options).p;
+   V center=f.sample(target,sim.opt).p;
    V dir=unit(V{e.dir.x,0,e.dir.z});
    cam.yaw=(dir.x<0?-1.f:1.f)*float(acos(clamp(-dir.z,-1.f,1.f)))+.99f;
    cam.tilt=-.21f;cam.basis();
@@ -709,32 +770,28 @@ struct Application {
   if(btn(x+25,y+183,460,40,"Отменить     Esc"))edit();
  }
  void pointer(){
-  if(!input.click||mode==BAKE||field.active())return;
+  if(!input.click||mode==BAKE||field.active()||meter.ruler||overInstruments())return;
   if(!hidden&&(input.y<58||input.y>Ht-(mode==EDIT?94:134)))return;
   if(!hidden&&mode==EDIT&&((input.x<236&&input.y<645)||(input.x>=W-354&&input.y<653)))return;
   if(!hidden&&mode==PLAYBACK&&hover(18,76,268,showMass?275:34))return;
   if(!hidden&&mode==PLAYBACK&&input.x>W-310&&input.y<(selected<0?(options.nodes?282:245):(options.nodes?457:352))+(options.fine()?100:0))return;
   V dir=cam.ray(input.x,input.y,W,Ht);
-  int index=mode==PLAYBACK&&options.nodes?pickNodes(recorded,scene.n,cam.p,dir,options.fine()?&sim.lattice.debris:nullptr):pick(poses,scene.n,cam.p,dir);
+  float entry=0;
+  int index=mode==PLAYBACK&&options.nodes?pickNodes(recorded,scene.n,cam.p,dir,options.fine()?&sim.lattice.debris:nullptr):pick(poses,scene.n,cam.p,dir,&scene,&entry,-1,!options.detail.grid);
   if(mode==PLAYBACK||tool==0){selected=index;return;}
   if(index<0&&tool==1){notify("Выберите поверхность блока");return;}
   if(scene.count>=MAX_SHOTS){notify("Уже установлено 12 событий");return;}
   Event e=brush;e.projectile=tool==2;e.dir=dir;e.p=cam.p;
   if(eventIndex>=0&&scene.events[eventIndex].projectile==e.projectile){
    Event old=scene.events[eventIndex];e.delay=old.delay;
-   if(e.projectile){e.mass=old.mass;e.speed=old.speed;e.diameter=old.diameter;}else{e.power=old.power;e.radius=old.radius;}
+   if(e.projectile){e.material=old.material;e.mass=old.mass;e.speed=old.speed;e.diameter=old.diameter;}else{e.power=old.power;e.radius=old.radius;}
   }
   if(e.projectile){
-   float advance=maxv(2.f,e.diameter*5);
-   if(index>=0)advance=clamp(dot(scene.home[index]-cam.p,dir)-.53f-e.ballRadius(),0.f,advance);
+   float advance=maxv(2.f,e.diameter*5/scene.dims.unit());
+   if(index>=0)advance=clamp(dot(scene.home[index]-cam.p,dir)-.53f-e.ballRadius()/scene.dims.unit(),0.f,advance);
    e.p=cam.p+dir*advance;
   }
-  if(tool==1){
-   V a=scene.home[index]-cam.p;float entry=0;
-   for(int j=0;j<3;j++){float b=j==0?a.x:j==1?a.y:a.z,d=j==0?dir.x:j==1?dir.y:dir.z;
-    if(ab(d)>1e-6f)entry=maxv(entry,minv((b-.30f)/d,(b+.30f)/d));}
-   e.p=cam.p+dir*entry;
-  }
+  if(tool==1)e.p=cam.p+dir*entry;
   eventIndex=scene.count;scene.events[scene.count++]=e;tab=2;modified=true;
  }
  void frame(int winW,int winH,double dt){
@@ -747,7 +804,14 @@ struct Application {
    audio.pause();closePanel();renderer.draw(cam,poses,scene,-1,winW,winH);
    renderer.overlay();input.reset();return;
   }
+  options.unitScale=scene.dims.unit();
   editDigits();
+  if(mode!=BAKE&&!hidden&&!input.key[17]){
+   if(p['I'])meter.info=!meter.info;
+   if(p['L']){meter.ruler=!meter.ruler;meter.points=0;map.cancel();meter.dialog=false;}
+   if((meter.ruler||meter.dialog)&&p[27]){meter.reset();p[27]=false;}
+  }
+  if(meter.dialog&&mode==EDIT&&building){studioFrame(winW,winH,0);return;}
   if(mode==EDIT&&!building&&k[17]&&(p['S']||p['O'])){
    bool save=p['S'];enterStudio();fileCommand(save,false);p['S']=p['O']=false;
   }
@@ -758,7 +822,7 @@ struct Application {
     if(building&&p['B']){map.cancel();building=false;hidden=false;edit();}
     if(building){studioFrame(winW,winH,dt);return;}
    }
-   if(p[9])hidden=!hidden;
+   if(p[9]){hidden=!hidden;meter.reset();}
    if(p['F']){if(scene.preset==3)mapFocus();else cam.frame(scene.preset);}
    if(mode==EDIT){
     for(int i=0;i<3;i++)if(p['1'+i]){tool=i;if(tool){tab=2;eventIndex=-1;}}
@@ -788,9 +852,9 @@ struct Application {
    header();
    if(mode==EDIT){
     markers();sidebar();rightPanel();summary();
-    if(selected>=0){
+    if(selected>=0&&!meter.ruler){
      char msg[90];formatText(msg,"Блок № %d   /   %s   /   %.1f кг",selected+1,palette[scene.surface[selected].kind].title,double(scene.kg[selected]));
-     box(W*.5f-184,79,268,34,panel);label(W*.5f-50,96,msg,14,white,1);}
+     box(W*.5f-184,122,268,34,panel);label(W*.5f-50,139,msg,14,white,1);}
    }else if(mode==PLAYBACK){timeline();}
    if(mode!=BAKE){
     float y=Ht-(mode==EDIT?147:187);
@@ -806,6 +870,7 @@ struct Application {
    audio.tick(sim.lattice.debris.log,t,speed(),cam.p,cam.r);
   else audio.pause();
   if(!hidden&&mode==PLAYBACK){nodeOverlay();massOverlay();inspector();}
+  if(!hidden&&mode!=BAKE)instruments();
   pointer();
   if(modified){sim.estimate=0;map.dirty=true;}
   if(notice&&clock<noticeUntil){float w=width(notice,15)+52;box((W-w)*.5f,120,w,43,panel);label(W*.5f,141,notice,15,orange,1);}
@@ -815,4 +880,5 @@ struct Application {
  }
 };
 #include "sandbox.hpp"
+#include "instruments.hpp"
 static Application app;

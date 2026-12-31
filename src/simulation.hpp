@@ -88,7 +88,7 @@ inline V pos(Particle a){return {a.x,a.y,a.z};}
 inline V vel(Particle a){return {a.vx,a.vy,a.vz};}
 inline V vector3(Axis a){return {a.x,a.y,a.z};}
 inline Axis axis3(V a){return {a.x,a.y,a.z};}
-static_assert(sizeof(Particle)==108);
+static_assert(sizeof(Particle)==112);
 inline void orient(Particle& a,Q q){
  a.axis[0]=axis3(rotate(q,{1,0,0}));
  a.axis[1]=axis3(rotate(q,{0,1,0}));
@@ -187,11 +187,12 @@ struct Simulation {
  bool begin(const Scene& src,Options opts,bool test=false){
   stop();scene=src;opt=opts;n=scene.n;trial=test;error=nullptr;
   if(scene.count<0||scene.count>MAX_SHOTS)return fail("Проверьте события");
+  if(!scene.dims.valid())return fail("Проверьте размер детали и шаг сетки");
+  opt=src.inWorld(opts);
   for(int k=0;k<scene.count;k++){
-   const auto& e=scene.events[k];
-   if(e.projectile&&(!(e.mass>=1&&e.mass<=100&&e.speed>=5&&e.speed<=300&&
-     e.ballRadius()>=.025f&&e.ballRadius()<=1.5f&&e.delay>=0&&e.delay<=5&&ab(len(e.dir)-1)<.001f)))
-     return fail("Проверьте параметры снаряда");
+   auto& e=scene.events[k];
+   if(e.projectile&&!e.validBall())return fail("Проверьте параметры снаряда");
+   e=src.inWorld(e);
   }
   if(!opt.detail.valid())return fail("Проверьте детализацию");
   if(opt.nodes&&(opt.device||opt.video))return fail("Для узлов выберите CPU и RAM или диск");
@@ -200,6 +201,8 @@ struct Simulation {
    opt.duration<1||opt.duration>60||opt.sub<1||opt.sub>8||opt.iterations<1||opt.iterations>8||
    opt.threads<1||opt.threads>MAX_THREADS)return fail("Проверьте параметры расчёта");
   for(int i=0;i<n;++i)if(scene.surface[i].kind<0||scene.surface[i].kind>=materialCount||!(scene.surface[i].hardness>0)||!(scene.kg[i]>0&&scene.kg[i]<1.e12f))return fail("Проверьте массу блока");
+  for(int i=0;i<n;i++)if(scene.form[i]<0||scene.form[i]>PRISM_X||
+    (scene.form[i]&&opt.nodes))return fail("Шары и призмы доступны в модели твёрдых тел");
   if(!test&&!opt.disk&&!opt.video&&opt.bytes(n)>u64(opt.ramMB)*1048576)return fail("Кэш больше лимита RAM");
   Options budget=opt;
   if(test)for(int i=0;i<scene.count;i++)scene.events[i].delay=0;
@@ -214,9 +217,9 @@ struct Simulation {
   for(auto& path:flights)path.reset();
   moving=tick=0;memset(fired,0,sizeof(fired));memset(damage,0,sizeof(damage));
   pieceCount=linksLost=0;awake=false;recheck=true;
-  for(int i=0;i<n;i++){V p=scene.home[i];body[i]={};body[i].kg=scene.kg[i];
+  for(int i=0;i<n;i++){V p=scene.center(i);body[i]={};body[i].form=scene.form[i];body[i].kg=scene.kg[i];
    body[i].mu=scene.surface[i].friction;body[i].bounce=scene.surface[i].restitution;
-   body[i].pinned=p.y<pitch&&scene.surface[i].bond>0;
+   body[i].pinned=!scene.form[i]&&p.y<pitch&&scene.surface[i].bond>0;
    body[i].x=p.x;body[i].y=p.y;body[i].z=p.z;now[i]={p,{0,0,0,1}};orient(body[i],now[i].q);}
   structure.build(scene,opt.strength);
   labelComponents();
@@ -355,8 +358,7 @@ struct Simulation {
    V drift=vel(body[i])*h,center=now[i].p;
    BallSweep sweep{p,displacement-drift,drift,r,i,-1,-1,&hit};
    if(!opt.nodes){
-    constexpr float b=blockSide*.5f;
-    sweep.box(center,now[i].q,{b,b,b});
+    sweep.solid(center,now[i].q,scene.form[i]);
    }else if(lattice.shape[i].broken&NodeShape::rubble){
     for(int k=0;k<8;k++){
      constexpr float a=NodeLattice::chip;
@@ -401,12 +403,17 @@ struct Simulation {
    auto& a=body[id];arm=hit.point-pos(a);
    at=vel(a)+cross(vector3(a.omega),arm);
    V torque=cross(arm,nrm);
-   inv=a.pinned?0:(1.f+dot(torque,torque)*Joint::invInertia)/a.kg;
+   inv=a.pinned?0:(1.f+(a.form?spinMass(&a,axis3(torque)):dot(torque,torque)*Joint::invInertia))/a.kg;
   }
   V relative=ball.v-at;float approach=-dot(relative,nrm);
   ball.p=hit.point+nrm*(e.ballRadius()+.00015f);
   if(approach<=0)return;
-  float bounce=approach<.65f?0:clamp(opt.restitution*mat.restitution/.24f,0.f,.92f);
+  if(e.material){
+   auto ballSurface=palette[e.material-1].paint.surface;
+   mat.restitution=.5f*(mat.restitution+ballSurface.restitution);
+   mat.friction=root(mat.friction*ballSurface.friction);
+  }
+  float bounce=approach*opt.unitScale<.65f?0:clamp(opt.restitution*mat.restitution/.24f,0.f,.92f);
   float mobility=1/e.mass+inv,j=approach*(1+bounce)/mobility;
   V tangent=relative+nrm*approach;
   V impulse=nrm*j-tangent*minv(1/mobility,opt.friction*mat.friction*j/maxv(1.e-6f,len(tangent)));
@@ -432,7 +439,7 @@ struct Simulation {
    if(speed>opt.strength*(2*mat.hardness+structure.degree[id]*.55f))release(id,{});
    if(!a.pinned){
     V dv=impulse*(-1/a.kg);a.vx+=dv.x;a.vy+=dv.y;a.vz+=dv.z;
-    a.omega=axis3(vector3(a.omega)+cross(arm,dv)*Joint::invInertia);
+    a.omega=axis3(vector3(a.omega)+(a.form?vector3(inverseTurn(&a,axis3(cross(arm,dv)))):cross(arm,dv)*Joint::invInertia));
    }
    awake=true;
   }
@@ -553,7 +560,7 @@ struct Simulation {
       V d=pos(a)-pos(b);if(dot(d,d)>1.052f)continue;
       if(cellcoord(b.x)!=x||cellcoord(b.y)!=y||cellcoord(b.z)!=z)continue;
       Axis normal;float depth;
-      if(!separating3(a.axis,b.axis,axis3(d),&normal,&depth,.025f))continue;
+      if(!solidContact(&a,&b,axis3(d),&normal,&depth,.025f))continue;
       worst=maxv(worst,depth);
       float share=a.pinned?0:b.pinned?1:b.kg/(a.kg+b.kg);
       V v=vector3(normal);
@@ -577,7 +584,7 @@ struct Simulation {
      b.x-=move.x*(1-c.share);b.y-=move.y*(1-c.share);b.z-=move.z*(1-c.share);
     }
     for(int i=0;i<n;i++)if(!body[i].pinned)
-     body[i].y=maxv(body[i].y,extent3(body[i].axis,ax(0,1,0))+.004f);
+     body[i].y=maxv(body[i].y,reach(&body[i],ax(0,-1,0))+.004f);
     if(residual<.00005f)break;
    }
   }

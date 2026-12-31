@@ -32,6 +32,14 @@ int main(){
   assert(compute.run({a,b,world.grid,2,0,0,.01f}));
   assert(b[1].x-b[0].x>.58f&&ab(b[0].vx)<.001f&&ab(b[1].vx)<.001f);
  }
+ {
+  Particle a[2]={},b[2]={};
+  for(int i=0;i<2;i++){a[i].kg=20;a[i].form=i?PRISM:SPHERE;orient(a[i],{0,0,0,1});}
+  a[0].x=.35f;a[0].y=5.2f;a[1].y=5;
+  world.n=2;world.hash(a);world.n=scene.n;
+  assert(compute.run({a,b,world.grid,2,0,0,.01f}));
+  assert(b[0].x>.35f&&b[0].y>5.2f&&b[1].x<0);
+ }
  while(world.busy)assert(world.step());
  assert(world.cache.sample(2,opt.rate,poses));
  float sum=0;int count=0;
