@@ -94,7 +94,7 @@ enum Mode{EDIT,BAKE,PLAYBACK};
 struct Application {
  MapEditor map;MapFile file;void* owner;
  struct Numeric {
-  float* real;int* whole;float low,high,step,initial,x,y;
+  float* real;int* whole;float low,high,step,initial;
   char buf[16];int count;bool changed,drag;
   bool active()const{return real||whole;}
   void set(float v){
@@ -134,6 +134,7 @@ struct Application {
   if(!field.active())return;
   auto& p=input.press;
   float before=field.get();
+  if(p['A']&&input.key[17]){field.count=0;field.changed=false;p['A']=false;return;}
   if(input.blurred||p[27]){
    field.finish(false);p[27]=false;return;
   }
@@ -142,7 +143,7 @@ struct Application {
   }else for(int c=1;c<256;c++)if(p[c])field.type(c);
   if(input.hold&&!input.click&&!field.changed&&ab(input.x-dragX)>=4)field.drag=true;
   if(field.drag)field.set(field.initial+field.step*int((input.x-dragX)*.3f)*(input.key[16]?10:1));
-  bool done=p[13]||p[9]||input.click||input.right||input.wheel||p[32]||input.key[17]||(field.drag&&!input.hold);
+  bool done=p[13]||p[9]||input.click||input.right||input.wheel||p[32]||(input.key[17]&&(p['S']||p['O']||p['Z']||p['Y']))||(field.drag&&!input.hold);
   if(!input.key[17]){
    bool bake=p[32];memset(p,0,sizeof(input.press));p[32]=bake;
   }
@@ -213,7 +214,7 @@ struct Application {
   float r=x+w-115,old=real?*real:float(*whole);
   bool hot=hover(r,y,115,28);
   if(input.click&&hot){
-   field={real,whole,lo,hi,step,old,r,y};dragX=input.x;
+   field={real,whole,lo,hi,step,old};dragX=input.x;
   }
   bool focus=field.active()&&field.real==real&&field.whole==whole;
   float v=clamp(old+(hot?input.wheel*step*(input.key[16]?10:1):0),lo,hi);
@@ -223,6 +224,12 @@ struct Application {
   box(r,y,115,28,focus?orange:hot?0x607588:0x34414e,5);
   box(r+1,y+1,113,26,focus?0x30271f:0x0e151d,4);
   char value[64];formatText(value,fmt,double(v));
+  // Preserve typed fractions even on controls whose wheel step is integral.
+  if(real&&ab(v)<10000){
+   char exact[32];formatText(exact,"%.7g",double(v));
+   int a=0,b=0;while(value[a])a++;while(exact[b])b++;
+   if(b>a)formatText(value,"%s",exact);
+  }
   if(focus&&field.changed)formatText(value,"%s",field.buf);
   if(focus&&!field.changed&&!field.drag)box(r+6,y+4,103,20,0x563c28,3);
   label(r+57,y+14,value,14,focus?orange:white,1);
@@ -296,7 +303,7 @@ struct Application {
     options.quality=j;modified=true;
    }
    y+=32;
-   char precision[100];formatText(precision,"Шаг решателя    %d Гц     /     %d проходов",options.hz*options.sub*options.slices(),options.passes()+(options.nodes?options.iterations:0));
+   char precision[100];formatText(precision,"Точность    %d Гц     /     Проходов    %d",options.hz*options.sub*options.slices(),options.passes()+(options.nodes?options.iterations:0));
    label(x,y+11,precision,13,muted);y+=29;
    integer(x,y,w,"Длительность, с",options.duration,1,60);y+=31;
    integer(x,y,w,"Физика, Гц",options.hz,10,1000);y+=31;

@@ -68,7 +68,17 @@ int main(){
  assert(g.count==1180&&g.broken>0&&g.broken<g.count);
  int lost=g.broken;V p=poses[200].p;
  o.threads=1;run();sample(1);assert(lost==g.broken&&len(p-poses[200].p)<1.e-6f);
- o.duration=60;o.ramMB=16;assert(!world.begin(s,o));
+ // Compress a complete shared face, leaving its four connections intact.
+ s.make(3);s.add(0,2,0);s.add(1,2,0);o.gravity=0;
+ assert(world.begin(s,o));auto& lattice=world.lattice;
+ for(V& p:lattice.shape[1].p)p.x-=.03f;
+ assert(lattice.shape[0].p[1].x>lattice.shape[1].p[0].x);
+ for(int i=0;i<2;i++)for(int k=0;k<8;k++)lattice.state[i].old[k]=lattice.shape[i].p[k];
+ V center=lattice.shape[0].center()+lattice.shape[1].center();
+ lattice.contacts();
+ assert(!g.broken&&lattice.shape[0].p[1].x<=lattice.shape[1].p[0].x+.0001f);
+ assert(len(lattice.shape[0].center()+lattice.shape[1].center()-center)<.0001f);
+ s.make(0);o.duration=60;o.ramMB=16;assert(!world.begin(s,o));
  o.duration=1;o.quality=3;assert(!world.begin(s,o));
  world.stop();
 }

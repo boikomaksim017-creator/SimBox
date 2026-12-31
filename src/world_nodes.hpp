@@ -76,7 +76,7 @@ struct NodeLattice {
  void internal(int i){
   NodeShape& s=shape[i];if(s.broken&NodeShape::rubble)return;
   Particle8& b=state[i];
-  int k=reverse?27:0;
+  int k=0;
   for(int u=0;u<7;u++)for(int t=u+1;t<8;t++){
    int a=reverse?7-t:u,j=reverse?7-u:t;
    // Reversing the vertex order changes the lexicographic link index.
@@ -239,7 +239,7 @@ struct NodeLattice {
   float d=dot(dir,s.p[0]);for(int i=1;i<8;i++)d=maxv(d,dot(dir,s.p[i]));
   return d;
  }
- struct Feature {float inv;V travel,velocity;int mask;};
+ struct Feature {float inv,share;V travel,velocity;int mask;};
  Feature feature(const Hull& a,V dir)const{
   auto& b=state[a.i];Feature f={};int count=0;
   float plane=support(a,dir)-.003f;
@@ -248,7 +248,9 @@ struct NodeLattice {
    if(a.node>=0?i!=a.node:dot(p,dir)<plane)continue;
    f.mask|=1<<i;count++;f.travel+=p-b.old[i];f.velocity+=b.v[i];f.inv+=b.inv[i];
   }
-  if(count){f.inv/=count;f.travel=f.travel*(1.f/count);f.velocity=f.velocity*(1.f/count);}
+  // A contact point is the average of its supporting vertices. Its
+  // effective inverse mass uses squared weights, its impulse uses one.
+  if(count){f.share=1.f/count;f.inv*=f.share*f.share;f.travel=f.travel*f.share;f.velocity=f.velocity*f.share;}
   return f;
  }
  void correct(int i,int mask,V shift){
@@ -285,7 +287,7 @@ struct NodeLattice {
   float depth=minv(best,.08f);
   if(approach<-.85f)depth=maxv(depth,minv(.08f,-bounce*approach*dt-dot(norm,rel)));
   V push=norm*depth-slide*minv(1.f,friction*depth/maxv(len(slide),1.e-7f));
-  correct(a.i,x.mask,push*(1.f/mobility));correct(b.i,y.mask,push*(-1.f/mobility));
+  correct(a.i,x.mask,push*(x.share/mobility));correct(b.i,y.mask,push*(-y.share/mobility));
  }
  void contacts(){
   bounds();

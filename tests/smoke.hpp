@@ -247,7 +247,7 @@ static int smokeTest(){
  if(app.options.threads!=1)return 94;
  click(1357,141);click(1352,322);enter("4.25");key(13);
  if(ab(app.scene.events[0].radius-4.25f)>.0001f)return 95;
- click(1137,141);click(1150,248);click(1150,185);
+ click(1137,141);click(1150,248);click(1240,185);
  if(app.options.nodes||app.options.quality!=0)return 96;
  printf("Input: model, precision, Enter, Esc, comma, period, events, threads, rate cap PASS\n");
  app.options.defaults();click(1350,188);click(1356,310);enter("3");key(13);

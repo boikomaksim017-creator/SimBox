@@ -73,7 +73,7 @@ static int desktop(bool smoke=false){
  if(!app.init())return 2;
 #ifndef SIMBOX_CROSS
  if(smoke){
-  int result=smokeTest();app.sim.stop();return result;
+  int result=smokeTest();if(result)fprintf(stderr,"Desktop check failed at %d\n",result);app.sim.stop();return result;
  }
 #endif
  ShowWindow(w,3);double prev=seconds();

@@ -95,7 +95,7 @@ inline void Application::studioPointer(){
  MapEditor& m=map;mapHover=-1;m.clearPlan();
  bool over=hidden||(input.y>63&&input.y<Ht-71&&input.x>247&&input.x<W-315&&
    !hover(W*.5f-222,73,400,44)&&!hover(W*.5f-306,Ht-122,560,39));
- if(!over||input.right||dragItem){
+ if(!over||input.right||field.active()){
   if(!input.hold||input.right)m.cancel();
   return;
  }
@@ -282,6 +282,7 @@ inline void Application::studioUI(){
  }
  rect(x+12,y+216,w-24,1,border);
  label(x+15,y+237,"Свойства кисти",16);
+ label(x+w-13,y+237,field.active()?"Enter   /   Esc":"Ввод чисел",12,field.active()?orange:muted,2);
  Surface& props=m.brush.surface;
  number(x+13,y+258,262,"Масса, кг",m.brush.kg,.1f,1000,1,"%.1f");
  number(x+13,y+295,262,"Сцепление",props.bond,0,10,.05f,"%.2f");
