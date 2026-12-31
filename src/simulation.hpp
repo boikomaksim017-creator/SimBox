@@ -45,24 +45,31 @@ inline void orient(Particle& a,Q q){
 }
 struct Piece {
  V home,center,pivot,axis,velocity;
- float inverseInertia,age,speed,angle;
+ double massKg,inertiaKgM2;
+ float speed,angle;
  Q rotation;
- bool active,hinged,shattered;
+ bool active,hinged,shattered,toppling;
+ float acceleration(V g)const{
+  double torque=massKg*dot(cross(center-pivot,g),axis);
+  return float(torque/inertiaKgM2);
+ }
  void advance(float dt,float gravity,float damp){
   V g={0,-gravity,0};
-  age+=dt;
-  if(hinged){
-   V arm=center-pivot;
-   speed=(speed+dot(cross(arm,g),axis)*inverseInertia*dt)*damp;
-  }else speed*=damp;
+  // Two half kicks evaluate the gravitational moment on the changing arm.
+  if(hinged)speed+=.5f*dt*acceleration(g);
+  speed*=damp;
   angle+=speed*dt;
   V v=axis*float(sin(angle*.5f));
   rotation={v.x,v.y,v.z,float(cos(angle*.5f))};
   if(hinged){
    center=pivot+rotate(rotation,home-pivot);
+   float alpha=acceleration(g);
+   speed+=.5f*dt*alpha;
    velocity=cross(axis*speed,center-pivot);
-   // The last attached edge separates once the joint opens.
-   if(ab(angle)>.15f||age>.48f)hinged=false;
+   V a=cross(axis*alpha,center-pivot)+cross(axis*speed,velocity);
+   // A bearing can push but cannot pull. Retain the tangential velocity
+   // at lift-off. An already cracked beam joint can also open in bending.
+   if(a.y+gravity<0||(!toppling&&ab(angle)>.15f))hinged=false;
   }else{
    velocity=(velocity+g*dt)*damp;
    center+=velocity*dt;
@@ -92,6 +99,7 @@ struct Simulation {
   if(n<=0||n>2500||opt.hz<1||opt.hz>1000||opt.rate<1||opt.rate>opt.hz||
    opt.duration<1||opt.duration>60||opt.sub<1||opt.sub>8||opt.iterations<1||opt.iterations>8||
    opt.threads<1||opt.threads>MAX_THREADS)return fail("Проверьте параметры расчёта");
+  for(int i=0;i<n;++i)if(!(scene.kg[i]>0&&scene.kg[i]<1.e12f))return fail("Проверьте массу блока");
   if(!test&&!opt.disk&&!opt.video&&opt.bytes(n)>u64(opt.ramMB)*1048576)return fail("Кэш больше лимита RAM");
   Options budget=opt;
   if(test)for(int i=0;i<scene.count;i++)scene.events[i].delay=0;
@@ -111,31 +119,30 @@ struct Simulation {
   if(!a.live){a.live=1;++moving;}
   a.vx+=v.x;a.vy+=v.y;a.vz+=v.z;
  }
- void detach(int count,const Masonry::Cut& fracture){
-  if(count==1){release(structure.queue[0],{});return;}
-  // Every block joins at most one free piece. Until impact the piece has
-  // one centre of mass and one orientation, including during free fall.
+ void detach(const int* ids,int count,const Masonry::Cut& fracture,const Balance* balance=nullptr){
+  if(count==1){release(ids[0],{});return;}
   int id=++pieceCount;
   Piece& piece=pieces[id];piece={};piece.active=true;
   bool touchesCut=false;
   for(int k=0;k<count;k++){
-   int i=structure.queue[k];release(i,{});
-   body[i].part=id;piece.home+=scene.home[i];
+   int i=ids[k];release(i,{});
+   body[i].part=id;
    if(fracture.axis>=0){
     int cell=structure.cell[i][fracture.axis];
     if(cell==fracture.section||cell==fracture.section+1)touchesCut=true;
    }
   }
-  piece.home=piece.home*(1.f/count);piece.center=piece.home;
-  if(!touchesCut||fracture.axis==1)return;
-  piece.pivot=fracture.pivot;
-  piece.axis=fracture.axis==0?V{0,0,1}:V{1,0,0};
-  float inertia=0;
-  for(int k=0;k<count;k++){
-   V arm=cross(piece.axis,scene.home[structure.queue[k]]-piece.pivot);
-   inertia+=dot(arm,arm)+pitch*pitch/6.f;
+  MassProperties mass=balance?balance->mass:MassProperties::of(scene,ids,count);
+  piece.massKg=mass.kg;
+  piece.center=piece.home=mass.center();
+  if(balance){
+   piece.toppling=true;piece.pivot=balance->pivot;piece.axis=balance->axis;
+  }else{
+   if(!touchesCut||fracture.axis==1)return;
+   piece.pivot=fracture.pivot;
+   piece.axis=fracture.axis==0?V{0,0,1}:V{1,0,0};
   }
-  piece.inverseInertia=count/inertia;
+  piece.inertiaKgM2=MassProperties::inertia(scene,ids,count,piece.pivot,piece.axis);
   piece.hinged=true;
  }
  void supports(){
@@ -147,8 +154,16 @@ struct Simulation {
    for(int i=0;i<n;++i)if(!body[i].live&&!structure.seen[i]){
     int feet=0;
     int count=structure.collect(i,body,feet);
-    if(!feet){detach(count,fracture);continue;}
+    if(!feet){detach(structure.queue,count,fracture);continue;}
     auto cut=structure.weakest(scene,body,count,opt);
+    if(opt.gravity>0&&(cut.axis<0||cut.axis==1)){
+     Balance balance;
+     int upper=structure.unsupported(scene,body,count,balance);
+     if(upper){
+      detach(structure.upper,upper,fracture,&balance);
+      split=true;break;
+     }
+    }
     if(cut.axis<0)continue;
     structure.split(count,cut);
     fracture=cut;split=true;break;
@@ -240,7 +255,14 @@ struct Simulation {
     if(p.part){
      Piece& chunk=pieces[p.part];
      bool grounded=p.y<=extent3(p.axis,ax(0,1,0))+.005f;
-     if(grounded||p.strike>3.5f||p.hit>12.f*opt.strength)chunk.shattered=true;
+     if(chunk.toppling){
+      // A loaded edge is already in contact. Only a new impact can
+      // break the whole structure, not the resting contact at its pivot.
+      V offset=rotate(chunk.rotation,scene.home[i]-chunk.home);
+      V v=chunk.velocity+cross(chunk.axis*chunk.speed,offset);
+      if((grounded&&v.y<-1.5f*opt.strength)||p.strike>3.5f*opt.strength)
+       chunk.shattered=true;
+     }else if(grounded||p.strike>3.5f||p.hit>12.f*opt.strength)chunk.shattered=true;
     }
     // Damage the actual struck neighbour only.
     int j=p.struck;

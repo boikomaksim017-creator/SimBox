@@ -124,7 +124,7 @@ struct Pose{V p;Q q;};
 static_assert(sizeof(Pose)==28);
 inline Pose blend(Pose a,Pose b,float t){if(t<=0)return a;if(t>=1)return b;return {a.p+(b.p-a.p)*t,slerp(a.q,b.q,t)};}
 constexpr int MAX_N=2520, MAX_SHOTS=12, MAX_THREADS=32;
-constexpr float pitch=.60f;
+constexpr float pitch=.60f, blockSide=.592f, blockKg=48.f;
 struct Options{
  int duration,hz,rate,sub,iterations,threads,device,ramMB;
  float gravity,drag,friction,restitution,strength;
@@ -136,8 +136,8 @@ struct Options{
 };
 struct Event {V p,dir;float power,radius,delay,mass,speed;int projectile;};
 struct Scene {
- int preset,n,count; V home[MAX_N];Event events[MAX_SHOTS];
- void add(float x,float y,float z){home[n++]={x*pitch,(y+.5f)*pitch,z*pitch};}
+ int preset,n,count; V home[MAX_N];float kg[MAX_N];Event events[MAX_SHOTS];
+ void add(float x,float y,float z,float mass=blockKg){kg[n]=mass;home[n++]={x*pitch,(y+.5f)*pitch,z*pitch};}
  void make(int type){
   n=count=0;preset=type;
   if(type==0){

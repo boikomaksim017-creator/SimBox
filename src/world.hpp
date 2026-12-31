@@ -1,14 +1,17 @@
 #pragma once
-#include "base.hpp"
+#include "mass.hpp"
 
 // Quasi-static load model for the axis-aligned masonry in the editor.
-// Each node carries one block's weight. The horizontal sweeps integrate
+// Each node carries its own weight. The horizontal sweeps integrate
 // shear and bending moment along the deck. No scene IDs enter the solver.
 struct Masonry {
  static constexpr int bins=96;
  int neighbor[MAX_N][6], cell[MAX_N][3], degree[MAX_N];
  bool seen[MAX_N];
  int queue[MAX_N];
+ Footprint bearing;
+ int upper[MAX_N];
+ bool marked[MAX_N];
 
  struct Cut {
   int axis,section;
@@ -16,7 +19,7 @@ struct Masonry {
   V pivot;
  };
  struct Slice {
-  int mass,feet,links;
+  float mass;int feet,links;
   float low,high,first,second;
   V pivot;
   void addFace(float ordinate,V center) {
@@ -62,6 +65,37 @@ struct Masonry {
   }
   return count;
  }
+ // Test the footprint at ground level and at every horizontal interface.
+ // Separate islands above a cut cannot borrow one another's support area.
+ template<class Bodies>
+ int unsupported(const Scene& scene,const Bodies& body,int count,Balance& result){
+  int highest=0;
+  for(int k=0;k<count;k++)highest=maxv(highest,cell[queue[k]][1]);
+  for(int level=0;level<=highest;level++){
+   for(int k=0;k<count;k++)marked[queue[k]]=false;
+   for(int k=0;k<count;k++){
+    int seed=queue[k];
+    if(marked[seed]||cell[seed][1]<level)continue;
+    int size=1;
+    upper[0]=seed;marked[seed]=true;
+    MassProperties mass={};bearing.reset();
+    for(int h=0;h<size;h++){
+     int i=upper[h];V p=scene.home[i];
+     mass.add(p,scene.kg[i]);
+     int below=neighbor[i][3];
+     if(cell[i][1]==level&&(level==0||(below>=0&&!body[below].live)))
+      bearing.support(cell[i][0],p);
+     for(int j:neighbor[i])if(j>=0&&!body[j].live&&!marked[j]&&cell[j][1]>=level){
+      marked[j]=true;upper[size++]=j;
+     }
+    }
+    bearing.finish(level*pitch);
+    Balance b=bearing.evaluate(mass,level);
+    if(b.unstable()){result=b;return size;}
+   }
+  }
+  return 0;
+ }
  template<class Bodies>
  Cut weakest(const Scene& scene,const Bodies& body,int count,const Options& opt){
   Cut result={-1,0,1,{}};
@@ -74,7 +108,7 @@ struct Masonry {
    for(int k=0;k<count;k++){
     int i=queue[k],c=cell[i][a];
     lo=minv(lo,c);hi=maxv(hi,c);
-    rows[c].mass++;
+    rows[c].mass+=scene.kg[i]/blockKg;
     if(cell[i][1]==0)rows[c].feet++;
     int j=neighbor[i][2*a];
     if(j>=0&&!body[j].live){
@@ -90,7 +124,7 @@ struct Masonry {
    };
    if(a==1){
     // Compression through the surviving part of each horizontal joint.
-    int above=0;
+    float above=0;
     for(int y=hi;y>lo;y--){above+=rows[y].mass;assess(y-1,0,float(above));}
     continue;
    }
