@@ -446,7 +446,7 @@ struct NodeLattice {
   if(debris.enabled&&!debris.advance(*this,dt))return false;
   for(int i=0;i<n;i++){
    auto& b=state[i];auto& s=shape[i];
-   auto& a=body[i];if(s.broken&NodeShape::rubble)a.pinned=0;
+   auto& a=body[i];if((s.broken&NodeShape::rubble)||debris.cells[i].coarse)a.pinned=0;
    V c=s.center(),v={};for(V u:b.v)v+=u*.125f;
    a.x=c.x;a.y=c.y;a.z=c.z;a.vx=v.x;a.vy=v.y;a.vz=v.z;
    pose[i].p=c;

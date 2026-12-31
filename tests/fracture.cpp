@@ -60,7 +60,13 @@ int main(){
  d.log.mark(0,.3f,{},0,.7f,0,1);
  assert(!d.log.crack(0,.25f)&&d.log.crack(0,.31f)>0);
  assert(d.log.marks[0].crackFaces==((1<<3)|(1<<5)));
- w.stop();s.n=1;o.detail.limit=4096;
+ w.stop();
+ o.detail.adaptive=1;o.detail.scan=0;o.detail.limit=128;
+ assert(w.begin(s,o));
+ for(int i=0;i<4;i++)assert(d.retire(i,w.lattice.shape[i],speeds,12));
+ assert(d.live<=128&&d.deepest==4);checkMass();
+ for(int i=0;i<4;i++)assert(d.cells[i].leaves>=8);
+ w.stop();s.n=1;o.detail.limit=4096;o.detail.scan=1;
  o.detail.adaptive=1;o.detail.minCM=15;o.duration=2;o.disk=true;
  o.hz=67;o.rate=31;run();checkMass();
  assert(d.hot>0&&d.deepest==2&&d.track.diskBytes>0&&d.live>8);

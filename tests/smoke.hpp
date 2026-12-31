@@ -387,6 +387,29 @@ static int smokeTest(){
   }
   if(fclose(pcm))return 120;
  }
+ // A thick 3350-block wall under a broad radial impulse exercises a
+ // different failure mode from the isolated shot. Keep the seams visible.
+ if(getenv("SIMBOX_CAPTURE_FRACTURE")){
+  key(27);app.load(0);app.scene.make(3);
+  for(int x=-12;x<=12;x++)for(int y=0;y<26;y++)for(int z=-2;z<=2;z++)app.scene.add(x,y,z);
+  for(int x=-12;x<=12;x++)for(int z=-2;z<=1;z++)app.scene.add(x,26,z);
+  app.scene.events[0]={{0,7.5f,1.5f},{},23,5.1f,.65f,0,0,0};app.scene.count=1;
+  app.edit();app.options.duration=3;detail.grid=1;
+  key(32);while(app.mode==BAKE)app.work();
+  if(app.mode!=PLAYBACK||app.scene.n!=3350||!d.live||d.live>detail.limit)return 133;
+  app.cam.yaw=.29f;app.cam.tilt=-.18f;app.cam.basis();
+  app.cam.p=V{0,7.4f,0}-app.cam.d*24.f;
+  app.playing=false;app.t=.85;frame();shot("wall-detail-impact");
+  app.t=2.38;frame();shot("wall-detail-after");
+  int sites=0,maxLeavesUsed=0;
+  for(int i=0;i<app.scene.n;i++){
+   sites+=d.cells[i].retired;
+   maxLeavesUsed=maxv(maxLeavesUsed,d.cells[i].leaves);
+  }
+  printf("Thick wall: %d blocks, %d fragmented, %d shards, max %d from one block, L%d PASS\n",
+   app.scene.n,sites,d.live,maxLeavesUsed,d.deepest);
+  if(sites<2||maxLeavesUsed>detail.limit/2)return 134;
+ }
  printf("Rendering, input, edit, cancel, playback, scrubbing, event tools: PASS\n");
  return 0;
 }

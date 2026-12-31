@@ -143,7 +143,7 @@ struct ShardWorld {
   V sum;
  } cells[MAX_N];
  int used,live,hot,splits,secondary,chips,refined,blocked,deepest,wearBreaks,heads[BUCKETS];
- int substep,quota;float time;
+ int substep,quota,reserve;float time;
  bool enabled,scanning;
  Options opt;const Scene* scene;
  ShardTrack track;FractureLog log;
@@ -159,8 +159,11 @@ struct ShardWorld {
   }
   // Share the leaf budget across predicted damage sites. Without a survey
   // reserve room for multiple sites even if the first impact is extreme.
-  int sites=minv(src.n,maxv(hot,1+int(root(float(src.n)))));
-  quota=maxv(8,settings.detail.limit/maxv(sites,1));
+  int sites=minv(src.n,maxv(hot,int(2*root(float(src.n)))));
+  int limit=settings.detail.limit;
+  reserve=minv(sites,limit/16);
+  quota=maxv(8,limit/maxv(sites,1));
+  if(settings.detail.adaptive)quota=maxv(quota,8+7*maxv(0,settings.detail.levels()-1));
  }
  int capture(){
   int count=0;
@@ -222,22 +225,40 @@ struct ShardWorld {
    f.residual=energy*.57f+minv(1.f,local)*.45f;
   }
  }
+ bool canRefine(int owner,int cost)const{
+  return cells[owner].leaves+cost<=quota&&live+cost<=opt.detail.limit-8*reserve;
+ }
  void split(Fragment parent,float energy,const V* nodal=nullptr,float release=0){
   int start=used;
   splitLayer(parent,energy,nodal,release);
-  // Appending children to the end of the range makes this breadth-first.
-  // Never consume the entire scene budget on the first corner encountered.
+  // Keep the finest scale at the most damaged corner even if there
+  // is not enough budget to refine the entire block to the next level.
+  // A damage score is used only to choose resolution, never as a force.
+  if(opt.detail.adaptive){
+   int group=start;
+   while(parts[group].level<opt.detail.levels()&&room(7)&&canRefine(parent.owner,7)){
+    int best=group;float score=0;
+    for(int k=group;k<group+8;k++){
+     float s=parts[k].residual*(.85f+.15f*rnd(k*117+29));
+     if(s>score){score=s;best=k;}
+    }
+    if(score<1.05f)break;
+    auto& f=parts[best];f.dead=true;group=used;
+    splitLayer(f,f.residual*1.25f,nullptr,0);
+   }
+  }
+  // Spread the remainder breadth-first, skipping the priority path.
   for(int a=start;a<used;a++){
-   auto& f=parts[a];if(f.level>=opt.detail.levels())continue;
+   auto& f=parts[a];if(f.dead||f.level>=opt.detail.levels())continue;
    if(opt.detail.adaptive&&f.residual<1.05f+.48f*rnd(a*117+29))continue;
    if(!room(7)){blocked++;break;}
-   if(cells[f.owner].leaves+7>quota)break;
+   if(!canRefine(f.owner,7))break;
    f.dead=true;splitLayer(f,f.residual,nullptr,0);
   }
  }
  bool retire(int i,NodeShape& s,const V* velocities,float load,float impact=0){
   if(!room(8)){blocked++;return false;}
-  auto& c=cells[i];c.retired=true;
+  auto& c=cells[i];c.retired=true;if(reserve)reserve--;
   Fragment root={};root.pose.p=s.center();root.mass=scene->kg[i];root.owner=i;
   root.half={.296f,.296f,.296f};
   V x={},y={};
@@ -262,7 +283,7 @@ struct ShardWorld {
  // fails. Allocate two new IDs: seeking backwards restores the old surface.
  void spall(Fragment& a){
   int delta=minv(2,opt.detail.levels()-a.level);
-  if(delta<=0||!room(1)||cells[a.owner].leaves>=quota)return;
+  if(delta<=0||!room(1)||!canRefine(a.owner,1))return;
   cells[a.owner].leaves++;
   float scale=1.f/(1<<delta),fraction=scale*scale*scale;
   auto& core=parts[used++];auto& flake=parts[used++];
@@ -453,7 +474,7 @@ struct ShardWorld {
     continue;
    }
    if(!room(7)){if(load>=1.f)blocked++;continue;}
-   if(cells[a.owner].leaves+7>quota)continue;
+   if(!canRefine(a.owner,7))continue;
    if(a.wear>=1)wearBreaks++;
    secondary++;
    a.dead=true;split(a,load,nullptr,release);event(a.owner,a.pose.p,{0,1,0},load*.34f,CRUSH);
