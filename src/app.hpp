@@ -3,6 +3,7 @@
 #include "impact_audio.hpp"
 #include "recovery.hpp"
 #include "video.hpp"
+#include "alembic.hpp"
 #include "pavilion.hpp"
 constexpr u32 orange=0xff812d,muted=0xb3bfcd,white=0xf5f7fb,panel=0xf7161c24,
  border=0x343e4a,well=0x27313d,inactive=0x7d8b9b;
@@ -154,13 +155,14 @@ static bool closeX(float x,float y){
 struct Application {
  Recovery recovery;
  Movie video;
+ abc::Export alembic;bool blender;
  enum ExportStep {CLOSED,SETUP,WRITING,DONE,VIDEO_ERROR};
  ExportStep exporting;
  int resolution,frameRate;
  void videoPanel(int w,int h);
- void showVideo(){playing=scrub=false;audio.pause();exporting=SETUP;notice=nullptr;}
+ void showVideo(){blender=false;playing=scrub=false;audio.pause();exporting=SETUP;notice=nullptr;}
  void closeVideo(){
-  video.cancel();if(renderer.offscreen)renderer.releaseTarget();
+  alembic.cancel();video.cancel();if(renderer.offscreen)renderer.releaseTarget();
   exporting=CLOSED;
  }
  bool offer,replaceSave;
@@ -456,7 +458,7 @@ struct Application {
    if(btn(W-335,11,139,35,"Экспорт    V",2,14))showVideo();
    if(btn(W-186,11,166,35,"В редактор    Esc"))edit();
   }
-  else{label(W-108,29,"v0.9.0",13,muted,2);if(btn(W-94,12,74,34,"Tab",0,14))hidden=true;}
+  else{label(W-108,29,"v0.9.1",13,muted,2);if(btn(W-94,12,74,34,"Tab",0,14))hidden=true;}
  }
  void sidebar(){
   float x=17,y=76,w=213;

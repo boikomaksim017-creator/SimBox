@@ -24,6 +24,12 @@ jobs:
         env:
           SIMBOX_CAPTURE_FRACTURE: "1"
           SDL_AUDIODRIVER: dummy
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install --only-binary=:all: bpy==4.5.3
+      - name: Check exported motion and recovered replay in Blender
+        run: python -u tests/blender_import.py build/alembic
       - name: Check portable PE linker and string pointer relocations
         run: python3 tools/cross.py build/cross-check.exe
       - name: Capture the regression scene
@@ -31,18 +37,19 @@ jobs:
           cd build
           test "$(ffprobe -v error -select_streams v:0 -show_entries stream=width,height,nb_frames -of csv=p=0 SimBox-Video-001.avi)" = "1280,720,24"
           test "$(ffprobe -v error -select_streams a:0 -show_entries stream=sample_rate,channels -of csv=p=0 SimBox-Video-001.avi)" = "24000,2"
-          ffmpeg -loglevel error -xerror -i SimBox-Video-001.avi -c:v libx264 -preset veryfast -crf 16 -pix_fmt yuv420p -c:a aac -movflags +faststart SimBox-0.9.0-Interior.mp4
-          for image in bridge-before bridge-fall bridge-after tower-start tower-tilt tower-after map-editor map-selection map-brush fill-preview flex-sway flex-impact flex-tilt flex-end recoil-start recoil-load recoil-return wall-contact nodes-settings nodes-drop numeric-input fracture-settings fracture-scan fracture-final fracture-before fracture-impact fracture-after projectile-settings projectile-flight projectile-impact projectile-exit wall-detail-impact wall-detail-after large-before large-contact large-after small-before small-contact small-after crack-before crack-open crack-grid crater-close crater-playback material-lab dimensions measurement steel-ball materials-replay atmosphere vacuum wood-splinters steel-bend adaptive-settings adaptive-energy panel-house custom-material map-limits custom-ball local-settings local-impact local-energy partial-replay read-retry interior checkpoint-error resume video-settings inspector; do
+          ffmpeg -loglevel error -xerror -i SimBox-Video-001.avi -c:v libx264 -preset veryfast -crf 16 -pix_fmt yuv420p -c:a aac -movflags +faststart SimBox-0.9.1-Interior.mp4
+          for image in bridge-before bridge-fall bridge-after tower-start tower-tilt tower-after map-editor map-selection map-brush fill-preview flex-sway flex-impact flex-tilt flex-end recoil-start recoil-load recoil-return wall-contact nodes-settings nodes-drop numeric-input fracture-settings fracture-scan fracture-final fracture-before fracture-impact fracture-after projectile-settings projectile-flight projectile-impact projectile-exit wall-detail-impact wall-detail-after large-before large-contact large-after small-before small-contact small-after crack-before crack-open crack-grid crater-close crater-playback material-lab dimensions measurement steel-ball materials-replay atmosphere vacuum wood-splinters steel-bend adaptive-settings adaptive-energy panel-house custom-material map-limits custom-ball local-settings local-impact local-energy partial-replay read-retry interior checkpoint-error resume video-settings inspector alembic-settings alembic-done; do
             convert "$image.ppm" "$image.png"
           done
-          ffmpeg -loglevel error -framerate 30 -i fracture-%03d.ppm -f s16le -ar 24000 -ac 2 -i fracture.pcm -c:a aac -b:a 128k -c:v libx264 -preset veryfast -crf 16 -pix_fmt yuv420p -movflags +faststart SimBox-0.9.0-Impact.mp4
-          ffmpeg -loglevel error -framerate 30 -i cracks-%03d.ppm -f s16le -ar 24000 -ac 2 -i cracks.pcm -c:a aac -b:a 128k -c:v libx264 -preset veryfast -crf 16 -pix_fmt yuv420p -movflags +faststart SimBox-0.9.0-Cracks.mp4
+          ffmpeg -loglevel error -framerate 30 -i fracture-%03d.ppm -f s16le -ar 24000 -ac 2 -i fracture.pcm -c:a aac -b:a 128k -c:v libx264 -preset veryfast -crf 16 -pix_fmt yuv420p -movflags +faststart SimBox-0.9.1-Impact.mp4
+          ffmpeg -loglevel error -framerate 30 -i cracks-%03d.ppm -f s16le -ar 24000 -ac 2 -i cracks.pcm -c:a aac -b:a 128k -c:v libx264 -preset veryfast -crf 16 -pix_fmt yuv420p -movflags +faststart SimBox-0.9.1-Cracks.mp4
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: SimBox-0.9.0-frames
+          name: SimBox-0.9.1-frames
           path: |
             build/*.png
             build/*.mp4
+            build/SimBox-Replay-001.abc
           if-no-files-found: error
           retention-days: 10
   windows:
@@ -80,14 +87,14 @@ jobs:
         run: |
           New-Item -ItemType Directory -Path dist | Out-Null
           Copy-Item build/Release/SimBox.exe, build/Tower-Sway.sbx, build/Tower-Side.sbx, build/Tower-Recoil.sbx, build/Node-Drop.sbx, build/Bridge-Fracture.sbx, build/Projectile-Wall.sbx, build/Impact-50kg.sbx, build/Crack-Wall.sbx, build/Crater-50kg.sbx, build/Material-Lab.sbx, build/Wood-Splinters.sbx, build/Steel-Bend.sbx, build/Impact-Steel.sbx, build/Panel-House.sbx, build/Local-Impact.sbx, build/Interior.sbx, README.md, assets/LICENSE-OpenSans.txt, assets/OpenSans-NOTICE.txt dist/
-          Rename-Item dist/SimBox.exe SimBox-0.9.0.exe
-          $sha = (Get-FileHash dist/SimBox-0.9.0.exe -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$sha  SimBox-0.9.0.exe" | Set-Content dist/SHA256SUMS.txt -Encoding ascii
+          Rename-Item dist/SimBox.exe SimBox-0.9.1.exe
+          $sha = (Get-FileHash dist/SimBox-0.9.1.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$sha  SimBox-0.9.1.exe" | Set-Content dist/SHA256SUMS.txt -Encoding ascii
           "Commit $env:GITHUB_SHA" | Set-Content dist/BUILD.txt -Encoding ascii
           Write-Host "SimBox.exe SHA256 $sha"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: SimBox-0.9.0-windows-x64
+          name: SimBox-0.9.1-windows-x64
           path: dist/
           if-no-files-found: error
           retention-days: 30

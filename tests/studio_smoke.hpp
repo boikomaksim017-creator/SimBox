@@ -85,5 +85,15 @@ static int studioSmoke(){
  key(27);app.resolution=3;key('V');key(13);
  if(app.exporting!=Application::WRITING||app.video.width!=3840)return 248;
  frame();key(27);if(app.exporting!=Application::CLOSED||app.renderer.offscreen||app.video.out.f)return 249;
- key(27);return 0;
+ key('V');click(796,283);frame();shot("alembic-settings");
+ if(!app.blender||app.exporting!=Application::SETUP)return 261;
+ key(13);key(27);
+ if(app.exporting!=Application::CLOSED||app.t!=.17||app.alembic.out.out.f)return 262;
+ key('V');click(796,283);click(850,549);
+ if(app.exporting!=Application::WRITING)return 263;
+ for(int k=0;k<2000&&app.exporting==Application::WRITING;k++)frame();
+ if(app.exporting!=Application::DONE||app.t!=.17||app.playing||app.alembic.out.offset<4096)return 264;
+ shot("alembic-done");
+ printf("Interior replay, Alembic %s: %u timestamps / %llu bytes PASS\n",app.alembic.out.name,app.alembic.total,app.alembic.out.offset);
+ key(27);key(27);return 0;
 }

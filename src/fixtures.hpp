@@ -1,3 +1,6 @@
+#pragma once
+#include "base.hpp"
+struct Instance {Pose pose;float half,shade,select,mode;V nodes[8];Q detail;V splits[2];V bend;Q tint;};
 // Model a grid cell in local [-.5,.5] coordinates. Evaluate its eight
 // deformed corners for each submesh so trims follow the solver in playback.
 inline void drawFixture(Instance* solids,int& count,Instance* panes,int& glass,

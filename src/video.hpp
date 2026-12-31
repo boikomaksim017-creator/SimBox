@@ -130,21 +130,7 @@ struct Movie {
   u32 m=list("movi");base=4*(at-1);words[m]=used?used-base:4;
  }
  bool openSegment(){
-  while(++number<=99999){
-   formatText(name,"SimBox-Video-%03d.avi",number);
-#ifdef _WIN32
-   out.f=CreateFileA(name,0x40000000,0,nullptr,1,0x80,nullptr);
-   if(out.f!=(void*)-1)break;
-   out.f=nullptr;
-   void* test=CreateFileA(name,0,7,nullptr,3,0x80,nullptr);
-   if(test==(void*)-1)return false;
-   CloseHandle(test);
-#else
-   out.f=fopen(name,"wbx");if(out.f)break;
-   if(errno!=EEXIST)return false;
-#endif
-  }
-  if(!out.f)return false;
+  if(!Disk::numbered(out,name,"SimBox-Video-%03d.avi",number))return false;
   if(!frames)firstNumber=number;
   segment=frames;used=count=0;header(0);used=4*at;
   return out.put(words,used);

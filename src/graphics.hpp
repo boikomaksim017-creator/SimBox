@@ -564,7 +564,6 @@ struct Camera {
   return unit(d+r*((x-width*(.5f+.5f*xoff))/(height*focal))+u*((height*.5f-y)/(height*focal)));
  }
 };
-struct Instance {Pose pose;float half,shade,select,mode;V nodes[8];Q detail;V splits[2];V bend;Q tint;};
 #include "fixtures.hpp"
 struct Vertex {float x,y,u,v;u32 rgb;};
 struct Glyph {int x,y,w,h,dx,dy;float advance;};

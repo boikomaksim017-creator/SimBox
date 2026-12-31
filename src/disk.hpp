@@ -8,6 +8,24 @@ extern "C" int FlushFileBuffers(void*);
 // file is the commit point, never the first write to the frame stream.
 struct Disk {
  Temp io;
+ static bool numbered(Temp& out,char (&name)[96],const char* pattern,int& number){
+  while(++number<=99999){
+   formatText(name,pattern,number);
+#ifdef _WIN32
+   out.f=CreateFileA(name,0x40000000,0,nullptr,1,0x80,nullptr);
+   if(out.f!=(void*)-1)break;
+   out.f=nullptr;
+   void* test=CreateFileA(name,0,7,nullptr,3,0x80,nullptr);
+   if(test==(void*)-1)return false;
+   CloseHandle(test);
+#else
+   out.f=fopen(name,"wbx");if(out.f)break;
+   if(errno!=EEXIST)return false;
+#endif
+  }
+  if(!out.f)return false;
+  return true;
+ }
  bool open(const char* name,bool writing,bool fresh=false){
 #ifdef _WIN32
   io.f=CreateFileA(name,writing?0xc0000000:0x80000000,0,nullptr,writing?(fresh?2:4):3,0x80,nullptr);
