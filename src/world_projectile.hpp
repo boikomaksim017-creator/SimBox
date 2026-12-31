@@ -28,9 +28,6 @@ struct FlightPages {
  // the compiler can leave the entire simulation in zero-filled storage.
  FlightPoint** data;
  int pages,capacity;
- FlightPages()=default;
- FlightPages(const FlightPages&)=delete;
- FlightPages& operator=(const FlightPages&)=delete;
  bool put(int index,FlightPoint p){
   if(index/pageSize==pages){
    if(pages==capacity){

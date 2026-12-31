@@ -27,7 +27,7 @@ struct Cache {
  struct Release {double time;NodeShape shape;};
  Release release[MAX_N];
  MassFrame massAt(double time,int hz)const{
-  double frame=clamp(time*hz,0.,double(frames-1));int i=int(frame);
+  double frame=replayFrame(time,hz,frames);int i=int(frame);
   return MassFrame::blendAt(massFrames[i],massFrames[minv(i+1,frames-1)],float(frame-i));
  }
  static constexpr int limit=MAX_N*(sizeof(Pose)+sizeof(NodeShape));
@@ -74,7 +74,7 @@ struct Cache {
  }
  bool sample(double time,int hz,Pose* dest,NodeShape* cells=nullptr){
   readFault=-1;if(!frames)return false;
-  double frame=clamp(time*hz,0.,double(frames-1));int a=int(frame);
+  double frame=replayFrame(time,hz,frames);int a=int(frame);
   Pose* x=at(a);if(!x)return false;
   Pose* y=frame==a?x:at(minv(frames-1,a+1));if(!y)return false;
   for(int i=0;i<n;++i){
@@ -185,7 +185,7 @@ struct Simulation {
   }
  }
  void detect(){compute.detect();}
- static constexpr const char* flightError="Не хватило памяти для записи траектории снаряда";
+ bool flightFailure(){return fail("Не хватило памяти для записи траектории снаряда");}
  bool partial;
  void stop(){
   compute.stop();busy=partial=false;cache.clear();lattice.debris.track.clear();
@@ -866,9 +866,9 @@ struct Simulation {
     if(opt.adaptive()){
      units=adaptiveFlight(s,span,ticks,frequency,offset);
      if(local.invalid)return fail("Ошибка баланса при контакте");
-     if(!units)return fail(flightError);
+     if(!units)return flightFailure();
     }
-    else if(!fly(s,ticks,frequency))return fail(flightError);
+    else if(!fly(s,ticks,frequency))return flightFailure();
     int interval=units*opt.rate;
     bool record=offset>0&&offset<=interval;
     if(record&&offset<interval&&!preserve){
@@ -893,7 +893,7 @@ struct Simulation {
    if(recheck)supports();
    int slices=opt.slices();
    for(int s=0;s<slices;s++){
-    if(!fly(s,slices,frequency))return fail(flightError);
+    if(!fly(s,slices,frequency))return flightFailure();
     if(!awake)continue;
     if(!integrate(dt/slices,s+1==slices?opt.iterations:1))
      return fail("Ошибка вычислителя. Расчёт прерван");

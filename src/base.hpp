@@ -138,6 +138,13 @@ inline NodeShape interpolate(const NodeShape& a,const NodeShape& b,float f){
  if((a.broken^b.broken)&NodeShape::rubble)return a;
  NodeShape s=a;for(int k=0;k<8;k++)s.p[k]+=(b.p[k]-a.p[k])*f;return s;
 }
+// A seek to n/hz may land a few ulps before or after n. Do not fetch
+// a neighbouring (possibly unreadable) page for a single-frame seek.
+inline double replayFrame(double t,int hz,int count){
+ double frame=clamp(t*hz,0.,double(count-1));
+ int nearest=int(frame+.5);
+ return frame-nearest<1.e-9&&nearest-frame<1.e-9?double(nearest):frame;
+}
 // SBX stores flags as 32-bit integers so malformed maps can be rejected.
 struct Detail {
  int depth,limit;float minCM;

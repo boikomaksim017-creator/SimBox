@@ -6,6 +6,7 @@
 #include <cassert>
 #include <type_traits>
 static_assert(std::is_trivially_default_constructible_v<Simulation>);
+static_assert(std::is_aggregate_v<FlightPages>);
 
 // Reproduce the suspended deck using only normal editor events.
 // Keep the west pier and remove the other three near their bases.
@@ -247,6 +248,11 @@ static void longReplay(){
   assert(world.local.distance(0,f,f.keys[i].time)==f.keys[i].depth);
  }
  assert(world.cache.sample(10,o.rate,sample)&&world.cache.sample(0,o.rate,sample));
+ for(int i=1;i<600;i++){
+  world.cache.loaded[0]=world.cache.loaded[1]=-1;
+  assert(world.cache.sample(i/60.,60,sample));
+  assert(world.cache.loaded[i%2]==i&&world.cache.loaded[(i+1)%2]==-1);
+ }
  f.trim(f.keys[12001].time);assert(f.count==12002&&f.first==1);
  world.stop();assert(!f.keys.data&&!f.keys.pages&&!f.count);
  // One provisional debris frame and a future launch must not leak into

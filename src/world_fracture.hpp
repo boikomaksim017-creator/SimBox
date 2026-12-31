@@ -50,7 +50,7 @@ struct ShardTrack {
  }
  bool sample(double time,int hz){
   readFault=-1;visible=0;if(!frames)return true;
-  double frame=clamp(time*hz,0.,double(frames-1));int a=int(frame),b=minv(a+1,frames-1);
+  double frame=replayFrame(time,hz,frames);int a=int(frame),b=minv(a+1,frames-1);
   auto x=at(a);if(!x)return false;
   if(frame==a){
    visible=pages[a].count;
@@ -233,7 +233,8 @@ struct ShardWorld {
  // are exact, even for chips that split again before the next snapshot.
  bool sample(double t,int hz){
   if(!track.sample(t,hz))return false;
-  int a=int(t*hz),b=a+1;
+  if(!track.frames)return true;
+  int a=int(replayFrame(t,hz,track.frames)),b=a+1;
   if(a<0||b>=track.frames)return true;
   int frequency=opt.clockHz();
   int left=int((long long)a*frequency/hz);
