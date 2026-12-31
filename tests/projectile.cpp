@@ -7,6 +7,8 @@ static Simulation w;
 static Scene s;
 static Options o;
 static auto& flight=w.flights[0];
+static Pose poses[MAX_N];
+static NodeShape cells[MAX_N];
 static void run(){
  assert(w.begin(s,o));
  assert(!flight.count&&flight.impactKey()<0);
@@ -54,6 +56,57 @@ int main(){
  e.delay=2;run();assert(!flight.count);
  e.diameter=3.1f;assert(!w.begin(s,o));
  e.diameter=.049f;assert(!w.begin(s,o));
+ // The old retry loop advanced through a still-intact face when all
+ // six retries referred to the very same unmoved wall.
+ s.make(3);
+ for(int x=-3;x<=3;x++)for(int y=0;y<9;y++)for(int z=-2;z<=2;z++)s.add(x,y,z);
+ o.defaults();o.duration=1;o.nodes=true;o.detail.depth=0;o.detail.fatigue=0;
+ o.rate=10;s.count=1;
+ e={{0,3.3f,21},{0,0,-1},0,0,0,50,200,1,.20f};
+ float sizes[]={.20f,2.f,3.f};
+ for(float diameter:sizes){
+  e.diameter=diameter;run();
+  assert(flight.first==1&&w.lattice.fractures>=28&&w.structure.broken>0&&w.moving>0);
+  assert(!w.lattice.debris.live);
+  auto hit=flight.keys[flight.first];
+  assert(hit.resume>=hit.time&&hit.resume-hit.time<.0042);
+  assert(len(flight.sample((hit.time+hit.resume)*.5,o).p-hit.p)<.00001f);
+  int front=(3*9+5)*5+4;double released=w.cache.release[front].time;
+  assert(released>=hit.time&&released-hit.time<.0042);
+  assert(w.cache.sample(hit.time-.00001,o.rate,poses,cells)&&!cells[front].broken);
+  assert(w.cache.sample(released+.00001,o.rate,poses,cells)&&(cells[front].broken&NodeShape::rubble));
+  auto after=cells[front];
+  assert(w.cache.sample(hit.time-.00001,o.rate,poses,cells)&&!cells[front].broken);
+  assert(w.cache.sample(released+.00001,o.rate,poses,cells)&&!memcmp(&after,&cells[front],sizeof(after)));
+  printf("L0 concrete: %.2f m, %d struts, %d joints, release %.6f s, contact %.6f s\n",
+   double(diameter),w.lattice.fractures,w.structure.broken,released,hit.time);
+ }
+ // An intact reinforced wall must stop the same projectile. Allow 4 cm
+ // of elastic deflection but never entry into the next layer.
+ for(int i=0;i<s.n;i++)s.set(i,palette[3].paint);
+ o.strength=5;e.diameter=.20f;
+ run();assert(flight.first>0&&!w.lattice.fractures);
+ for(int k=0;k<=2000;k++)assert(flight.sample(k*.0005,o).p.z>1.496f+e.ballRadius()-.04f);
+ // A weak projectile does not get a guaranteed fracture. The damage
+ // threshold still depends on mass, material and incident velocity.
+ for(int i=0;i<s.n;i++)s.set(i,palette[0].paint);
+ e.mass=1;e.speed=5;e.p.z=2.1f;o.strength=1;
+ run();assert(flight.first>0&&!w.structure.broken&&!w.lattice.fractures);
+ // At low recording rates the new pieces must appear in the same
+ // substep as the source disappears, even in a disk-backed recording.
+ e.mass=50;e.speed=200;e.p.z=21;e.diameter=.36f;
+ o.disk=true;o.detail=Detail::standard();o.detail.limit=256;
+ run();assert(flight.first>0&&w.lattice.debris.live);
+ auto& d=w.lattice.debris;
+ for(int k=0;k<200;k++){
+  double time=k/1000.;
+  assert(w.cache.sample(time,o.rate,poses,cells)&&d.sample(time,o.rate));
+  double kg[MAX_N]={};
+  for(int j=0;j<d.track.visible;j++){
+   auto& f=d.parts[d.track.view[j].id];kg[f.owner]+=f.mass;
+  }
+  for(int i=0;i<s.n;i++)assert(ab(float(kg[i])-((cells[i].broken&NodeShape::rubble)?s.kg[i]:0.f))<.001f);
+ }
  printf("Projectile: fast edge CCD, mass, bounce, delayed shot, two passes, seek PASS\n");
  w.stop();
 }

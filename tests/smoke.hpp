@@ -372,14 +372,50 @@ static int smokeTest(){
   app.cam.p=V{0,2.60f,-1.7f}-app.cam.d*8.f;
  };
  exitView();app.t=impactTime+.09;frame();shot("projectile-exit");
+ // Reproduce the reported 50 kg, 200 m/s shot with fine detail disabled.
+ // Compare two diameters at different points on the same stepped wall.
+ key(27);app.load(0);app.scene.make(3);app.options.defaults();
+ app.options.nodes=true;app.options.duration=5;detail.depth=0;detail.fatigue=0;
+ for(int x=-12;x<=12;x++){
+  for(int z=-3;z<=2;z++)for(int y=0;y<20;y++)app.scene.add(x,y,z);
+  for(int step=0;step<4;step++)for(int y=0;y<5-step;y++)app.scene.add(x,y,-4-step);
+ }
+ app.scene.events[0]={{-3,7.5f,24},{0,0,-1},0,0,.65f,50,200,1,2.f};
+ app.scene.events[1]={{3,7.5f,24},{0,0,-1},0,0,1.65f,50,200,1,.20f};
+ app.scene.count=2;app.edit();
+ if(app.scene.n!=3350||!app.file.encode(app.scene,app.options))return 135;
+ if(getenv("SIMBOX_PACKAGE_EXAMPLES")){
+  const char* name="Impact-50kg.sbx";int i=0;do{app.file.path[i]=PathChar(name[i]);}while(name[i++]);
+  if(app.file.exists()||!app.file.write()||!app.file.read())return 136;
+ }
+ key(32);while(app.mode==BAKE)app.work();
+ if(app.mode!=PLAYBACK||app.options.fine()||d.live||app.sim.lattice.fractures<56)return 137;
+ double hits[2]={};
+ for(int i=0;i<2;i++){
+  auto& path=app.sim.flights[i];if(path.first<1)return 138;
+  hits[i]=path.keys[path.first].time;
+  int target=((i?17:7)*134)+5*20+12;
+  double release=app.sim.cache.release[target].time;
+  if(release<hits[i]||release>hits[i]+.006)return 139;
+  key('J');if(app.focusFlight!=i||app.recorded[target].broken||app.t>=hits[i])return 140;
+  shot(i?"small-before":"large-before");
+  app.t=hits[i]+.010;frame();shot(i?"small-contact":"large-contact");
+  int lost=0;
+  for(u32 bits=app.recorded[target].broken&(NodeShape::rubble-1);bits;bits&=bits-1)lost++;
+  if(!(app.recorded[target].broken&NodeShape::rubble)||lost!=28)return 141;
+  app.t=hits[i]+.34;frame();shot(i?"small-after":"large-after");
+  app.t=hits[i]-.0001;frame();if(app.recorded[target].broken)return 142;
+  printf("Impact 3350 L0: diameter %.2f m, contact %.6f, release %.6f, links lost in target %d PASS\n",
+    double(app.scene.events[i].diameter),hits[i],release,lost);
+ }
  if(getenv("SIMBOX_CAPTURE_FRACTURE")){
   FILE* pcm=fopen("fracture.pcm","wb");if(!pcm)return 118;
-  app.hidden=true;app.jumpToShot();
-  for(int k=0;k<180;k++){
+  app.hidden=true;
+  for(int k=0;k<240;k++){
    char name[64];formatText(name,"fracture-%03d",k);
-   if(k==90)exitView();
-   float speed=k<90?.025f:.08f;
-   app.t=impactTime+(k<90?-.034:-.015)+(k%90)*speed/30.;frame();shot(name);
+   if(k%120==0)app.jumpToShot();
+   float speed=.10f;
+   app.t=hits[k/120]-.030+(k%120)*speed/30.;frame();shot(name);
    for(int a=0;a<800;a+=400){
     short samples[800];ImpactAudio::mix(samples,400,d.log,app.t+a*speed/24000.,speed,app.cam.p,app.cam.r);
     if(fwrite(samples,2,800,pcm)!=800)return 119;
@@ -394,7 +430,7 @@ static int smokeTest(){
   for(int x=-12;x<=12;x++)for(int y=0;y<26;y++)for(int z=-2;z<=2;z++)app.scene.add(x,y,z);
   for(int x=-12;x<=12;x++)for(int z=-2;z<=1;z++)app.scene.add(x,26,z);
   app.scene.events[0]={{0,7.5f,1.5f},{},23,5.1f,.65f,0,0,0};app.scene.count=1;
-  app.edit();app.options.duration=3;detail.grid=1;
+  app.edit();app.options.duration=3;detail=Detail::standard();detail.depth=4;detail.minCM=3.75f;detail.grid=1;
   key(32);while(app.mode==BAKE)app.work();
   if(app.mode!=PLAYBACK||app.scene.n!=3350||!d.live||d.live>detail.limit)return 133;
   app.cam.yaw=.29f;app.cam.tilt=-.18f;app.cam.basis();

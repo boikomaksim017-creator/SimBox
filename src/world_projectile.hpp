@@ -5,9 +5,13 @@
 // changes of velocity at contact, independently of the scene snapshot rate.
 struct FlightPoint {
  V p,v;double time;bool resting;
+ // An inward-moving contact must wait for the other body to advance.
+ // The next sweep resumes with the velocity from impulse exchange.
+ double resume=0;
  FlightPoint at(double t,const Options& settings)const{
-  if(resting||t<=time)return {p,v,t,resting};
-  double h=t-time,k=settings.drag;
+  double start=maxv(time,resume);
+  if(resting||t<=start)return {p,v,t,resting,resume};
+  double h=t-start,k=settings.drag;
   double decay=k*h>.00001?exp(-k*h):1.-k*h+.5*k*k*h*h;
   double length=k*h>.00001?(1.-decay)/k:h*(1.-.5*k*h);
   double fall=k*h>.00001?(h-length)/k:.5*h*h;

@@ -192,6 +192,8 @@ struct NodeLattice {
   auto& b=state[i];Surface mat=scene->surface[i];auto m=response[mat.kind];
   float limit=root(mat.hardness)*options.strength;
   auto& c=debris.cells[i];int kind=mat.kind;
+  bool direct=c.direct>debris.threshold(i);
+  c.direct=0;
   float collision=c.peak,impact=maxv(c.peak,c.shock);
   float load=impact/debris.threshold(i);
   if(options.fine()&&options.detail.crumbs)c.wear+=laws[kind].wear*c.slide*dt*minv(1.f,c.peak)*.18f;
@@ -255,7 +257,9 @@ struct NodeLattice {
   }
   c.damage=maxv(c.damage,maxv(c.wear,float(broken)/8.f));
   if(!debris.scanning)debris.log.mark(i,debris.time,s.center(),kind,peakDamage,from,to);
-  bool crushed=debris.enabled&&(c.wear>=1||load>=1.8f||impact>debris.threshold(i));
+  // Detail selects the debris representation. A crushing impact is
+  // allowed to destroy a cell even when fine fragments are disabled.
+  bool crushed=direct||(debris.enabled&&(c.wear>=1||load>=1.8f||impact>debris.threshold(i)));
   if(!capacity&&(crushed||c.damage>=1)){
    // No leaf slots remain. Release the cell as a coarse body so the
    // budget cannot turn the rest of the damaged wall into a rigid slab.
@@ -425,7 +429,14 @@ struct NodeLattice {
   }
  }
  bool advance(Masonry& g,Pool& pool,Particle* body,Pose* pose){
-  debris.time=float(++debris.substep)/(options.hz*options.sub*options.slices());predict();
+  debris.time=float(++debris.substep)/(options.hz*options.sub*options.slices());
+  // Release failed contacts before the seam solve can dissipate the
+  // incoming momentum into the entire connected component.
+  for(int i=0;i<n;i++)if(debris.cells[i].direct>0&&debris.cells[i].direct>debris.threshold(i)){
+   for(int id:g.link[i])if(id>=0&&!g.joints[id].broken)expose(g,id);
+   g.separate(i,*scene);
+  }
+  predict();
   int loops=options.passes()+options.iterations;
   for(int it=0;it<loops;it++){
    solveCells(pool,it);

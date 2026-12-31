@@ -22,6 +22,10 @@ struct MassFrame {
 };
 struct Cache {
  MassFrame* massFrames;
+ // The ball is sampled between frames. Store the one irreversible
+ // transition per cell as well, so it cannot hide behind an old face.
+ struct Release {double time;NodeShape shape;};
+ Release release[MAX_N];
  MassFrame massAt(double time,int hz)const{
   double frame=clamp(time*hz,0.,double(frames-1));int i=int(frame);
   return MassFrame::blendAt(massFrames[i],massFrames[minv(i+1,frames-1)],float(frame-i));
@@ -31,7 +35,9 @@ struct Cache {
  Compute* video;byte* ram;bool nodes;Temp file;int n,frames,loaded[2];u32 stride;
  void clear(){if(massFrames)free(massFrames);massFrames=nullptr;if(ram)free(ram);ram=nullptr;video=nullptr;file.close();frames=0;loaded[0]=loaded[1]=-1;}
  bool init(Options o,int count,Compute* machine){
-  clear();n=count;nodes=o.nodes;stride=n*(sizeof(Pose)+(nodes?sizeof(NodeShape):0));
+  clear();n=count;nodes=o.nodes;
+  if(nodes)for(int i=0;i<n;i++)release[i].time=-1;
+  stride=n*(sizeof(Pose)+(nodes?sizeof(NodeShape):0));
   massFrames=(MassFrame*)malloc(o.frames()*sizeof(MassFrame));if(!massFrames)return false;
   if(o.video){
    if(!machine||o.bytes(n)>u64(o.videoMB)*1048576||!machine->videoInit(o.bytes(n)))return false;
@@ -64,8 +70,17 @@ struct Cache {
   if(!frames)return false;
   double frame=clamp(time*hz,0.,double(frames-1));int a=int(frame);
   Pose* x=at(a);Pose* y=at(minv(frames-1,a+1));if(!x||!y)return false;
-  if(cells&&nodes)for(int i=0;i<n;i++)cells[i]=interpolate(((NodeShape*)(x+n))[i],((NodeShape*)(y+n))[i],float(frame-a));
-  for(int i=0;i<n;++i)dest[i]=blend(x[i],y[i],float(frame-a));
+  for(int i=0;i<n;++i){
+   dest[i]=blend(x[i],y[i],float(frame-a));
+   if(!cells||!nodes)continue;
+   const auto& left=((NodeShape*)(x+n))[i];const auto& right=((NodeShape*)(y+n))[i];
+   auto& key=release[i];
+   if(((left.broken^right.broken)&NodeShape::rubble)&&key.time>=0&&time>=key.time){
+    double span=double(a+1)/hz-key.time;
+    cells[i]=interpolate(key.shape,right,span>0?clamp(float((time-key.time)/span),0.f,1.f):1.f);
+   }else cells[i]=interpolate(left,right,float(frame-a));
+   if((left.broken^right.broken)&NodeShape::rubble)dest[i].p=cells[i].center();
+  }
   return true;
  }
 };
@@ -406,7 +421,11 @@ struct Simulation {
   }else if(opt.nodes){
    auto& b=lattice.state[id];
    for(int k=0;k<8;k++)b.v[k]+=impulse*(-weight[k]*b.inv[k]);
-   shards.observe(id,j/scene.kg[id],len(tangent));
+   float speed=j/scene.kg[id];
+   shards.observe(id,speed,len(tangent));
+   // Measure the impulse before XPBD projects it onto supports and
+   // caps node travel. L0 chips are already detached, not intact cells.
+   if(hit.chip<0)shards.cells[id].direct=maxv(shards.cells[id].direct,speed);
   }else{
    auto& a=body[id];
    float speed=j/a.kg;
@@ -434,9 +453,13 @@ struct Simulation {
     if(hit.fraction>1)break;
     time+=(endTime-time)*hit.fraction;
     auto point=key.at(time,opt);ballResponse(e,point,hit);
+    // Remaining flight into the contact plane is not free space.
+    // Wait for the lattice/rigid solver to move the obstruction. The
+    // retry limit must never mean "integrate the rest without CCD".
+    bool hold=retry==5||dot(point.v,hit.normal)<-1.e-5f;
+    if(hold)point.resume=endTime;
     track.record(point,hit.id<0);
-    if(retry==5||point.resting)break;
-    time+=.0000001;
+    if(hold||point.resting||track.keys[track.count-1].resting)break;
    }
   }
  }
@@ -579,6 +602,10 @@ struct Simulation {
     }
     fly(s,slices,frequency);
     if(!lattice.advance(structure,compute.cpu,body,now))return fail("Нестабильный шаг. Увеличьте точность");
+    if(!scanning&&!trial)for(int i=0;i<n;i++){
+     if((lattice.shape[i].broken&NodeShape::rubble)&&cache.release[i].time<0)
+      cache.release[i]={double(lattice.debris.substep)/(frequency*slices),lattice.shape[i]};
+    }
     if(record){
      float fraction=float(offset)/opt.rate;
      for(int i=0;i<n;i++)lattice.snap[i]=offset==opt.rate?lattice.shape[i]:interpolate(lattice.previous[i],lattice.shape[i],fraction);

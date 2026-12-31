@@ -117,7 +117,9 @@ inline Q deltaSpin(Q q,V omega,float dt){
 }
 struct ShardWorld {
  struct Fragment {
-  Pose pose;V v,spin,axis[3],half;
+  Pose pose,birthPose;int born,died;V v,spin,axis[3],half;
+  void beginLife(int step){born=step;died=0;birthPose=pose;}
+  void retireAt(int step){died=step;dead=true;}
   float mass,radius,peak,wear,age,slideWork,residual;
   int seed,cornerBit,wornCorner;
   int owner,level,next;bool dead;
@@ -143,7 +145,7 @@ struct ShardWorld {
   void kick(V r,V impulse){v+=impulse*(1/mass);spin+=invI(cross(r,impulse));}
  } parts[maxPieces];
  struct Cell {
-  float risk,peak,slide,wear,shock,damage,local[8];bool refined,retired,coarse;int leaves;
+  float risk,peak,slide,wear,shock,damage,local[8],direct;bool refined,retired,coarse;int leaves;
   V sum;
  } cells[MAX_N];
  int used,live,hot,splits,secondary,chips,refined,blocked,deepest,wearBreaks,heads[BUCKETS];
@@ -168,6 +170,43 @@ struct ShardWorld {
   reserve=minv(sites,limit/16);
   quota=maxv(8,limit/maxv(sites,1));
   if(settings.detail.adaptive)quota=maxv(quota,8+7*maxv(0,settings.detail.levels()-1));
+ }
+ // Poses are cached at the chosen recording rate. Birth/death steps
+ // are exact, even for chips that split again before the next snapshot.
+ bool sample(double t,int hz){
+  if(!track.sample(t,hz))return false;
+  int a=int(t*hz),b=a+1;
+  if(a<0||b>=track.frames)return true;
+  int frequency=opt.steps()/opt.duration*opt.slices();
+  int left=int((long long)a*frequency/hz);
+  int current=int(t*frequency+1.e-8);
+  if(current<=left)return true;
+  int count=0;
+  for(int j=0;j<track.visible;j++){
+   auto item=track.view[j];auto& p=parts[item.id];
+   if(p.dead&&p.died<=current)continue;
+   if(p.dead&&double(p.died)*hz<=double(b)*frequency){
+    double span=double(p.died)/frequency-double(a)/hz;
+    if(span>0)item.pose=blend(item.pose,p.pose,float((t-double(a)/hz)/span));
+   }
+   track.view[count++]=item;
+  }
+  int start=0,end=used;
+  while(start<end){
+   int m=(start+end)/2;if(parts[m].born<=left)start=m+1;else end=m;
+  }
+  auto next=track.at(b);if(!next)return false;
+  int j=0;
+  for(int id=start;id<used&&parts[id].born<=current;id++){
+   auto& p=parts[id];if(p.dead&&p.died<=current)continue;
+   while(j<track.pages[b].count&&next[j].id<id)j++;
+   bool recorded=j<track.pages[b].count&&next[j].id==id;
+   double birth=double(p.born)/frequency,until=recorded?double(b)/hz:double(p.died)/frequency;
+   float f=until>birth?clamp(float((t-birth)/(until-birth)),0.f,1.f):0.f;
+   if(count>=maxLeaves)return false;
+   track.view[count++]={id,blend(p.birthPose,recorded?next[j].pose:p.pose,f)};
+  }
+  track.visible=count;return true;
  }
  int capture(){
   int count=0;
@@ -209,7 +248,7 @@ struct ShardWorld {
    V r=rotate(parent.pose.q,offset);
    auto& f=parts[used++];live++;f={};f.seed=used-1;f.owner=i;f.level=parent.level+1;
    f.mass=parent.mass*.125f;f.pose={parent.pose.p+r,parent.pose.q};
-   f.half=h;f.axes();f.radius=len(h);
+   f.half=h;f.axes();f.radius=len(h);f.beginLife(substep);
    f.v=nodal?parent.v+(nodal[a]-parent.v)*.62f:parent.v+cross(parent.spin,r);
    f.spin=parent.spin;
    // Radial release of a small share of the energy lost in a hard
@@ -247,7 +286,7 @@ struct ShardWorld {
      if(s>score){score=s;best=k;}
     }
     if(score<1.05f)break;
-    auto& f=parts[best];f.dead=true;group=used;
+    auto& f=parts[best];f.retireAt(substep);group=used;
     splitLayer(f,f.residual*1.25f,nullptr,0);
    }
   }
@@ -257,7 +296,7 @@ struct ShardWorld {
    if(opt.detail.adaptive&&f.residual<1.05f+.48f*rnd(a*117+29))continue;
    if(!room(7)){blocked++;break;}
    if(!canRefine(f.owner,7))break;
-   f.dead=true;splitLayer(f,f.residual,nullptr,0);
+   f.retireAt(substep);splitLayer(f,f.residual,nullptr,0);
   }
  }
  bool retire(int i,NodeShape& s,const V* velocities,float load,float impact=0){
@@ -291,7 +330,7 @@ struct ShardWorld {
   cells[a.owner].leaves++;
   float scale=1.f/(1<<delta),fraction=scale*scale*scale;
   auto& core=parts[used++];auto& flake=parts[used++];
-  core=flake=a;a.dead=true;live++;chips++;
+  core=flake=a;a.retireAt(substep);live++;chips++;
   core.wear=core.slideWork=flake.wear=flake.slideWork=0;
   core.cornerBit=1<<a.wornCorner;
   flake.cornerBit=0;flake.level+=delta;flake.age=0;flake.seed=used-1;
@@ -310,6 +349,7 @@ struct ShardWorld {
   V v=cross(a.spin,drift)+unit(drift)*minv(1.f,a.slideWork*2);
   core.pose.p+=drift*(-fraction);flake.pose.p+=drift*(1-fraction);
   core.v+=v*(-fraction);flake.v+=v*(1-fraction);
+  core.beginLife(substep);flake.beginLife(substep);
   event(a.owner,flake.pose.p,unit(drift),.26f,SCRAPE);
  }
  // Impulse at the contact patch. The opposite impulse is applied to
@@ -481,7 +521,7 @@ struct ShardWorld {
    if(!canRefine(a.owner,7))continue;
    if(a.wear>=1)wearBreaks++;
    secondary++;
-   a.dead=true;split(a,load,nullptr,release);event(a.owner,a.pose.p,{0,1,0},load*.34f,CRUSH);
+   a.retireAt(substep);split(a,load,nullptr,release);event(a.owner,a.pose.p,{0,1,0},load*.34f,CRUSH);
   }
   // Keep the retired source pose at its mass centroid for inspection.
   for(int i=0;i<scene->n;i++)if(cells[i].retired)cells[i].sum={};

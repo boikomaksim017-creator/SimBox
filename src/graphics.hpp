@@ -457,7 +457,7 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
      if(hideGrid)p+=(p-pose[i].p)*((pitch-blockSide)/blockSide);
      all[n].nodes[j]=p;
     }
-    int rim=d&&d->enabled?d->log.rim(i,float(floor(time*d->opt.rate+.00001)/d->opt.rate)):0;
+    int rim=d&&d->enabled?d->log.rim(i,time):0;
     float rough=laws[scene.surface[i].kind].roughness;
     if(rim&&rough>=.20f){
      auto& edge=rims[rimCount++];edge=all[n];

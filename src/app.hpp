@@ -270,7 +270,7 @@ struct Application {
    if(i<2){line(x+62,24,x+67,29,2,inactive);line(x+67,29,x+62,34,2,inactive);}x+=91;
   }
   if(mode==PLAYBACK){if(btn(W-186,11,166,35,"В редактор    Esc"))edit();}
-  else{label(W-108,29,"v0.4.1",13,muted,2);if(btn(W-94,12,74,34,"Tab",0,14))hidden=true;}
+  else{label(W-108,29,"v0.4.2",13,muted,2);if(btn(W-94,12,74,34,"Tab",0,14))hidden=true;}
  }
  void sidebar(){
   float x=17,y=76,w=213;
@@ -584,7 +584,9 @@ struct Application {
   label(x+17,y+129,s,15,orange);
   if(options.nodes&&selected<0){
    label(x+17,y+160,"Узлы    /    Выберите блок",14,white);
-   formatText(s,"Разрывы внутри блоков    %d",sim.cache.massAt(t,options.rate).struts);label(x+17,y+184,s,13,muted);
+   int broken=0;
+   for(int i=0;i<scene.n;i++)for(u32 bits=recorded[i].broken&(NodeShape::rubble-1);bits;bits&=bits-1)broken++;
+   formatText(s,"Разрывы внутри блоков    %d",broken);label(x+17,y+184,s,13,muted);
   }
   if(selected>=0){
    rect(x+15,y+155,250,1,border);formatText(s,"№ %d    %s    %.1f кг",selected+1,palette[scene.surface[selected].kind].title,double(scene.kg[selected]));label(x+17,y+182,s,16);
@@ -773,7 +775,7 @@ struct Application {
    }
   }
   if(mode==BAKE){overlay();input.click=false;}
-  if(mode==PLAYBACK&&(!sim.cache.sample(t,options.rate,poses,recorded)||(options.fine()&&!sim.lattice.debris.track.sample(t,options.rate)))){edit();notify("Ошибка чтения кэша");}
+  if(mode==PLAYBACK&&(!sim.cache.sample(t,options.rate,poses,recorded)||(options.fine()&&!sim.lattice.debris.sample(t,options.rate)))){edit();notify("Ошибка чтения кэша");}
   if(mode==PLAYBACK&&playing&&options.nodes&&options.detail.sound)
    audio.tick(sim.lattice.debris.log,t,speed(),cam.p,cam.r);
   else audio.pause();
