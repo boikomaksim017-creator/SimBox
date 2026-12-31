@@ -231,7 +231,7 @@ struct BallSpec {
  int recipe,contact;
  float rho,friction,restitution;
  bool valid()const{
-  return (contact==0||contact==1)&&rho>=0&&rho<=50000&&friction>=0&&friction<=2&&restitution>=0&&restitution<=1;
+  return (contact==0||contact==1)&&(rho==0||rho>=.1f)&&rho<=50000&&friction>=0&&friction<=2&&restitution>=0&&restitution<=1;
  }
 };
 struct Event {

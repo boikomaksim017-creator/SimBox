@@ -687,6 +687,17 @@ static int smokeTest(){
  key('P');typeAt(965,410,"100");click(915,657);
  if(!app.workshop.error||lab.limits.speed!=450)return 204;
  key(27);
+ // The last material in the selector is the player's fourth recipe.
+ click(1125,238);frame();
+ if(configured.ball.recipe!=4||ab(configured.density()-1200)>.01f)return 205;
+ key('B');key('M');frame();
+ if(app.workshop.slot!=4)return 206;
+ typeAt(965,376,"1600");click(956,657);
+ if(ab(configured.density()-1600)>.01f||!app.file.encode(lab,app.options))return 207;
+ key('Z');if(ab(configured.density()-1200)>.01f)return 208;
+ key(27);app.load(0);key('B');key('P');click(672,555);click(915,657);
+ if(ab(lab.kg[0]-densities[0]*volume(BLOCK,blockSide))>.001f)return 209;
+ key('Z');if(lab.kg[0]!=48)return 210;
  printf("Panel house, density brush, material authoring, map limits, custom ball and undo PASS\n");
  printf("Rendering, input, edit, cancel, playback, event tools, Nodes+ and energy: PASS\n");
  return 0;

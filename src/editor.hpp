@@ -139,7 +139,7 @@ struct MapEditor {
    if(planned[address(p)]||(slice&&p.y>level))continue;
    int i=at(p);
    if(empty){if(i<0)add(p,brush);continue;}
-   if(i<0||s.surface[i].kind!=target.surface.kind||(strict&&!samePaint(target,s.paint(i))))continue;
+   if(i<0||s.recipe[i]!=target.recipe||s.surface[i].kind!=target.surface.kind||(strict&&!samePaint(target,s.paint(i))))continue;
    if(fillMode==FACE_FILL&&onSurface){
     Cell out=offsets[2*normal+(faceSide<0)];
     Cell q={p.x+out.x,p.y+out.y,p.z+out.z};

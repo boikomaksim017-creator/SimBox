@@ -81,7 +81,8 @@ inline void Application::instruments(){
   float infoX=input.x+24,infoY=clamp(input.y+16,175.f,Ht-301);
   if(infoX+284>W-(studio?315:mode==EDIT?354:315))infoX=input.x-306;
   box(infoX,infoY,282,149,0xfa131c25,8);
-  rect(infoX,infoY+13,3,22,kind<0?orange:palette[kind].rgb);
+  int slot=ball?e.ball.recipe:scene.recipe[id];
+  rect(infoX,infoY+13,3,22,scene.recipes.has(slot)?scene.recipes.get(slot).color:kind<0?orange:palette[kind].rgb);
   formatText(msg,"%s %d    /    %s",ball?"Снаряд":fractured?"Исх. блок":formTitle(scene.form[id]),(ball?shot:id)+1,ball?scene.ballTitle(e):scene.title(id));
   label(infoX+14,infoY+23,msg,minv(15.f,15.f*251/maxv(1.f,width(msg,15))),white);
   formatText(msg,"%s   %.4g м      /      %.5g кг",ball||scene.form[id]==SPHERE?"Диаметр":scene.form[id]?"Габарит":"Ребро",double(ball?e.diameter:scene.dims.edge),double(mass));

@@ -69,5 +69,12 @@ int main(){
   BallHit floor;floor.normal={0,1,0};world.ballResponse(ball,v,floor);
   assert(v.v.y>last);last=v.v.y;
  }
+ Event custom=e;custom.material=0;custom.ball={0,1,1600,.8f,.9f};
+ custom=scene.inWorld(custom);
+ FlightPoint high={{},{3,-10,0}},low=high;
+ BallHit floor;floor.normal={0,1,0};world.ballResponse(custom,high,floor);
+ custom.ball.friction=custom.ball.restitution=0;
+ world.ballResponse(custom,low,floor);
+ assert(high.v.y>low.v.y&&ab(high.v.x)<ab(low.v.x));
  printf("Scale: SI flight, 8 densities, shape sweeps, material bounce and SBX v8 PASS\n");
 }

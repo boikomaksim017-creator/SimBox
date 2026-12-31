@@ -145,6 +145,10 @@ m.turns=1;
  assert(loaded.recipes.count==1&&loaded.recipes.get(1).color==0xbada55);
  assert(loaded.events[0].ball.recipe==1&&ab(loaded.events[0].density()-2160)<.01f);
  for(int i=0;i<s.n;i++)assert(samePaint(loaded.paint(i),s.paint(i)));
+ // Adjacent materials can both use the brick fracture law.
+ m.reset(s);m.normal=1;m.slice=false;m.fillMode=VOLUME_FILL;m.strict=false;
+ s.recipe[2]=0;m.brush=palette[3].paint;m.tool=FILL;
+ m.preview(s,{},{0,0,0});assert(m.amount==2);s.recipe[2]=1;
  s.events[0].ball.recipe=2;assert(!file.encode(s,opt));
  s.events[0].ball.recipe=1;s.recipe[1]=2;assert(!file.encode(s,opt));
  s.recipe[1]=1;s.limits.blocks=2;assert(!file.encode(s,opt));

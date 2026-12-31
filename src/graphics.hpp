@@ -882,11 +882,14 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
     V p=position(edit->plan[k],scene.phase);
     Paint ink=edit->tool==ERASE&&!edit->overflow?scene.paint(edit->at(edit->plan[k])):edit->inks[k];
     float highlight=(edit->tool==ERASE||edit->overflow)?4.f:3.f;
-    if(ink.form==SPHERE)balls[shots+ghosts++]={{p,{0,0,0,1}},.299f,1.f,highlight,float(9+ink.surface.kind)};
-    else{
+    if(ink.form==SPHERE){
+     auto& obj=balls[shots+ghosts++];
+     obj={{p,{0,0,0,1}},.299f,1.f,highlight,float(9+ink.surface.kind)};
+     obj.tint=tint(ink.recipe);
+    }else{
      if(ink.form>=PRISM)p.y-=blockSide/6;
      all[n+1+pending++]={{p,{0,0,0,1}},.299f,1.f,highlight,float(ink.surface.kind)};
-     all[n+pending].detail.z=float(ink.form);
+     all[n+pending].detail.z=float(ink.form);all[n+pending].tint=tint(ink.recipe);
     }
    }
   }

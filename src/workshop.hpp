@@ -65,11 +65,11 @@ inline void Application::finishWorkshop(){
   for(int i=0;i<scene.count;i++)if(scene.events[i].ball.recipe==w.slot)scene.recipes.bind(scene.events[i],w.slot);
   useRecipe(w.slot);syncTools();
  }else if(w.page==2){
-  if(w.limits.blocks<scene.n){w.error="На карте больше блоков. Увеличьте лимит";return;}
+  if(w.limits.blocks<scene.n){w.error="Блоков больше лимита";return;}
   if(!w.limits.valid()){w.error="Проверьте значения";return;}
   for(int k=0;k<scene.count;k++){
    auto& e=scene.events[k];
-   if(e.projectile&&!e.validBall(w.limits)){w.error="Установленный снаряд превышает лимит";return;}
+   if(e.projectile&&!e.validBall(w.limits)){w.error="Снаряд на карте превышает лимит";return;}
   }
   map.history.mark(scene);
   scene.limits=w.limits;
@@ -151,9 +151,10 @@ inline void Application::limitsPanel(float x,float y){
  number(x,y+290,615,"Диаметр, м     /     до 6",l.diameter,.05f,6,.05f,"%.3g");
  label(x,y+344,"У сплошных шаров масса определяется объёмом и плотностью.",14,muted);
  rect(x,y+372,615,1,border);
- if(btn(x,y+395,284,36,w.recalculate?"Пересчитать по плотности":"Сохранить массы блоков",w.recalculate,14))w.recalculate=!w.recalculate;
+ if(btn(x,y+395,175,36,"Сохранить массы",!w.recalculate,14))w.recalculate=false;
+ if(btn(x+181,y+395,226,36,"Пересчитать по плотности",w.recalculate,14))w.recalculate=true;
  if(btn(x+425,y+395,190,36,"Исходные лимиты",0,14))l=Limits::standard();
- label(x,y+454,w.recalculate?"Массы всех блоков заменятся по материалу и форме.":"Нажмите слева для пересчёта старой карты по плотности.",14,w.recalculate?orange:muted);
+ label(x,y+454,w.recalculate?"Массы всех блоков заменятся по материалу и форме.":"Пересчёт затронет все детали карты, включая ручные массы.",14,w.recalculate?orange:muted);
 }
 inline void Application::ballPanel(float x,float y){
  auto& w=workshop;auto& e=w.shot;auto& l=scene.limits;
@@ -167,11 +168,12 @@ inline void Application::ballPanel(float x,float y){
  number(x,y+172,615,"Диаметр, м",e.diameter,.05f,l.diameter,.05f,"%.3g");
  number(x,y+211,615,"Скорость, м/с",e.speed,.1f,l.speed,5,"%.5g");
  number(x,y+250,615,"Задержка, с",e.delay,0,5,.05f,"%.3g");
- if(btn(x,y+299,275,32,e.ball.contact?"Собственные свойства":"Свойства цели",e.ball.contact,14))e.ball.contact=!e.ball.contact;
+ if(btn(x,y+299,296,32,"Задать трение и отскок",e.ball.contact,14))e.ball.contact=1;
+ if(btn(x+308,y+299,307,32,"Использовать свойства цели",!e.ball.contact,14))e.ball.contact=0;
  if(e.ball.contact){
   number(x,y+345,615,"Трение",e.ball.friction,0,2,.02f,"%.2f");
   number(x,y+383,615,"Отскок",e.ball.restitution,0,1,.02f,"%.2f");
- }else label(x,y+366,"Нажмите выше, чтобы настроить трение и отскок шара.",14,muted);
+ }else label(x,y+366,"Сейчас трение и отскок зависят только от поверхности удара.",14,muted);
  formatText(msg,"%.6g кг      /      %.6g кг/м³      /      %.5g кДж",double(e.massKg()),double(e.density()),.0005*e.massKg()*e.speed*e.speed);
  label(x,y+450,msg,16,0x86e5e8);
 }
