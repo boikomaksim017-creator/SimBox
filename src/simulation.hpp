@@ -642,7 +642,7 @@ struct Simulation {
   }
   for(int k=0;k<structure.count;k++){
    auto& edge=structure.joints[k];if(edge.broken)continue;
-   for(auto& pin:lattice.seams[k].joint)if(pin.damage<1)e.elastic+=lattice.pinEnergy(edge,pin);
+   e.elastic+=lattice.seamEnergy(structure,k);
   }
   for(int i=0;i<scene.count;i++){
    auto& f=flights[i];if(!f.count)continue;

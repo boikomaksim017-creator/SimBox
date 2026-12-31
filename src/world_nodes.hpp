@@ -20,6 +20,7 @@ struct NodeLattice {
  struct Particle8 {V v[8],old[8],incoming[8];float inv[8],floorSpeed[8],impact[8];Beam link[28];};
  struct Corner {V lambda,plastic;float damage;};
  struct Seam {Corner joint[4];};
+ V contactStep[MAX_N][8];
  Particle8 state[MAX_N];Seam seams[3*MAX_N];
  NodeShape shape[MAX_N],previous[MAX_N],snap[MAX_N];
  const Scene* scene;Options options;int n,fractures;
@@ -101,10 +102,28 @@ struct NodeLattice {
   }
   return .5*dx*dx*soft/(beam.alpha*dt*dt);
  }
- double pinEnergy(const Joint& e,const Corner& p)const{
-  double invTime=1./(double(dt)*dt);
+ // Use the physical extension after projection. A multiplier can also
+ // contain static reactions from neighbouring constraints.
+ double pinEnergy(const Joint& e,int q,const Corner& p)const{
+  constexpr float offset=.5f*(pitch-blockSide)/blockSide;
+  const V *x=shape[e.a].p,*y=shape[e.b].p;
+  int u=corner(e.axis,q),v=u^(1<<e.axis);
+  V gap=(y[v]-x[u])*(1.f+offset)-(y[u]-x[v])*offset;
+  if(dot(p.plastic,p.plastic)>0){
+   V ex=unit(x[1]-x[0]+(x[7]-x[6]));
+   V ez=unit(cross(ex,x[2]-x[0]+(x[7]-x[5]))),ey=cross(ez,ex);
+   gap=gap-ex*p.plastic.x-ey*p.plastic.y-ez*p.plastic.z;
+  }
   double factor=options.detail.fatigue?1.-.78*p.damage:1.;
-  return 2.*dot(p.lambda,p.lambda)*invTime*invTime/(e.stiffness*factor);
+  return .125*e.stiffness*factor*dot(gap,gap);
+ }
+ double seamEnergy(const Masonry& g,int id)const{
+  double result=0;
+  for(int q=0;q<4;q++){
+   auto& pin=seams[id].joint[q];
+   if(pin.damage<1)result+=pinEnergy(g.joints[id],q,pin);
+  }
+  return result;
  }
  // Kinetic and potential energy at an accepted state. At L0 the eight
  // loose nodes carry the mass. At finer levels the live leaves do.
@@ -132,6 +151,7 @@ struct NodeLattice {
   return result;
  }
  void predict(){
+  if(options.adaptive())memset(contactStep,0,n*sizeof(contactStep[0]));
   for(int i=0;i<n;i++){
    if(debris.cells[i].retired)continue;
    auto& b=state[i];auto& s=shape[i];
@@ -238,7 +258,7 @@ struct NodeLattice {
      }
     }
     peak=maxv(peak,demand);
-    double stored=options.adaptive()?pinEnergy(e,pin):0;
+    double stored=options.adaptive()?pinEnergy(e,q,pin):0;
     if(options.fine()&&!options.detail.fatigue){if(demand>2.25f)pin.damage=1;}
     else if(demand>1)pin.damage+=dt*18.f*(demand-1)*(demand-1);
     if(options.detail.fatigue)pin.damage+=fatigueStep(demand,pin.damage,
@@ -413,7 +433,7 @@ struct NodeLattice {
    if(options.adaptive()){
     debris.energy.fracture+=strainEnergy(i);
     for(int id:g.link[i])if(id>=0&&!g.joints[id].broken)
-     for(auto& p:seams[id].joint)if(p.damage<1)debris.energy.fracture+=pinEnergy(g.joints[id],p);
+     debris.energy.fracture+=seamEnergy(g,id);
    }
    fractures+=28-broken;s.broken=(NodeShape::rubble<<1)-1;
    g.separate(i,*scene);
@@ -485,7 +505,11 @@ struct NodeLattice {
   return f;
  }
  void correct(int i,int mask,V shift){
-  for(int j=0;j<8;j++)if(mask&(1<<j))shape[i].p[j]+=shift*state[i].inv[j];
+  for(int j=0;j<8;j++)if(mask&(1<<j)){
+   V change=shift*state[i].inv[j];
+   shape[i].p[j]+=change;
+   if(options.adaptive())contactStep[i][j]+=change;
+  }
  }
  void contactPair(const Hull& a,const Hull& b){
   if(a.lo.x>=b.hi.x||b.lo.x>=a.hi.x||a.lo.y>=b.hi.y||b.lo.y>=a.hi.y||
@@ -526,11 +550,6 @@ struct NodeLattice {
   float depth=minv(best,.08f);
   if(approach<-.85f)depth=maxv(depth,minv(.08f,-bounce*approach*dt-dot(norm,rel)));
   V push=norm*depth-slide*minv(1.f,friction*depth/maxv(len(slide),1.e-7f));
-  if(options.adaptive()){
-   // Work of the positional contact projection, including friction.
-   // Split the correction by inverse mass exactly as in correct().
-   debris.energy.contacts-=(dot(rel,push)+.5*dot(push,push))/(mobility*dt*dt);
-  }
   correct(a.i,x.mask,push*(x.share/mobility));correct(b.i,y.mask,push*(-y.share/mobility));
  }
  void contacts(){
@@ -555,11 +574,7 @@ struct NodeLattice {
    debris.observe(i,maxv(0.f,-b.v[k].y),len(d)/dt);
    if(b.v[k].y<-.85f){b.impact[k]=-b.v[k].y;b.floorSpeed[k]=-bounce*b.v[k].y;}
    float slide=minv(1.f,options.friction*surface.friction/.58f*lift/maxv(len(d),1.e-7f));
-   if(options.adaptive()){
-    float dy=p.y-b.old[k].y;
-    double after=lift+dy;
-    debris.energy.contacts+=.5*((2-slide)*slide*dot(d,d)+dy*dy-after*after)/(b.inv[k]*dt*dt);
-   }
+   if(options.adaptive())contactStep[i][k]+=V{0,lift,0}-d*slide;
    p+=V{0,lift,0}-d*slide;
   }
  }
@@ -594,16 +609,21 @@ struct NodeLattice {
    // translation of the lattice, a corner impact excites individual nodes.
    float speed=0,vy=0;int hits=0;
    for(int k=0;k<8;k++){if(b.floorSpeed[k]>0){speed+=b.floorSpeed[k];hits++;}vy+=b.v[k].y*.125f;}
-   double beforeBounce=0;
-   if(options.adaptive()&&hits)for(V v:b.v)beforeBounce+=v.y*v.y;
+   auto& changes=contactStep[i];
+   if(options.adaptive()&&hits)for(int k=0;k<8;k++)changes[k].y-=b.v[k].y*dt;
    if(hits>=3&&!body[i].pinned&&!(s.broken&NodeShape::rubble)){
     float correction=maxv(0.f,speed/hits-vy);
     for(auto& velocity:b.v)velocity.y+=correction;
    }else for(int k=0;k<8;k++)if(b.floorSpeed[k]>0)
     b.v[k].y=maxv(b.v[k].y,b.floorSpeed[k]);
-   if(options.adaptive()&&hits){
-    for(V v:b.v)beforeBounce-=v.y*v.y;
-    debris.energy.contacts+=beforeBounce*scene->kg[i]/16.;
+   if(options.adaptive()){
+    // The contact and seam projections alternate. Intermediate velocities
+    // are not physical states. Compute the net work once, using the mean
+    // of the incoming and solved velocity for each nodal impulse.
+    for(int k=0;k<8;k++){
+     if(hits)changes[k].y+=b.v[k].y*dt;
+     debris.energy.contacts-=scene->kg[i]/(16.*dt)*dot(changes[k],b.incoming[k]+b.v[k]);
+    }
    }
    finishCell(i,g);
   }

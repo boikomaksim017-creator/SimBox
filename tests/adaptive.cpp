@@ -40,6 +40,18 @@ int main(){
  o.impact.enabled=1;o.impact.byDensity=0;
  o.impact.customHz=16001;assert(!w.begin(s,o));o.impact.customHz=3840;
  s.form[0]=SPHERE;assert(!w.begin(s,o));s.form[0]=BLOCK;
+ // Sustained self-weight: contact iterations alternate with the seams.
+ // Counting each projection as an impact would dissipate more than the
+ // work of gravity, even though no shot has been launched.
+ s.make(3);
+ for(int y=0;y<20;y++)for(int x=0;x<3;x++)s.add(x,y,0);
+ o.gravity=9.81f;o.drag=.12f;o.detail.fatigue=0;o.impact.byDensity=1;run();
+ auto energy=d.energy;
+ printf("Loaded wall: gravity %.3f, contacts %.3f, residual %.3f J\n",energy.gravity,energy.contacts,energy.residual());
+ assert(energy.gravity>0&&ab(float(energy.contacts))<energy.gravity);
+ assert(!energy.launch&&!energy.balls&&!energy.clamps);
+ s.make(3);s.add(0,5,0);
+ o.gravity=o.drag=0;o.detail.fatigue=1;o.impact.byDensity=0;
  // Free flight must not raise the lattice frequency. Check the physical
  // energy at a non-unit scale and the uncoupled recording frequency.
  s.dims.edge=blockSide*.5f;
