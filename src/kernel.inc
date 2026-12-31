@@ -22,7 +22,7 @@ typedef struct {
  int live,part;
  Axis axis[3],omega;
  int struck;
- float strike;
+ float strike,kg;
 } Particle;
 #define BUCKETS 16384
 FUNC int cellcoord(float x){float v=x*.96f;return (int)v-(v<(int)v);}
@@ -78,7 +78,7 @@ FUNC void contact(int i,MEM const Particle* state,MEM Particle* out,MEM const in
  if(!a.live){out[i]=a;return;}
  int ix=cellcoord(a.x),iy=cellcoord(a.y),iz=cellcoord(a.z);
  Axis dp=ax(0,0,0),dv=dp,dw=dp,v=ax(a.vx,a.vy,a.vz);
- const float inertiaInv=17.12f; // Equal-mass cubes, 6 / side^2.
+ const float inertiaInv=17.12f; // Cube mass divided by I_cm, 6 / side^2.
  int touches=0;
  for(int x=ix-1;x<=ix+1;x++)for(int y=iy-1;y<=iy+1;y++)for(int z=iz-1;z<=iz+1;z++){
   for(int j=grid[bucket(x,y,z)];j!=-1;j=grid[BUCKETS+j]){
@@ -90,7 +90,7 @@ FUNC void contact(int i,MEM const Particle* state,MEM Particle* out,MEM const in
    if(cellcoord(b.x)!=x||cellcoord(b.y)!=y||cellcoord(b.z)!=z)continue;
    Axis n;float depth;
    if(!overlap3(a.axis,b.axis,d,&n,&depth))continue;
-   float share=b.live?.5f:1.f;
+   float share=b.live?b.kg/(a.kg+b.kg):1.f;
    dp=plus3(dp,mul3(n,.75f*share*depth));
    Axis ra=feature3(a.axis,mul3(n,-1),mul3(d,-.5f));
    Axis rb=feature3(b.axis,n,mul3(d,.5f));
@@ -102,7 +102,8 @@ FUNC void contact(int i,MEM const Particle* state,MEM Particle* out,MEM const in
    if(vn<0){
     Axis ar=cross3(ra,n),br=cross3(rb,n);
     float effective=1.f+inertiaInv*product(ar,ar);
-    if(b.live)effective+=1.f+inertiaInv*product(br,br);
+    // jn is impulse divided by the receiving block mass.
+    if(b.live)effective+=(a.kg/b.kg)*(1.f+inertiaInv*product(br,br));
     float jn=-vn*(1.f+(vn<-.85f?bounce:0.f))/effective;
     Axis tangent=minus3(rel,mul3(n,vn));
     float jt=lesser(.24f*share,friction*jn*invlen(product(tangent,tangent)+1.e-10f));

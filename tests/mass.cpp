@@ -32,6 +32,47 @@ static V roof(double time){
  }
  assert(n==50);return sum*(1.f/n);
 }
+static void lever(){
+ // Same geometry, different masses. The complete base is still balanced,
+ // but the upper beam by itself becomes unstable at the first joint.
+ Options opt;opt.defaults();opt.duration=1;opt.drag=0;
+ tower.n=tower.count=0;
+ tower.add(0,0,0);tower.add(-1,1,0);tower.add(0,1,0);tower.add(1,1,0);
+ bake(opt);assert(model.moving==0);
+ tower.kg[3]=4.2f*blockKg;
+ assert(model.begin(tower,opt));assert(model.step());
+ assert(model.pieceCount==1&&model.moving==3&&!model.body[0].live);
+ Piece& p=model.pieces[1];
+ assert(p.toppling&&p.hinged&&ab(p.pivot.x-.296f)<1.e-5f&&ab(p.pivot.y-pitch)<1.e-5f);
+ float x=(4.2f-1)*.6f/6.2f;
+ float I=(.896f*.896f+.296f*.296f+4.2f*.304f*.304f+6.2f*(.3f*.3f+blockSide*blockSide/6))*blockKg;
+ float torque=6.2f*blockKg*opt.gravity*(x-.296f);
+ printf("Weighted beam: COM X %.5f, pivot X %.5f, torque %.3f Nm, inertia %.3f kg m^2\n",
+  p.home.x,p.pivot.x,torque,p.inertiaKgM2);
+ assert(ab(p.home.x-x)<1.e-6f&&ab(float(p.inertiaKgM2)-I)<.001f);
+ assert(ab(p.angle-.5f*torque/I/(opt.hz*opt.hz))<1.e-8f);
+ // A second event removes the pivot. The angular speed survives lift-off.
+ float speed=p.speed;
+ model.release(0,{0,0,-10});model.recheck=true;
+ assert(model.step());
+ assert(!p.hinged&&!p.shattered&&ab(speed-p.speed)<1.e-6f);
+ assert(p.velocity.y<-.15f);
+}
+static void unequalImpact(){
+ // A 12 kg cube at 2 m/s and a resting 36 kg cube, no restitution.
+ // Both must leave a centred, isolated contact at 0.5 m/s.
+ Particle a[2]={},b[2]={};
+ for(int i=0;i<2;++i){
+  a[i].live=1;a[i].kg=i?36.f:12.f;
+  a[i].x=i*.59f;a[i].y=5;a[i].vx=i?0.f:2.f;
+  orient(a[i],{0,0,0,1});
+ }
+ model.n=2;model.hash(a);
+ for(int i=0;i<2;++i){
+  contact(i,a,b,model.grid,0,0,.01f);
+  assert(ab(b[i].vx-.5f)<.0001f);
+ }
+}
 int main(){
  int ids[]={0,1};
  tower.add(0,0,0,12);tower.add(2,0,0,36);
@@ -39,7 +80,7 @@ int main(){
  assert(mass.kg==48&&len(mass.center()-V{.9f,.3f,0})<1.e-6f);
  double I=MassProperties::inertia(tower,ids,2,{0,0,0},{0,0,1});
  assert(ab(float(I-48*(.09+blockSide*blockSide/6.)-36*1.44))<.0001f);
- model.detect();
+ model.detect();unequalImpact();lever();
  Options opt;opt.defaults();opt.duration=8;
  undercut(2.4f);bake(opt);
  assert(len(roof(7.17)-roof(0))<.001f);

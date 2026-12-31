@@ -57,7 +57,7 @@ inline V pos(Particle a){return {a.x,a.y,a.z};}
 inline V vel(Particle a){return {a.vx,a.vy,a.vz};}
 inline V vector3(Axis a){return {a.x,a.y,a.z};}
 inline Axis axis3(V a){return {a.x,a.y,a.z};}
-static_assert(sizeof(Particle)==92);
+static_assert(sizeof(Particle)==96);
 inline void orient(Particle& a,Q q){
  a.axis[0]=axis3(rotate(q,{1,0,0}));
  a.axis[1]=axis3(rotate(q,{0,1,0}));
@@ -143,7 +143,7 @@ struct Simulation {
   if(!cache.init(budget,n,&compute))return fail("Не удалось создать кэш. Проверьте лимит");
   moving=tick=0;memset(fired,0,sizeof(fired));memset(damage,0,sizeof(damage));
   pieceCount=0;recheck=true;
-  for(int i=0;i<n;i++){V p=scene.home[i];body[i]={};body[i].x=p.x;body[i].y=p.y;body[i].z=p.z;now[i]={p,{0,0,0,1}};orient(body[i],now[i].q);}
+  for(int i=0;i<n;i++){V p=scene.home[i];body[i]={};body[i].kg=scene.kg[i];body[i].x=p.x;body[i].y=p.y;body[i].z=p.z;now[i]={p,{0,0,0,1}};orient(body[i],now[i].q);}
   structure.build(scene);fixed={};memset(structure.seen,0,n*sizeof(bool));
   for(int i=0;i<n;++i)if(!structure.seen[i]){
    int feet=0;considerFixed(structure.collect(i,body,feet));
@@ -185,6 +185,30 @@ struct Simulation {
   piece.inertiaKgM2=MassProperties::inertia(scene,ids,count,piece.pivot,piece.axis);
   piece.hinged=true;
  }
+ void checkPivots(){
+  // If a later event takes out a supporting block below a rotating
+  // component, the old edge must not become an invisible hinge in space.
+  for(int j=1;j<=pieceCount;++j){
+   Piece& p=pieces[j];
+   if(!p.toppling||!p.hinged||p.shattered||p.pivot.y==0)continue;
+   V outward=unit(cross(V{0,-1,0},p.axis));
+   float lo=1.e30f,hi=-lo;
+   for(int i=0;i<n;++i)if(body[i].part==j){
+    int below=structure.neighbor[i][3];
+    if(below<0||body[below].live)continue;
+    V offset=scene.home[i]-p.pivot;
+    if(ab(offset.y-.5f*pitch)>.001f)continue;
+    // Only vertices on the supporting line can transmit a reaction.
+    for(int x=-1;x<=1;x+=2)for(int z=-1;z<=1;z+=2){
+     V v=offset+V{x*.5f*blockSide,0,z*.5f*blockSide};
+     if(ab(dot(v,outward))>.0001f)continue;
+     float along=dot(v,p.axis);
+     lo=minv(lo,along);hi=maxv(hi,along);
+    }
+   }
+   if(lo>.0001f||hi<-.0001f)p.hinged=false;
+  }
+ }
  void supports(){
   // After each failed section redistribute loads on the remaining graph.
   // Limit work per step in a heavily damaged structure.
@@ -223,11 +247,11 @@ struct Simulation {
    if(!body[i].live&&damage[i]<opt.strength*(1.9f+.48f*structure.degree[i]))continue;
    V dir=unit(d);
    dir=dir*(e.projectile?.38f:1.f)+(e.projectile?e.dir*.80f:V{0,.32f,0});
-   V impulse=dir*strength;
+   V impulse=dir*(strength*(blockKg/scene.kg[i]));
    release(i,impulse);
    // Eccentric forces cause spin. A centred impulse produces no artificial tumble.
    float span=maxv(.001f,maxv(ab(d.x),maxv(ab(d.y),ab(d.z))));
-   V point=d*(-.296f/span);
+   V point=d*(-.5f*blockSide/span);
    body[i].omega=axis3(vector3(body[i].omega)+cross(point,impulse)*17.12f);
    dirty=true;
   }
@@ -246,7 +270,7 @@ struct Simulation {
     float enter=maxv(0.f,u-root(s));
     if(enter<=best){best=enter;hit=i;}
    }
-   if(hit!=-1){e.power=e.mass*e.speed/48;e.radius=clamp(1.05f+e.power*.055f,1.1f,4.2f);
+   if(hit!=-1){e.power=e.mass*e.speed/blockKg;e.radius=clamp(1.05f+e.power*.055f,1.1f,4.2f);
     impact(e,p+e.dir*best);fired[k]=true;}
   }
  }
@@ -255,7 +279,7 @@ struct Simulation {
   bool save=!trial&&(tick+1)*opt.rate>=cache.frames*frequency;
   if(save)memcpy(last,now,n*sizeof(Pose));
   triggers(float(tick)/frequency,dt);
-  if(recheck)supports();
+  if(recheck){supports();checkPivots();}
   if(moving){
    float damp=1.f/(1+opt.drag*dt);
    for(int j=1;j<=pieceCount;j++){
