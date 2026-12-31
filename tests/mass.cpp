@@ -40,7 +40,18 @@ static void lever(){
  tower.add(0,0,0);tower.add(-1,1,0);tower.add(0,1,0);tower.add(1,1,0);
  bake(opt);assert(model.moving==0);
  tower.kg[3]=4.2f*blockKg;
- assert(model.begin(tower,opt));assert(model.step());
+ assert(model.begin(tower,opt));
+ int feet=0;
+ memset(model.structure.seen,0,tower.n*sizeof(bool));
+ int count=model.structure.collect(0,model.body,feet);
+ auto cut=model.structure.weakest(tower,model.body,count,opt);
+ Balance b={};
+ int moving=model.structure.unsupported(tower,model.body,count,b);
+ printf("Beam balance: n=%d feet=%d cut=%d stress=%.4f unbalanced=%d level=%d X=%.5f margin=%.5f\n",
+  count,feet,cut.axis,cut.ratio,moving,b.level,b.mass.center().x,b.margin);
+ assert(model.step());
+ printf("Beam response: pieces=%d moving=%d base=%d mass=%.2f\n",model.pieceCount,model.moving,model.body[0].live,model.heaviest().kg);
+ fflush(stdout);
  assert(model.pieceCount==1&&model.moving==3&&!model.body[0].live);
  Piece& p=model.pieces[1];
  assert(p.toppling&&p.hinged&&ab(p.pivot.x-.296f)<1.e-5f&&ab(p.pivot.y-pitch)<1.e-5f);
