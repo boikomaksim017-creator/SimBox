@@ -222,7 +222,23 @@ FUNC int primitiveContact(const Particle* a,const Particle* b,Axis d,Axis* norma
  }
  return 1;
 }
-FUNC Axis contactArm(const Particle* a,const Particle* b,Axis d,Axis n){
+FUNC Axis contactArm(const Particle* a,const Particle* b,Axis d,Axis n,Axis ca,Axis cb){
+ // In each tangent direction prefer the centre of mass of the narrower
+ // support when it lies within the overlap. Otherwise even a centred
+ // beam loads the rim of a column and an open channel tips by itself.
+ if(a->form==RECT_FORM&&b->form==RECT_FORM){
+  Axis mid=ax(0,0,0);int aligned=1;
+  for(int k=0;k<3;k++){
+   Axis u=a->axis[k];
+   if(mag1(product(u,b->axis[k]))<.99999f){aligned=0;break;}
+   float ha=boxSize(a,k),hb=boxSize(b,k),offset=product(d,u);
+   float lo=-lesser(ha,hb+offset),hi=lesser(ha,hb-offset);
+   float t=ha<hb?-product(ca,u):-offset-product(cb,u);
+   if(ha==hb||t<lo||t>hi||mag1(product(n,u))>.5f)t=.5f*(lo+hi);
+   mid=plus3(mid,mul3(u,t));
+  }
+  if(aligned)return mid;
+ }
  Axis ra=supportPoint(a,mul3(n,-1),mul3(d,-.5f));
  Axis rb=supportPoint(b,n,mul3(d,.5f));
  // On a wide face clamp the common point to the smaller support
@@ -241,7 +257,7 @@ FUNC Axis contactArm(const Particle* a,const Particle* b,Axis d,Axis n){
 FUNC int memberContact(const Particle* a,const Particle* b,Axis d,Axis* normal,float* depth,float skin,Axis* arm){
  if(!a->sections&&!b->sections){
   if(!primitiveContact(a,b,d,normal,depth,skin))return 0;
-  if(arm)*arm=contactArm(a,b,d,*normal);
+  if(arm)*arm=contactArm(a,b,d,*normal,ax(0,0,0),ax(0,0,0));
   return 1;
  }
  Particle pa=*a,pb=*b;pa.sections=pb.sections=0;
@@ -257,7 +273,7 @@ FUNC int memberContact(const Particle* a,const Particle* b,Axis d,Axis* normal,f
    if(!primitiveContact(&pa,&pb,delta,&q,&h,skin)||h<best-.000001f)continue;
    if(h>best+.000001f){best=h;n=q;count=0.f;sum=ax(0,0,0);}
    if(product(q,n)<.9999f)continue;
-   if(arm)sum=plus3(sum,plus3(ca,contactArm(&pa,&pb,delta,n)));
+   if(arm)sum=plus3(sum,plus3(ca,contactArm(&pa,&pb,delta,n,ca,cb)));
    count+=1.f;
   }
  }
@@ -269,7 +285,8 @@ FUNC int memberContact(const Particle* a,const Particle* b,Axis d,Axis* normal,f
 FUNC int solidContact(const Particle* a,const Particle* b,Axis d,Axis* normal,float* depth,float skin){
  return memberContact(a,b,d,normal,depth,skin,0);
 }
-// Inverse principal inertia times mass, transformed to world coordinates.
+// Inverse principal inertia)SIMBOX"
+R"SIMBOX( times mass, transformed to world coordinates.
 FUNC Axis inverseTurn(const Particle* a,Axis v){
  if(a->sections){
   Axis p=a->diagonal,q=a->offDiagonal;
@@ -288,8 +305,7 @@ FUNC Axis inverseTurn(const Particle* a,Axis v){
   return sum;
  }
  if(a->form<2)return mul3(v,a->form?28.5336f:17.12f);
- Axis x=pr)SIMBOX"
-R"SIMBOX(ismAxis(a,0),y=prismAxis(a,1),z=prismAxis(a,2);
+ Axis x=prismAxis(a,0),y=prismAxis(a,1),z=prismAxis(a,2);
  return mul3(plus3(plus3(mul3(x,7.2f*product(v,x)),mul3(y,8.f*product(v,y))),
   mul3(z,(72.f/7.f)*product(v,z))),1.f/(.592f*.592f));
 }

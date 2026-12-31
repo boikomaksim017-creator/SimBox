@@ -25,6 +25,7 @@ static int membersSmoke(){
  key('K');if(m.brush.form!=BLOCK||m.framing())return 298;
  auto put=[&](int kind,Cell at,V meters,int axis,float mm=0.f){
   m.chooseMember(s,kind);m.brush.member.align(axis);m.meters=meters;m.wallMM=mm;
+  if(kind==CHANNEL&&at.x>0)m.brush.member.u=-m.brush.member.u; // mirrored edge rails
   m.resizeBar(s,false);m.brush.kg=densities[m.brush.surface.kind]*paintVolume(m.brush,s.dims.edge);
   m.preview(s,at,at);bool ok=m.apply(s);m.cancel();return ok;
  };
@@ -52,12 +53,19 @@ static int membersSmoke(){
  app.cam.yaw=-.68f;app.cam.tilt=-.29f;app.cam.basis();
  app.cam.p=V{0,2.7f,0}-app.cam.d*14.1f;
  frame();shot("frame-members");
+ app.options.sub=4;app.options.iterations=4;
  if(!save("Frame.sbx"))return 306;
  key(32);while(app.mode==BAKE)app.work();
  if(app.mode!=PLAYBACK)return 307;
  app.playing=false;app.t=.27;frame();
  if(app.poses[s.n-1].p.y>=s.center(s.n-1).y-.2f)return 308;
  for(int i=0;i<s.n;i++)if(!(len(app.sim.now[i].p)<100))return 309;
+ // Watch both supports through the entire replay, including after impact.
+ for(int i=0;i<app.sim.cache.frames;i++){
+  if(!app.sim.cache.sample(double(i)/app.options.rate,app.options.rate,app.poses))return 310;
+  for(int j=4;j<=5;j++)if(!(ab(app.poses[j].p.y-s.center(j).y)<.12f))return 311;
+ }
+ if(!(app.poses[s.n-1].p.y>4.f&&app.poses[s.n-1].p.y<4.4f))return 312;
  puts("Member picker, profile rotation, cavity picking, mixed frame and SBX12 PASS");
  return 0;
 }

@@ -71,6 +71,17 @@ int main(){
  Particle cube={};orient(cube,{0,0,0,1});Axis n;float depth;
  assert(!solidContact(w.body,&cube,ax(0,0,0),&n,&depth,0));
  assert(solidContact(w.body,&cube,ax(.3f,0,0),&n,&depth,0));
+ // At a parallel beam/column interface neither body should receive
+ // an artificial torque about the axis of the smaller support.
+ Particle beam={},column={};beam.form=column.form=CUBOID;
+ orient(beam,{0,0,0,1});orient(column,{0,0,0,1});
+ beam.radii=ax(3.9f,.3f,.26f);column.radii=ax(.25f,1.5f,.25f);
+ loadProfile(beam,Profile::build({I_BEAM,3,2,.056f},{7.8f,.6f,.52f}));
+ Axis arm,delta=ax(3,1.79f,0);
+ assert(memberContact(&beam,&column,delta,&n,&depth,0,&arm));
+ assert(nearValue(arm.x,-3)&&nearValue(arm.z,0)&&n.y>.99f);
+ assert(memberContact(&column,&beam,mul3(delta,-1),&n,&depth,0,&arm));
+ assert(nearValue(arm.x,0)&&nearValue(arm.z,0)&&n.y<-.99f);
  while(w.busy)assert(w.step());
  assert(ab(w.now[0].p.y-.604f)<.01f);w.stop();
  puts("Member sections, inertia, rotation, stamps, SBX12, bore CCD and contacts PASS");
