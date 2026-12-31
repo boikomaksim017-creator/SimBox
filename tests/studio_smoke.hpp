@@ -13,8 +13,8 @@ static int studioSmoke(){
  };
  for(int x=-7;x<=7;x++)for(int z=-3;z<=3;z++)tile({x,0,z},x==-7||x==7||z==3?6:2);
  for(int y=1;y<=6;y++){
-  for(int x=-7;x<=7;x++)tile({x,y,-3},x==-7||x==7?1:y==6?3:0);
-  for(int z=-2;z<=3;z++)tile({-7,y,z},y==6?3:z==3?1:0);
+  for(int x=-7;x<=7;x++)tile({x,y,-3},x==-7||x==7?1:y==6?2:0);
+  for(int z=-2;z<=3;z++)tile({-7,y,z},y==6?2:z==3?1:0);
  }
  auto insert=[&](int id,int x,int y,int z,int turns,int w=1,int h=1){
   m.chooseObject(id);m.wide=w;m.tall=h;m.orientation=turns;
@@ -40,7 +40,16 @@ static int studioSmoke(){
  }
  app.recovery.inspect(true);app.recovery.discard();
  key(32);app.work();if(!app.sim.busy)return 238;
+ while(app.sim.tick<12)if(!app.sim.step())return 239;
+ if(app.sim.lattice.fractures)return 250;
  while(app.sim.tick<25)if(!app.sim.step())return 239;
+ int hit=0,unhit=0;
+ for(int k=0;k<s.n;k++)if(app.sim.lattice.shape[k].broken&NodeShape::rubble){
+  hit+=(s.part[k]&15)==WINDOW_PANE;
+  unhit+=(s.part[k]&15)==PANEL;
+ }
+ if(!hit||unhit)return 251;
+ printf("Interior stays intact until impact, broken window cells %d, side glass intact PASS\n",hit);
  app.checkpoint();if(!app.recovery.pending)return 240;
  app.sim.fail("Ошибка записи. Проверьте место на диске");app.failedBake();
  app.clock+=200;frame();shot("checkpoint-error");
@@ -48,6 +57,9 @@ static int studioSmoke(){
  click(983,334);if(app.issue!=Application::NO_ISSUE||!app.recovery.pending)return 242;
  app.offer=app.recovery.inspect(true);frame();shot("resume");
  key(13);if(app.mode!=BAKE||app.sim.tick!=25||!app.sim.busy)return 243;
+ // Advance the autosave deadline without waiting half a minute.
+ app.recovery.savedAt=seconds()-31;app.work();
+ if(app.mode==BAKE&&(!app.recovery.pending||app.recovery.last.tick<=25))return 252;
  while(app.mode==BAKE)app.work();
  if(app.mode!=PLAYBACK||app.recovery.pending)return 244;
  app.cam.yaw=-.48f;app.cam.tilt=-.305f;app.cam.basis();app.cam.p=V{-.32f,1.8f,0}-app.cam.d*11.4f;

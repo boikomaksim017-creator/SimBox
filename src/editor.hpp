@@ -55,6 +55,11 @@ struct MapEditor {
    Paint ink={};
    if(type&&layer==0){
     ink=palette[mat].paint;
+    // The thin glass and its supporting frame share one solver cell.
+    // Use the frame joint and effective section strength for this assembly.
+    if(type==PANEL||type==WINDOW_PANE){
+     ink.surface.bond=1.2f;ink.surface.hardness=1.f;
+    }
     int mask=(x==0?1:0)|(x+1==wide?2:0)|(y==0?4:0)|(y+1==tall?8:0);
     ink.part=type|(dir<<4)|(mask<<6);
     if(type==DOOR_LEAF&&x+1==wide&&y==(tall-1)/2)ink.part|=1024;
