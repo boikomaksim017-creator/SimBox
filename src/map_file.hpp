@@ -107,6 +107,15 @@ struct MapFile {
   bool ok=dialog&&dialog(&d);FreeLibrary(dll);return ok;
  }
 #endif
+ bool exists()const{
+#ifdef _WIN32
+  void *f=CreateFileW(path,0,7,nullptr,3,0x80,nullptr);
+  if(f==(void*)-1)return false;
+  CloseHandle(f);return true;
+#else
+  return access(path,F_OK)==0;
+#endif
+ }
  bool write(){
   int n=0;while(n<1023&&path[n]){temporary[n]=path[n];++n;}
   if(n==0||path[n])return false;

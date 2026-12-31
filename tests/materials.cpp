@@ -9,7 +9,7 @@ static Options options;
 static Pose sample[MAX_N];
 static float shot(float cohesion){
  scene.make(3);
- for(int y=0;y<3;y++)for(int x=-2;x<=2;x++)scene.add(x,y,0);
+ for(int y=0;y<3;y++)for(int x=-2;x<=2;x++)scene.add(float(x),float(y),0);
  for(int i=0;i<scene.n;i++)scene.surface[i].bond=cohesion;
  scene.events[scene.count++]={{0,.9f,.3f},{},5.f,1.2f,0,0,0,0};
  assert(sim.begin(scene,options));while(sim.busy)assert(sim.step());

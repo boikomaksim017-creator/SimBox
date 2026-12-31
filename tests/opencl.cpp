@@ -44,5 +44,12 @@ int main(){
    mean.x,mean.z,m.kg,int(m.bearing));
  fflush(stdout);
  assert(count==50&&mean.x>1&&mean.z>1&&m.bearing&&m.kg>40000);
+ scene.make(3);scene.add(-3,4,0);scene.add(3,4,0);
+ scene.set(0,palette[5].paint);scene.set(1,palette[1].paint);
+ opt.duration=1;
+ assert(world.begin(scene,opt));while(world.busy)assert(world.step());
+ assert(world.cache.sample(.97,opt.rate,poses));
+ printf("OpenCL, rubber/brick Y %.3f / %.3f\n",poses[0].p.y,poses[1].p.y);
+ assert(poses[0].p.y>poses[1].p.y+.5f);
  world.stop();
 }

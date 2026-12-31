@@ -85,11 +85,13 @@ static int smokeTest(){
  key('Y');if(app.scene.n!=0)return 44;
  click(1357,179); // steel
  if(app.map.brush.surface.kind!=3)return 45;
+ click(1350,385);key('0');key(190);key('2');key('8');key(13);
+ if(ab(app.map.brush.surface.bond-.28f)>.0001f||app.map.tool!=BRUSH)return 58;
  auto dragMap=[&](int x,int y,int x1,int y1){
   input.hold=true;click(x,y);app.mouseX=x1;app.mouseY=y1;frame();input.hold=false;frame();
  };
  dragMap(590,416,780,416);
- if(app.scene.n<3||app.scene.surface[0].kind!=3)return 46;
+ if(app.scene.n<3||app.scene.surface[0].kind!=3||ab(app.scene.surface[0].bond-.28f)>.0001f)return 46;
  key('Z');if(app.scene.n)return 47;
  key('Y');if(!app.scene.n)return 48;
  key('9');dragMap(510,345,860,500);
@@ -100,12 +102,18 @@ static int smokeTest(){
  click(397,28);frame();
  key('9');app.map.select({-14,0,4},{-7,18,8});frame();shot("map-selection");
  key('1');app.map.radius=2;app.mouseX=691;app.mouseY=368;frame();shot("map-brush");
- app.map.slot=23;app.fileCommand(true,true);if(app.map.dirty)return 52;
+ app.map.slot=23;
+ app.file.quick(app.map.slot);
+ if(app.file.exists())return 59;
+ app.fileCommand(true,true);if(app.map.dirty)return 52;
  click(295,29);if(app.scene.n!=0)return 53;
  app.fileCommand(false,true);frame();if(app.scene.n!=building)return 54;
+ remove("SimBox-Map-23.sbx");
  app.options.duration=1;key(32);
  while(app.mode==BAKE)app.work();
  if(app.mode!=PLAYBACK)return 55;
+ printf("Map pavilion at rest: %d moving of %d\n",app.sim.moving,app.scene.n);
+ fflush(stdout);if(app.sim.moving)return 60;
  printf("Map studio: %d blocks, drag, undo, selection, stamp, save, open, bake PASS\n",building);
  key(27);if(!app.building)return 56;
  key(27);if(app.mode!=EDIT||app.building)return 57;

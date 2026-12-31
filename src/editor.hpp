@@ -193,6 +193,23 @@ struct MapEditor {
   if(remove)selection.active=false;
   return changed;
  }
+ bool translate(Scene& s,Cell d){
+  if(!selection.active)return false;
+  clearPlan();
+  Cell lo={39,63,39},hi={-40,0,-40};
+  for(int i=0;i<s.n;i++){
+   Cell src=gridCell(s.home[i],s.phase);
+   if(!selection.has(src))continue;
+   Cell dst={src.x+d.x,src.y+d.y,src.z+d.z};
+   if(!inside(dst)||(at(dst)>=0&&!selection.has(dst))){clearPlan();return false;}
+   lo=lower(lo,dst);hi=upper(hi,dst);add(dst,s.paint(i));
+  }
+  if(!amount)return false;
+  history.mark(s);
+  for(int i=s.n-1;i>=0;i--)if(selection.has(gridCell(s.home[i],s.phase)))erase(s,i);
+  for(int i=0;i<amount;i++)put(s,plan[i],inks[i]);
+  selection.set(lo,hi);s.preset=3;dirty=true;clearPlan();return true;
+ }
  bool copy(const Scene& s){
   if(!selection.active||!selectionCount(s))return false;
   Cell origin={39,63,39},end={-40,0,-40};

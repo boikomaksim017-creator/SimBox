@@ -22,7 +22,7 @@ inline void Application::mapFocus(bool top){
  cam.p=center-cam.d*maxv(scene.n?9.f:18.f,fit);
 }
 inline void Application::enterStudio(){
- building=true;hidden=false;dragItem=0;selected=mapHover=-1;notice=nullptr;
+ field=0;typing=false;building=true;hidden=false;dragItem=0;selected=mapHover=-1;notice=nullptr;
  map.reset(scene);mapFocus();
 }
 inline void Application::mapChanged(bool focus){
@@ -32,7 +32,7 @@ inline void Application::mapChanged(bool focus){
 }
 inline void Application::changeTool(int next){
  if(next==STAMP&&!map.copied){notify("Сначала выделите область и скопируйте её");return;}
- map.cancel();map.tool=next;
+ map.cancel();map.tool=next;notice=nullptr;
  if(next!=SELECT&&next!=STAMP)map.selection.active=false;
 }
 inline void Application::fileCommand(bool save,bool quick){
@@ -46,7 +46,7 @@ inline void Application::fileCommand(bool save,bool quick){
 #endif
  if(quick)file.quick(map.slot);
  if(save){
-  if(quick&&(confirmSlot!=map.slot||clock>=confirmUntil)&&file.read()){
+  if(quick&&(confirmSlot!=map.slot||clock>=confirmUntil)&&file.exists()){
    confirmSlot=map.slot;confirmUntil=clock+4;
    notify("В слоте уже есть карта. Повторите сохранение для замены");return;
   }
@@ -111,6 +111,7 @@ inline void Application::studioPointer(){
   if((m.onSurface||m.tool==PICK)&&hit.index>=0){
    target=gridCell(scene.home[hit.index],scene.phase);
    m.normal=hit.axis;m.negative=hit.side<0;
+   if(m.replace||needsBlock)m.negative=!m.negative;
    if(!needsBlock&&m.tool!=SELECT&&!m.replace){
     if(hit.axis==0)target.x+=hit.side;else if(hit.axis==1)target.y+=hit.side;else target.z+=hit.side;
    }
@@ -144,7 +145,7 @@ inline void Application::studioPointer(){
 
 static void toolGlyph(float x,float y,int k,u32 c){
  auto l=[=](float a,float b,float d,float e){line(x+a,y+b,x+d,y+e,1.8f,c);};
- auto square=[=](int r){l(-r,-r,r,-r);l(r,-r,r,r);l(r,r,-r,r);l(-r,r,-r,-r);};
+ auto square=[=](float r){l(-r,-r,r,-r);l(r,-r,r,r);l(r,r,-r,r);l(-r,r,-r,-r);};
  switch(k){
  case BRUSH:l(-3,1,5,-7);l(-1,4,8,-5);l(5,-7,8,-5);circle(x-4,y+4,3.8f,c);break;
  case LINE:l(-6,6,6,-6);circle(x-6,y+6,2.7f,c);circle(x+6,y-6,2.7f,c);break;
@@ -154,7 +155,7 @@ static void toolGlyph(float x,float y,int k,u32 c){
  case ERASE:l(-7,2,2,-7);l(2,-7,8,-1);l(8,-1,0,7);l(-2,7,-7,2);l(-3,-2,3,4);l(-2,7,8,7);break;
  case FILL:l(-7,0,0,-7);l(0,-7,7,0);l(7,0,0,7);l(0,7,-7,0);l(-5,-7,0,-2);l(-6,1,6,1);circle(x+8,y+5,2,c);break;
  case PICK:l(-6,4,3,-5);l(-4,6,5,-3);l(0,-6,6,0);circle(x+5,y-5,3,c);circle(x-6,y+6,1.8f,c);break;
- case SELECT:for(int j=-7;j<7;j+=5){l(j,-7,j+3,-7);l(j,7,j+3,7);l(-7,j,-7,j+3);l(7,j,7,j+3);}break;
+ case SELECT:for(float j=-7;j<7;j+=5){l(j,-7,j+3,-7);l(j,7,j+3,7);l(-7,j,-7,j+3);l(7,j,7,j+3);}break;
  case STAMP:l(-7,6,7,6);l(-7,3,7,3);l(-7,3,-2,-1);l(7,3,2,-1);circle(x,y-4,4,c);break;
  }
 }
@@ -164,6 +165,43 @@ static void swatch(float x,float y,u32 c){
  tri(t,l,o,c);tri(t,o,r,c);tri(l,a,o,dark(89));tri(a,b,o,dark(89));tri(r,o,d,dark(64));tri(d,b,o,dark(64));
 }
 
+// Clicking the value focuses the next numeric keystroke. A drag still
+// follows the regular number control until the first typed digit.
+inline void Application::editDigits(){
+ if(!field)return;
+ auto& p=input.press;
+ if(input.key[17]||(!typing&&(p['Z']||p['Y']))){field=0;typing=false;return;}
+ if(p[27]){p[27]=false;field=0;typing=false;return;}
+ for(int j=0;j<10;j++)if(p[96+j]){p['0'+j]=true;p[96+j]=false;}
+ for(int i=0;i<10;i++)if(p['0'+i]){
+  if(typedCount<9)typed[typedCount++]=char('0'+i);
+  typing=true;p['0'+i]=false;
+ }
+ if(p[190]||p[188]||p[110]){
+  bool dot=false;for(int j=0;j<typedCount;j++)if(typed[j]=='.')dot=true;
+  if(!dot&&typedCount<9){if(!typedCount)typed[typedCount++]='0';typed[typedCount++]='.';}
+  typing=true;
+ }
+ if(p[8]&&typedCount)--typedCount;
+ typed[typedCount]=0;
+ if(p[13]||input.click||input.wheel||p[32]||p[9]){
+  if(typing&&typedCount){
+   float value=0,place=0;
+   for(int j=0;j<typedCount;j++){
+    if(typed[j]=='.')place=.1f;
+    else if(place==0)value=value*10+(typed[j]-'0');
+    else{value+=(typed[j]-'0')*place;place*=.1f;}
+   }
+   auto& m=map.brush;auto& v=m.surface;
+   if(field==1)m.kg=clamp(value,.1f,1000.f);
+   if(field==2)v.bond=clamp(value,0.f,10.f);
+   if(field==3)v.hardness=clamp(value,.05f,10.f);
+   if(field==4)v.friction=clamp(value,0.f,2.f);
+   if(field==5)v.restitution=clamp(value,0.f,1.f);
+  }
+  p[13]=false;field=0;typing=false;
+ }
+}
 inline void Application::studioUI(){
  MapEditor& m=map;auto& key=input.press;bool ctrl=input.key[17];
  char s[192];
@@ -210,7 +248,9 @@ inline void Application::studioUI(){
   if(btn(x+10,y+81,198,30,"Повернуть     R",0,14))m.turns=(m.turns+1)%4;
  }else if(m.tool==SELECT){
   if(btn(x+10,y+40,198,30,"На всю высоту",m.fullHeight,14))m.fullHeight=!m.fullHeight;
-  integer(x+10,y+78,198,"Высота",m.height,1,64);
+  if(!m.fullHeight)integer(x+10,y+78,198,"Высота",m.height,1,64);
+  else label(x+12,y+92,"Стрелки   Переместить",13,muted);
+  label(x+12,y+125,"PgUp / PgDn   По высоте",13,muted);
  }else if(m.tool==PICK||m.tool==FILL){
   label(x+15,y+57,m.tool==PICK?"ЛКМ по блоку копирует":"Связанные блоки",14,muted);
   label(x+15,y+82,m.tool==PICK?"все свойства в кисть":"с теми же свойствами",14,muted);
@@ -247,6 +287,14 @@ inline void Application::studioUI(){
  number(x+13,y+332,262,"Прочность",props.hardness,.05f,10,.05f,"%.2f");
  number(x+13,y+369,262,"Трение",props.friction,0,2,.02f,"%.2f");
  number(x+13,y+406,262,"Отскок",props.restitution,0,1,.02f,"%.2f");
+ for(int i=1;i<=5;i++){
+  float a=x+177,b=y+258+37*(i-1);
+  if(clicked(a,b,70,30)){field=i;typing=false;typedCount=0;typed[0]=0;}
+  if(field==i){
+   rect(a,b+28,70,2,orange);
+   if(typing){box(a,b,70,28,0x11171e);label(a+35,b+14,typed,12,orange,1);}
+  }
+ }
  y=533;box(x,y,w,134,panel,9);
  int count=m.selectionCount(scene);
  label(x+15,y+22,"Выделение",16);
@@ -262,6 +310,12 @@ inline void Application::studioUI(){
  if(btn(x+147,y+87,130,34,"Удалить",0,13)||key[46]){
   if(m.editSelected(scene,true))mapChanged();else notify("Выберите область для удаления");
  }
+ if(m.tool==SELECT&&count){
+  Cell d={int(key[39])-int(key[37]),int(key[33])-int(key[34]),int(key[40])-int(key[38])};
+  if(d.x||d.y||d.z){
+   if(m.translate(scene,d))mapChanged();else notify("Перемещение невозможно. Проверьте границы и занятые клетки");
+  }
+ }
  if(m.tool==STAMP&&key['R'])m.turns=(m.turns+1)%4;
  if(ctrl&&key['X']&&m.copy(scene)){m.editSelected(scene,true);changeTool(STAMP);mapChanged();}
  x=W*.5f-222;y=75;
@@ -270,7 +324,7 @@ inline void Application::studioUI(){
  if(btn(x+108,y+5,75,31,"Слой",!m.onSurface,13))m.onSurface=false;
  int prev=m.level;
  integer(x+186,y+6,127,"",m.level,0,63);
- if(key[33]||key[34])m.level=clamp(m.level+int(key[33])-int(key[34]),0,63);
+ if((m.tool!=SELECT||!count)&&(key[33]||key[34]))m.level=clamp(m.level+int(key[33])-int(key[34]),0,63);
  if(prev!=m.level)m.onSurface=false;
  if(btn(x+319,y+5,74,31,"Срез",m.slice,13)){m.slice=!m.slice;if(m.slice)m.onSurface=false;}
 
@@ -301,6 +355,7 @@ inline void Application::studioUI(){
 
 inline void Application::studioFrame(int w,int h,double dt){
  auto& k=input.key;auto& p=input.press;
+ editDigits();
  if(p[9])hidden=!hidden;
  if(p[27]&&(map.dragging||hidden)){map.cancel();hidden=false;p[27]=false;}
  if(input.right){
@@ -326,7 +381,14 @@ inline void Application::studioFrame(int w,int h,double dt){
   float x=clamp(input.x+16,250.f,W-610.f),y=clamp(input.y+16,118.f,Ht-162.f);
   box(x,y,278,34,panel);label(x+13,y+17,msg,14);
  }
- if(notice&&clock<noticeUntil){
+ if(!hidden&&map.dragging&&map.tool!=FILL&&map.tool!=STAMP){
+  Cell lo,hi;map.bounds(map.anchor,map.tip,lo,hi);
+  if(map.tool==SELECT){lo=map.selection.a;hi=map.selection.b;}
+  int dx=hi.x-lo.x+1,dy=hi.y-lo.y+1,dz=hi.z-lo.z+1;
+  char dim[120];formatText(dim,"X %d     Y %d     Z %d       /       %.1f × %.1f × %.1f м",dx,dy,dz,dx*.6,dy*.6,dz*.6);
+  float ww=width(dim,14)+32;
+  box((W-ww)*.5f-34,126,ww,35,panel);label(W*.5f-34,143,dim,14,white,1);
+ }else if(notice&&clock<noticeUntil){
   float w0=width(notice,14)+32;
   box((W-w0)*.5f-34,126,w0,37,panel);label(W*.5f-34,144,notice,14,orange,1);
  }

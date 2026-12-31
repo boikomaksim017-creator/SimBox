@@ -59,6 +59,8 @@ static int pick(Pose* ps,int n,V p,V dir){
 enum Mode{EDIT,BAKE,PLAYBACK};
 struct Application {
  MapEditor map;MapFile file;void* owner;
+ int field,typedCount;char typed[12];bool typing;
+ void editDigits();
  bool building;int mapHover;double confirmUntil;int confirmSlot;
  void studioFrame(int w,int h,double dt);
  void studioUI();
@@ -417,6 +419,9 @@ struct Application {
   W=winW/S;Ht=winH/S;input.x=mouseX/S;input.y=mouseY/S;
   item=0;modified=false;if(!input.hold)dragItem=0;
   auto& p=input.press;auto& k=input.key;
+  if(mode==EDIT&&!building&&k[17]&&(p['S']||p['O'])){
+   bool save=p['S'];enterStudio();fileCommand(save,false);p['S']=p['O']=false;
+  }
   if(p[27]&&mode!=EDIT){edit();p[27]=false;}
   if(mode!=BAKE){
    if(mode==EDIT){
@@ -427,7 +432,6 @@ struct Application {
    if(p[9])hidden=!hidden;
    if(p['F']){if(scene.preset==3)mapFocus();else cam.frame(scene.preset);}
    if(mode==EDIT){
-    if(k[17]&&p['S']){enterStudio();fileCommand(true,false);}
     for(int i=0;i<3;i++)if(p['1'+i]){tool=i;if(tool){tab=2;eventIndex=-1;}}
     if(p[32])start(false);
    }else{
@@ -465,7 +469,7 @@ struct Application {
   if(mode==PLAYBACK&&!sim.cache.sample(t,options.rate,poses)){edit();notify("Ошибка чтения кэша");}
   if(!hidden&&mode==PLAYBACK){massOverlay();inspector();}
   pointer();
-  if(modified)sim.estimate=0;
+  if(modified){sim.estimate=0;map.dirty=true;}
   if(notice&&clock<noticeUntil){float w=width(notice,15)+52;box((W-w)*.5f,120,w,43,panel);label(W*.5f,141,notice,15,orange,1);}
   renderer.draw(cam,poses,scene,selected,winW,winH);renderer.overlay();input.reset();
  }

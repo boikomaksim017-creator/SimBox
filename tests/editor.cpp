@@ -28,7 +28,10 @@ int main(){
  m.brush=palette[4].paint;m.brush.surface.bond=.22f;
  assert(draw(FILL,{},{0,4,0}));assert(m.amount==5);
  assert(s.surface[m.at({0,3,0})].kind==1);
- m.select({-2,4,0},{2,4,0});m.fullHeight=false;m.select({-2,4,0},{2,4,0});
+ m.fullHeight=false;m.select({-2,4,0},{2,4,0});
+ assert(!m.translate(s,{0,-1,0}));assert(m.at({0,4,0})>=0);
+ assert(m.translate(s,{1,0,0})&&m.at({-2,4,0})<0&&m.at({3,4,0})>=0);
+ assert(m.translate(s,{-1,0,0}));
  assert(m.copy(s)&&m.copied==5);m.turns=1;
  assert(draw(STAMP,{},{10,0,0}));assert(s.n==131);
  assert(s.surface[m.at({10,0,-2})].bond==.22f);
@@ -41,7 +44,7 @@ int main(){
  assert(!m.undo(s,true,opt));
  opt.gravity=3.7f;opt.iterations=4;
  s.events[s.count++]={{2,2,2},{},12,2,.75f,0,0,0};
- file.quick(99);assert(file.encode(s,opt)&&file.write());
+ file.quick(99);assert(!file.exists());assert(file.encode(s,opt)&&file.write());
  Options playback;playback.defaults();playback.threads=3;
  assert(file.read());file.unpack(loaded,playback);
  assert(loaded.n==s.n&&loaded.count==1&&loaded.events[0].delay==.75f);
@@ -55,6 +58,7 @@ int main(){
  assert(file.read());file.data.blocks[1].paint.kg=300;assert(!file.verify(file.size()));
  assert(file.read());file.data.blocks[1].paint.surface.kind=100;
  file.data.checksum=file.checksum();assert(!file.verify(file.size()));
+ remove("SimBox-Map-99.sbx");
  s.make(3);m.reset(s);m.mirrorX=false;m.radius=0;m.height=2;
  assert(draw(BOX,{-32,0,-32},{31,0,31}));assert(s.n==MAX_N);
  assert(!draw(BRUSH,{0,8,0},{0,8,0}));assert(s.n==MAX_N&&m.overflow);
