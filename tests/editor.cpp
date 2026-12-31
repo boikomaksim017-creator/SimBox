@@ -32,7 +32,14 @@ int main(){
  assert(!m.translate(s,{0,-1,0}));assert(m.at({0,4,0})>=0);
  assert(m.translate(s,{1,0,0})&&m.at({-2,4,0})<0&&m.at({3,4,0})>=0);
  assert(m.translate(s,{-1,0,0}));
- assert(m.copy(s)&&m.copied==5);m.turns=1;
+ assert(m.copy(s)&&m.copied==5);
+ m.select({-2,3,0},{2,4,0});m.brush=palette[3].paint;
+ assert(m.editSelected(s,false,true));
+ Paint glass=s.paint(m.at({0,4,0})),brick=s.paint(m.at({0,3,0}));
+ assert(glass.surface.kind==4&&glass.kg==50&&brick.surface.kind==1&&brick.kg==36);
+ assert(glass.surface.bond==3.8f&&brick.surface.bond==3.8f);
+ assert(m.undo(s,false,opt));m.select({-2,4,0},{2,4,0});
+m.turns=1;
  assert(draw(STAMP,{},{10,0,0}));assert(s.n==131);
  assert(s.surface[m.at({10,0,-2})].bond==.22f);
  assert(m.editSelected(s,true)&&s.n==126);

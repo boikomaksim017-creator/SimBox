@@ -61,6 +61,9 @@ struct Application {
  MapEditor map;MapFile file;void* owner;
  int field,typedCount;char typed[12];bool typing;
  void editDigits();
+ bool closing;
+ void requestClose(){if(map.dirty){closing=true;notice=nullptr;input.blur();}else quit=true;}
+ void closePanel();
  bool building;int mapHover;double confirmUntil;int confirmSlot;
  void studioFrame(int w,int h,double dt);
  void studioUI();
@@ -419,6 +422,10 @@ struct Application {
   W=winW/S;Ht=winH/S;input.x=mouseX/S;input.y=mouseY/S;
   item=0;modified=false;if(!input.hold)dragItem=0;
   auto& p=input.press;auto& k=input.key;
+  if(closing){
+   closePanel();renderer.draw(cam,poses,scene,-1,winW,winH);
+   renderer.overlay();input.reset();return;
+  }
   if(mode==EDIT&&!building&&k[17]&&(p['S']||p['O'])){
    bool save=p['S'];enterStudio();fileCommand(save,false);p['S']=p['O']=false;
   }

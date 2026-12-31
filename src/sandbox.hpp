@@ -299,9 +299,13 @@ inline void Application::studioUI(){
  int count=m.selectionCount(scene);
  label(x+15,y+22,"Выделение",16);
  formatText(s,"%d блоков",count);label(x+w-14,y+22,s,14,muted,2);
- if(btn(x+11,y+44,266,34,"Применить материал",count?1:0,14)||key[13]){
-  if(count){if(m.editSelected(scene,false))mapChanged();}
-  else notify("Инструментом 9 выделите блоки");
+ bool all=btn(x+11,y+44,130,34,"Все свойства",count?1:0,13)||key[13];
+ bool bond=btn(x+147,y+44,130,34,"Только сцепление",count?1:0,12.5f);
+ if(all||bond){
+  if(count){
+   if(m.editSelected(scene,false,bond))mapChanged();
+   notify(bond?"Сцепление изменено. Остальные свойства сохранены":"Материал и свойства применены");
+  }else notify("Инструментом 9 выделите блоки");
  }
  if(btn(x+11,y+87,130,34,"Копировать",0,13)||(ctrl&&key['C'])){
   if(!m.copy(scene))notify("Выделите блоки для копирования");
@@ -394,4 +398,20 @@ inline void Application::studioFrame(int w,int h,double dt){
  }
  renderer.draw(cam,poses,scene,map.tool==PICK?mapHover:-1,w,h,building?&map:nullptr);
  renderer.overlay();input.reset();
+}
+
+inline void Application::closePanel(){
+ rect(0,0,W,Ht,0x91081018);float x=W*.5f-262,y=Ht*.5f-89;
+ box(x,y,524,178,0x151d27,10);
+ label(x+22,y+34,"Сохранить карту перед выходом?",20);
+ label(x+22,y+73,"Несохранённые изменения будут потеряны.",15,muted);
+ if(btn(x+20,y+112,138,41,"Отмена",0,15)||input.press[27])closing=false;
+ if(btn(x+165,y+112,172,41,"Не сохранять",0,15))quit=true;
+ if(btn(x+344,y+112,158,41,"Сохранить",2,15)||input.press[13]){
+  fileCommand(true,false);if(!map.dirty)quit=true;
+ }
+ if(notice&&clock<noticeUntil){
+  float w=width(notice,14)+32;
+  box((W-w)*.5f,y-52,w,40,panel);label(W*.5f,y-32,notice,14,orange,1);
+ }
 }

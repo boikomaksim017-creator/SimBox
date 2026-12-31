@@ -182,12 +182,15 @@ struct MapEditor {
   int n=0;if(selection.active)for(int i=0;i<s.n;i++)n+=selection.has(gridCell(s.home[i],s.phase));
   return n;
  }
- bool editSelected(Scene& s,bool remove){
+ bool editSelected(Scene& s,bool remove,bool bondOnly=false){
   if(!selection.active)return false;
   bool changed=false;
-  for(int i=s.n-1;i>=0;i--)if(selection.has(gridCell(s.home[i],s.phase))&&(remove||!samePaint(s.paint(i),brush))){
+  for(int i=s.n-1;i>=0;i--)if(selection.has(gridCell(s.home[i],s.phase))){
+   Paint ink=brush;
+   if(bondOnly){ink=s.paint(i);ink.surface.bond=brush.surface.bond;}
+   if(!remove&&samePaint(s.paint(i),ink))continue;
    if(!changed)history.mark(s);
-   if(remove)erase(s,i);else s.set(i,brush);
+   if(remove)erase(s,i);else s.set(i,ink);
    dirty=changed=true;s.preset=3;
   }
   if(remove)selection.active=false;

@@ -40,7 +40,8 @@ void report(const char* msg){
 #endif
 static L procedure(H win,u32 msg,usize w,L l){
  switch(msg){
- case 16:case 2:app.quit=true;return 0;
+ case 16:app.requestClose();return 0;
+ case 2:app.quit=true;return 0;
  case 8:input.blur();return 0;
  case 256:case 257:input.set(int(w),msg==256);return 0;
  case 512:case 513:case 514:case 516:case 517:{
@@ -114,7 +115,7 @@ static void inputEvent(){
  alignas(8) int ev[16];
  while(SDL_PollEvent(ev)){
   switch(ev[0]){
-  case 0x100:app.quit=true;break;
+  case 0x100:app.requestClose();break;
   case 0x200:if((ev[3]&255)==13)input.blur();break;
   case 0x300:case 0x301:{
    int k=ev[4];int key=(k>=4&&k<=29)?'A'+k-4:(k>=30&&k<=38)?'1'+k-30:k==41?27:k==43?9:k==44?32:

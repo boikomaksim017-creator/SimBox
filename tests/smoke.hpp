@@ -102,6 +102,8 @@ static int smokeTest(){
  click(397,28);frame();
  key('9');app.map.select({-14,0,4},{-7,18,8});frame();shot("map-selection");
  key('1');app.map.radius=2;app.mouseX=691;app.mouseY=368;frame();shot("map-brush");
+ app.requestClose();frame();if(!app.closing||app.quit)return 61;
+ key(27);if(app.closing||app.quit||!app.building)return 62;
  app.map.slot=23;
  app.file.quick(app.map.slot);
  if(app.file.exists())return 59;
