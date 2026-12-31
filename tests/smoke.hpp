@@ -671,7 +671,8 @@ static int smokeTest(){
  key('P');typeAt(965,240,"10");click(915,657);
  if(!app.workshop.page||!app.workshop.error||lab.n!=5743||lab.limits.blocks!=defaultBlocks)return 197;
  typeAt(965,240,"16384");typeAt(965,371,"5000");typeAt(965,410,"450");typeAt(965,449,"4");
- frame();shot("map-limits");click(915,657);frame();
+ frame();if(app.workshop.error)return 211;
+ shot("map-limits");click(915,657);frame();
  if(app.workshop.page||lab.limits.blocks!=16384||lab.limits.speed!=450||lab.limits.mass!=5000||lab.limits.diameter!=4)return 198;
  key('Z');if(lab.limits.blocks!=defaultBlocks)return 199;
  key('Y');if(lab.limits.blocks!=16384)return 200;

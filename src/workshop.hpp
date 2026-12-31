@@ -51,6 +51,19 @@ inline void Application::openWorkshop(int page){
  }
  input.reset();
 }
+static const char* limitError(const Scene& scene,const Limits& limits){
+ if(limits.blocks<scene.n)return "Блоков больше лимита";
+ if(!limits.valid())return "Проверьте значения";
+ for(int k=0;k<scene.count;k++){
+  const auto& e=scene.events[k];
+  if(!e.projectile)continue;
+  if(e.speed>limits.speed)return "Скорость снаряда выше лимита";
+  if(e.ballRadius()>.5f*limits.diameter)return "Диаметр снаряда больше лимита";
+  if(e.manual()&&e.mass>limits.mass)return "Масса снаряда больше лимита";
+  if(!e.validBall(limits))return "Проверьте параметры снаряда";
+ }
+ return nullptr;
+}
 inline void Application::finishWorkshop(){
  auto& w=workshop;field.finish(true);
  if(w.page==1){
@@ -65,12 +78,8 @@ inline void Application::finishWorkshop(){
   for(int i=0;i<scene.count;i++)if(scene.events[i].ball.recipe==w.slot)scene.recipes.bind(scene.events[i],w.slot);
   useRecipe(w.slot);syncTools();
  }else if(w.page==2){
-  if(w.limits.blocks<scene.n){w.error="Блоков больше лимита";return;}
-  if(!w.limits.valid()){w.error="Проверьте значения";return;}
-  for(int k=0;k<scene.count;k++){
-   auto& e=scene.events[k];
-   if(e.projectile&&!e.validBall(w.limits)){w.error="Снаряд на карте превышает лимит";return;}
-  }
+  w.error=limitError(scene,w.limits);
+  if(w.error)return;
   map.history.mark(scene);
   scene.limits=w.limits;
   if(w.recalculate)for(int i=0;i<scene.n;i++)scene.fromDensity(i);
@@ -115,6 +124,7 @@ inline void Application::materialsPanel(float x,float y){
    r.name[n++]=char(c);
   }
   r.name[n]=0;
+  if(w.error&&r.valid())w.error=nullptr;
   if(input.press[13])w.typing=false;
  }
  box(x,y+64,411,35,w.typing?orange:border,5);
@@ -154,7 +164,8 @@ inline void Application::limitsPanel(float x,float y){
  if(btn(x,y+395,175,36,"Сохранить массы",!w.recalculate,14))w.recalculate=false;
  if(btn(x+181,y+395,226,36,"Пересчитать по плотности",w.recalculate,14))w.recalculate=true;
  if(btn(x+425,y+395,190,36,"Исходные лимиты",0,14))l=Limits::standard();
- label(x,y+454,w.recalculate?"Массы всех блоков заменятся по материалу и форме.":"Пересчёт затронет все детали карты, включая ручные массы.",14,w.recalculate?orange:muted);
+ w.error=limitError(scene,l);
+ label(x,y+454,w.recalculate?"Пересчёт затронет все детали карты, включая ручные массы.":"Текущие массы блоков останутся без изменений.",14,w.recalculate?orange:muted);
 }
 inline void Application::ballPanel(float x,float y){
  auto& w=workshop;auto& e=w.shot;auto& l=scene.limits;
