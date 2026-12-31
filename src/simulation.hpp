@@ -1,7 +1,7 @@
 #pragma once
 #include "compute.hpp"
 #include "world_nodes.hpp"
-#include "world_projectile.hpp"
+#include "world_adaptive.hpp"
 // Playback tracks only the heaviest coherent assembly. Cache the measured
 // centres with the poses so scrubbing never consults the final physics state.
 struct MassFrame {
@@ -189,6 +189,7 @@ struct Simulation {
   if(scene.count<0||scene.count>MAX_SHOTS)return fail("Проверьте события");
   if(!scene.dims.valid())return fail("Проверьте размер детали и шаг сетки");
   if(!opts.air.valid()||!(opts.drag>=0&&opts.drag<=3))return fail("Проверьте настройки среды");
+  if(!opts.impact.valid()||(!opts.nodes&&opts.impact.enabled))return fail("Проверьте параметры Узлов+");
   opt=src.inWorld(opts);
   for(int k=0;k<scene.count;k++){
    auto& e=scene.events[k];
@@ -204,6 +205,8 @@ struct Simulation {
   for(int i=0;i<n;++i)if(scene.surface[i].kind<0||scene.surface[i].kind>=materialCount||!(scene.surface[i].hardness>0)||!(scene.kg[i]>0&&scene.kg[i]<1.e12f))return fail("Проверьте массу блока");
   for(int i=0;i<n;i++)if(scene.form[i]<0||scene.form[i]>PRISM_X||
     (scene.form[i]&&opt.nodes))return fail("Шары и призмы доступны в модели твёрдых тел");
+  if(opt.adaptive()&&opt.impact.byDensity)
+   for(int i=0;i<n;i++)scene.kg[i]=src.bakeMass(i,opt);
   if(!test&&!opt.disk&&!opt.video&&opt.bytes(n)>u64(opt.ramMB)*1048576)return fail("Кэш больше лимита RAM");
   Options budget=opt;
   if(test)for(int i=0;i<scene.count;i++)scene.events[i].delay=0;
@@ -301,8 +304,14 @@ struct Simulation {
  }
  void impact(const Event& e,V center){
   if(opt.nodes){
+   EnergyBalance before={},after={};
+   if(opt.adaptive())lattice.measure(before);
    lattice.debris.impulse(center,e.dir,e.radius,e.power,e.projectile!=0);
    for(int i=0;i<n;i++)lattice.kick(i,center,e.dir,e.radius,e.power,e.projectile!=0,body[i]);
+   if(opt.adaptive()){
+    lattice.measure(after);
+    lattice.debris.energy.charge+=after.solid+after.chips-before.solid-before.chips;
+   }
    return;
   }
   // Determine the incident impulse before cutting any joints. Results
@@ -418,6 +427,16 @@ struct Simulation {
   float mobility=1/e.mass+inv,j=approach*(1+bounce)/mobility;
   V tangent=relative+nrm*approach;
   V impulse=nrm*j-tangent*minv(1/mobility,opt.friction*mat.friction*j/maxv(1.e-6f,len(tangent)));
+  if(opt.adaptive()){
+   // Use actual impulse work, including tangential impulse and fragment
+   // rotation. A moving target may transfer energy back to the ball.
+   double work=dot(relative,impulse);
+   if(hit.fragment>=0){
+    auto& f=shards.parts[hit.fragment];V torque=cross(arm,impulse);
+    work+=.5*((1/e.mass+1/f.mass)*dot(impulse,impulse)+dot(torque,f.invI(torque)));
+   }else work+=.5*mobility*dot(impulse,impulse);
+   shards.energy.contacts-=work;
+  }
   ball.v+=impulse*(1/e.mass);
   if(id<0){
    if(ball.v.y<.09f&&len(ball.v)<.19f){ball.v={};ball.resting=true;}
@@ -446,7 +465,7 @@ struct Simulation {
   }
   if(opt.nodes&&approach>1.f)shards.event(id,hit.point,nrm,approach*.04f,mat.kind==3?SPARK:STRIKE);
  }
- void fly(int slice,int slices,int frequency){
+ void fly(int slice,int slices,int frequency,FlightTrial* journal=nullptr){
   double beginTime=(double(tick)+double(slice)/slices)/frequency;
   double endTime=(double(tick)+double(slice+1)/slices)/frequency;
   for(int k=0;k<scene.count;k++){
@@ -454,17 +473,19 @@ struct Simulation {
    auto& track=flights[k];
    if(!track.count){track.record(launch(e));fired[k]=true;}
    double time=maxv(beginTime,double(e.delay));
-   for(int retry=0;retry<6&&time<endTime;retry++){
+   for(int retry=0;retry<FlightTrial::attempts&&time<endTime;retry++){
     FlightPoint key=track.keys[track.count-1];if(key.resting)break;
     auto a=key.at(time,opt),b=key.at(endTime,opt);
     auto hit=sweepBall(a.p,b.p-a.p,float(endTime-time),e.ballRadius());
     if(hit.fraction>1)break;
     time+=(endTime-time)*hit.fraction;
-    auto point=key.at(time,opt);ballResponse(e,point,hit);
+    auto point=key.at(time,opt);
+    if(journal)journal->touch(lattice,hit,point.v);
+    ballResponse(e,point,hit);
     // Remaining flight into the contact plane is not free space.
     // Wait for the lattice/rigid solver to move the obstruction. The
     // retry limit must never mean "integrate the rest without CCD".
-    bool hold=retry==5||dot(point.v,hit.normal)<-1.e-5f;
+    bool hold=retry+1==FlightTrial::attempts||dot(point.v,hit.normal)<-1.e-5f;
     if(hold)point.resume=endTime;
     if(hit.id>=0&&track.first<0)track.contact=hit.point;
     track.record(point,hit.id<0);
@@ -591,6 +612,51 @@ struct Simulation {
   }
   for(int i=0;i<n;i++)now[i].p=pos(body[i]);
  }
+ // One interval on the integer replay clock. A rejected trial cannot
+ // duplicate shots, audio, damage, charge events or energy accounting.
+ int adaptiveFlight(int offset,int span,int ticks,int frequency){
+  auto& d=lattice.debris;
+  int units=span;
+  float required=lattice.requiredHz();
+  while(units>1&&(offset%units||required>frequency*(ticks/units)))units/=2;
+  for(;;){
+   int slices=ticks/units,rate=frequency*slices;
+   FlightTrial journal;
+   if(units>1)journal.begin(flights,fired,scene.count,d);
+   fly(offset/units,slices,frequency,units>1?&journal:nullptr);
+   if(units>1&&(journal.rate>rate||(journal.count&&lattice.requiredHz()>rate))){
+    journal.restore(flights,fired,scene.count,lattice);
+    d.energy.retries++;units/=2;continue;
+   }
+   lattice.setRate(rate);
+   d.energy.steps++;d.energy.peakHz=maxv(d.energy.peakHz,rate);
+   return units;
+  }
+ }
+ void finishEnergy(){
+  auto& e=lattice.debris.energy;
+  e.gravity=-lattice.measure(e);
+  for(int i=0;i<n;i++){
+   e.gravity+=double(scene.kg[i])*opt.gravity*scene.home[i].y;
+   e.elastic+=lattice.strainEnergy(i);
+  }
+  for(int k=0;k<structure.count;k++){
+   auto& edge=structure.joints[k];if(edge.broken)continue;
+   for(auto& pin:lattice.seams[k].joint)if(pin.damage<1)e.elastic+=lattice.pinEnergy(edge,pin);
+  }
+  for(int i=0;i<scene.count;i++){
+   auto& f=flights[i];if(!f.count)continue;
+   auto start=f.keys[0],end=f.sample(opt.duration,opt);
+   double m=scene.events[i].mass;
+   e.launch+=.5*m*dot(start.v,start.v);
+   e.balls+=.5*m*dot(end.v,end.v);
+   e.gravity+=m*opt.gravity*(start.p.y-end.p.y);
+   if(opt.airDrag()>0)for(int k=0;k<f.count;k++){
+    auto a=f.keys[k],b=a.at(k+1<f.count?f.keys[k+1].time:opt.duration,opt);
+    e.air+=m*(.5*(dot(a.v,a.v)-dot(b.v,b.v))+opt.gravity*(a.p.y-b.p.y));
+   }
+  }
+ }
  bool step(){
   int frequency=opt.hz*opt.sub;float dt=1.f/frequency;
   bool save=!trial&&!scanning&&(tick+1)*opt.rate>=cache.frames*frequency;
@@ -599,27 +665,35 @@ struct Simulation {
   triggers(float(tick)/frequency);
   if(opt.nodes){
    int before=structure.broken;
-   int slices=lattice.options.slices();
-   int sampleTime=save?(cache.frames*frequency-tick*opt.rate)*slices:0;
-   for(int s=0;s<slices;s++){
-    int offset=sampleTime-s*opt.rate;
-    bool record=offset>0&&offset<=opt.rate;
-    int before=0;
-    if(record&&offset<opt.rate){
-     memcpy(lattice.previous,lattice.shape,n*sizeof(NodeShape));
-     if(opt.fine())before=lattice.debris.capture();
+   int span=lattice.options.refinement();
+   int ticks=lattice.options.slices()*span;
+   int sampleTime=save?(cache.frames*frequency-tick*opt.rate)*ticks:0;
+   for(int s=0;s<ticks;){
+    int units=1;
+    if(opt.adaptive()){
+     units=adaptiveFlight(s,span,ticks,frequency);
+     for(int k=0;k<scene.count;k++)if(flights[k].count==Flight::limit)
+      return fail("Запись снаряда заполнена. Сократите длительность или частоту");
     }
-    fly(s,slices,frequency);
-    if(!lattice.advance(structure,compute.cpu,body,now))return fail("Нестабильный шаг. Увеличьте точность");
+    else fly(s,ticks,frequency);
+    int offset=sampleTime-s*opt.rate,interval=units*opt.rate;
+    bool record=offset>0&&offset<=interval;
+    int prior=0;
+    if(record&&offset<interval){
+     memcpy(lattice.previous,lattice.shape,n*sizeof(NodeShape));
+     if(opt.fine())prior=lattice.debris.capture();
+    }
+    if(!lattice.advance(structure,compute.cpu,body,now,units))return fail("Нестабильный шаг. Увеличьте точность");
     if(!scanning&&!trial)for(int i=0;i<n;i++){
      if((lattice.shape[i].broken&NodeShape::rubble)&&cache.release[i].time<0)
-      cache.release[i]={double(lattice.debris.substep)/(frequency*slices),lattice.shape[i]};
+      cache.release[i]={double(lattice.debris.substep)/(frequency*ticks),lattice.shape[i]};
     }
     if(record){
-     float fraction=float(offset)/opt.rate;
-     for(int i=0;i<n;i++)lattice.snap[i]=offset==opt.rate?lattice.shape[i]:interpolate(lattice.previous[i],lattice.shape[i],fraction);
-     if(opt.fine()&&!lattice.debris.save(before,fraction))return fail("Ошибка записи осколков. Проверьте диск");
+     float fraction=float(offset)/interval;
+     for(int i=0;i<n;i++)lattice.snap[i]=offset==interval?lattice.shape[i]:interpolate(lattice.previous[i],lattice.shape[i],fraction);
+     if(opt.fine()&&!lattice.debris.save(prior,fraction))return fail("Ошибка записи осколков. Проверьте диск");
     }
+    s+=units;
    }
    linksLost+=structure.broken-before;labelComponents();
   }else{
@@ -645,6 +719,7 @@ struct Simulation {
   ++tick;elapsed=seconds()-startTime;
   if(tick>=endTick&&scanning){scanning=false;return resetStage(true);}
   if(tick>=endTick){if(!opt.video||trial)compute.stop();busy=false;
+   if(opt.adaptive()&&!trial)finishEnergy();
    if(trial){estimate=elapsed*opt.steps()/endTick;cache.clear();}
   }
   return true;

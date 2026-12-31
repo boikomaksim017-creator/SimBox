@@ -244,7 +244,7 @@ struct Application {
  float mouseX,mouseY;int widthPx,heightPx;
  void notify(const char* msg){notice=msg;noticeUntil=clock+4;}
  void edit(){
-  environment.open=false;meter.reset();audio.pause();sim.stop();mode=EDIT;t=0;playing=scrub=hidden=false;selected=-1;dragItem=0;
+  showEnergy=false;showImpact=options.adaptive();environment.open=false;meter.reset();audio.pause();sim.stop();mode=EDIT;t=0;playing=scrub=hidden=false;selected=-1;dragItem=0;
   for(int i=0;i<scene.n;i++)poses[i]={scene.center(i),{0,0,0,1}};
  }
  void load(int k){
@@ -325,7 +325,7 @@ struct Application {
    if(i<2){line(x+62,24,x+67,29,2,inactive);line(x+67,29,x+62,34,2,inactive);}x+=91;
   }
   if(mode==PLAYBACK){if(btn(W-186,11,166,35,"В редактор    Esc"))edit();}
-  else{label(W-108,29,"v0.5.1",13,muted,2);if(btn(W-94,12,74,34,"Tab",0,14))hidden=true;}
+  else{label(W-108,29,"v0.6.0",13,muted,2);if(btn(W-94,12,74,34,"Tab",0,14))hidden=true;}
  }
  void sidebar(){
   float x=17,y=76,w=213;
@@ -388,6 +388,9 @@ struct Application {
   label(x,y+59,"Сверх лимита RAM запись идёт на диск",12.5f,muted);
   if(btn(x,y+79,w,28,"Сбросить детализацию",0,13)){d=Detail::standard();modified=true;}
  }
+ bool showImpact,showEnergy;
+ void impactPanel(float x,float y,float w);
+ void energyPanel(float x,float y);
  void rightPanel(){
   float x=W-345,y=76,w=328;box(x,y,w,tab==0||tab==3?574:532,panel,9);
   label(x+16,y+24,"Настройки",19);
@@ -399,17 +402,20 @@ struct Application {
   x+=16;w-=32;y+=98;
   if(tab==3){detailPanel(x,y,w);return;}
   if(tab==0){
-   label(x,y+15,"Разрушение",14,muted);
-   for(int i=0;i<2;i++)if(btn(x+107+i*96,y,93,30,i?"Узлы":"Блоки",options.nodes==bool(i),14)){
-    if(options.nodes!=bool(i)){
-     if(i&&scene.freeForms()){notify("Шары и призмы работают в модели Блоки");continue;}
-     options.nodes=i!=0;
-     if(i){options.device=0;options.video=false;}
-     modified=true;
-    }
+   int model=options.adaptive()?2:int(options.nodes);
+   const char* names[]={"Блоки","Узлы","Узлы+"};
+   for(int i=0;i<3;i++)if(btn(x+i*100,y,96,30,names[i],model==i,14)&&i!=model){
+    if(i&&scene.freeForms()){notify("Шары и призмы на карте работают в модели Блоки");continue;}
+    options.nodes=i!=0;options.impact.enabled=i==2;showImpact=i==2;
+    if(i){options.device=0;options.video=false;}
+    modified=true;
    }
    y+=32;
-   label(x,y+11,options.nodes?"8 узлов и 28 связей на блок    /    CPU":"Жёсткие блоки со связями по граням",13,options.nodes?orange:muted);
+   if(options.adaptive()){
+    if(btn(x,y,146,26,"Шаг и масса",showImpact,13))showImpact=true;
+    if(btn(x+150,y,146,26,"Общие",!showImpact,13))showImpact=false;
+    if(showImpact){impactPanel(x,y+36,w);return;}
+   }else label(x,y+11,options.nodes?"8 узлов и 28 связей на блок    /    CPU":"Узлы+    /    Адаптивный шаг при ударе",13,options.nodes?orange:muted);
    y+=30;
    for(int j=0;j<3;j++)if(btn(x+j*100,y,96,29,j==0?"Быстро":j==1?"Баланс":"Точно",options.quality==j,13.5f)){
     options.quality=j;modified=true;
@@ -522,7 +528,7 @@ struct Application {
   if(clicked(0,y,181,94))tab=1;
   int steps=options.steps()*options.slices();
   if(options.survey()){Options scan=options;scan.quality=0;steps+=scan.steps()*scan.slices();}
-  formatText(v,"%d",steps);label(200,y+25,"Шагов решателя",13,muted);label(200,y+57,v,18);
+  formatText(v,"%d",steps);label(200,y+25,options.adaptive()?"Мин. шагов":"Шагов решателя",13,muted);label(200,y+57,v,18);
   formatText(v,"%d",options.frames());label(344,y+25,"Снимков",13,muted);label(344,y+57,v,18);
   u64 bytes=options.bytes(scene.n);
   bool over=!options.disk&&bytes>u64(options.video?options.videoMB:options.ramMB)*1048576;
@@ -636,6 +642,7 @@ struct Application {
  }
  void inspector(){
   float x=W-300,y=76;char s[128];
+  if(options.adaptive()&&showEnergy){energyPanel(x,y);return;}
   auto& pieces=sim.lattice.debris;
   if(options.fine()){
    float top=y+(selected<0?212:384);
@@ -649,18 +656,19 @@ struct Application {
   }
   box(x,y,282,selected<0?(options.nodes?206:162):(options.nodes?378:269),panel,9);
   label(x+17,y+25,"Запись",18);
+  if(options.adaptive()&&btn(x+152,y+11,115,28,"Энергия",1,14))showEnergy=true;
   formatText(s,"%d тел     /     %d Гц",scene.n,options.rate);label(x+17,y+61,s,15,muted);
   formatText(s,"%.2f МиБ     /     %s",options.bytes(scene.n)/1048576.,options.disk?"Диск":options.video?"VRAM":"RAM");label(x+17,y+91,s,15,muted);
   formatText(s,"%s   /   %.2f с",backend(sim.compute.devices.list[options.device].kind),sim.elapsed);
   label(x+17,y+129,s,15,orange);
   if(options.nodes&&selected<0){
-   label(x+17,y+160,"Узлы    /    Выберите блок",14,white);
+   label(x+17,y+160,options.adaptive()?"Узлы+    /    Выберите блок":"Узлы    /    Выберите блок",14,white);
    int broken=0;
    for(int i=0;i<scene.n;i++)for(u32 bits=recorded[i].broken&(NodeShape::rubble-1);bits;bits&=bits-1)broken++;
    formatText(s,"Разрывы внутри блоков    %d",broken);label(x+17,y+184,s,13,muted);
   }
   if(selected>=0){
-   rect(x+15,y+155,250,1,border);formatText(s,"№ %d    %s    %.1f кг",selected+1,palette[scene.surface[selected].kind].title,double(scene.kg[selected]));label(x+17,y+182,s,16);
+   rect(x+15,y+155,250,1,border);formatText(s,"№ %d    %s    %.1f кг",selected+1,palette[scene.surface[selected].kind].title,double(scene.bakeMass(selected,options)));label(x+17,y+182,s,16);
    V p=poses[selected].p*scene.dims.unit();formatText(s,"X  %.1f    Y  %.1f    Z  %.1f",double(p.x),double(p.y),double(p.z));label(x+17,y+213,s,14,muted);
    int f=clamp(int(t*options.rate),0,options.frames()-2);
    if(options.nodes){
@@ -776,6 +784,10 @@ struct Application {
    if(sim.scanning)formatText(msg,"Без записи    /    Анализ %d блоков",scene.n);
    else formatText(msg,"Зоны риска    %d    /    Осколки    %d из %d",d.refined,d.live,options.detail.limit);
   }
+  if(started&&options.adaptive()){
+   auto& balance=sim.lattice.debris.energy;
+   formatText(msg,"Узлы+   /   Пик %d Гц   /   Шагов %d   /   Отсечек %d",balance.peakHz,balance.steps,balance.clamps);
+  }
   label(x+25,y+150,msg,15,muted);
   if(btn(x+25,y+183,460,40,"Отменить     Esc"))edit();
  }
@@ -784,6 +796,7 @@ struct Application {
   if(!hidden&&(input.y<58||input.y>Ht-(mode==EDIT?94:134)))return;
   if(!hidden&&mode==EDIT&&((input.x<236&&input.y<645)||(input.x>=W-354&&input.y<653)))return;
   if(!hidden&&mode==PLAYBACK&&hover(18,76,268,showMass?275:34))return;
+  if(!hidden&&mode==PLAYBACK&&options.adaptive()&&hover(W-310,76,310,484)&&showEnergy)return;
   if(!hidden&&mode==PLAYBACK&&input.x>W-310&&input.y<(selected<0?(options.nodes?282:245):(options.nodes?457:352))+(options.fine()?100:0))return;
   V dir=cam.ray(input.x,input.y,W,Ht);
   float entry=0;
@@ -870,7 +883,7 @@ struct Application {
    if(mode==EDIT){
     markers();sidebar();rightPanel();summary();
     if(selected>=0&&!meter.ruler){
-     char msg[90];formatText(msg,"Блок № %d   /   %s   /   %.1f кг",selected+1,palette[scene.surface[selected].kind].title,double(scene.kg[selected]));
+     char msg[90];formatText(msg,"Блок № %d   /   %s   /   %.1f кг",selected+1,palette[scene.surface[selected].kind].title,double(scene.bakeMass(selected,options)));
      box(W*.5f-184,122,268,34,panel);label(W*.5f-50,139,msg,14,white,1);}
    }else if(mode==PLAYBACK){timeline();}
    if(mode!=BAKE){
@@ -896,6 +909,7 @@ struct Application {
    mode==PLAYBACK?sim.flights:nullptr,&options,&sim.structure);renderer.overlay();input.reset();
  }
 };
+#include "impact_panel.hpp"
 #include "environment.hpp"
 #include "sandbox.hpp"
 #include "instruments.hpp"

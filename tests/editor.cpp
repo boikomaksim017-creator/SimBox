@@ -71,7 +71,7 @@ m.turns=1;
  assert(file.read());file.data.blocks[1].paint.kg=300;assert(!file.verify(file.size()));
  assert(file.read());file.data.blocks[1].paint.surface.kind=100;
  file.data.checksum=file.checksum();assert(!file.verify(file.size()));
- // Exercise all five previous disk layouts including a shot and a C4.
+ // Exercise all six previous disk layouts including a shot and a C4.
  assert(file.read());s.events[s.count++]={{2,2,7},{0,0,-1},0,5,.25f,18,44,1,.84f};
  assert(file.encode(s,opt)&&file.write()&&file.read());file.unpack(loaded,playback);
  assert(loaded.events[1].diameter==.84f);
@@ -80,17 +80,23 @@ m.turns=1;
  assert(file.encode(s,opt)&&file.write()&&file.read());file.unpack(loaded,playback);
  assert(playback.air.vacuum&&!playback.air.fog&&playback.air.start==6&&playback.air.end==45&&playback.air.density==2.4f);
  file.data.air.end=5;file.data.checksum=file.checksum();assert(!file.verify(file.size()));
- for(int version=1;version<=5;version++){
+ opt.impact={1,4,9600,1};
+ assert(file.encode(s,opt)&&file.write()&&file.read());file.unpack(loaded,playback);
+ assert(playback.adaptive()&&playback.impact.byDensity&&playback.impact.target()==9600);
+ file.data.impact.profile=5;file.data.checksum=file.checksum();assert(!file.verify(file.size()));
+ file.data.impact={1,4,0,1};file.data.checksum=file.checksum();assert(!file.verify(file.size()));
+ for(int version=1;version<=6;version++){
   assert(file.encode(s,opt));
-  u32 at=version==1?68:version==2?76:version==5?128:120,stride=version<4?48:version==4?52:56,record=version==5?40:36;
-  auto* raw=(byte*)&file.data;u32 start=at+stride*MAX_SHOTS,bytes=start+record*s.n;
+  u32 at=version==1?68:version==2?76:version>=5?128:120,stride=version<4?48:version==4?52:56,record=version>=5?40:36;
+  auto* raw=(byte*)&file.data;u32 start=at+stride*MAX_SHOTS+(version==6?20:0),bytes=start+record*s.n;
   for(int k=0;k<MAX_SHOTS;k++)for(int j=0;j<int(stride);j++)raw[at+stride*k+j]=raw[128+56*k+j];
-  for(int i=0;i<s.n;i++)for(int j=0;j<int(record);j++)raw[start+record*i+j]=raw[128+56*MAX_SHOTS+20+40*i+j];
+  for(int i=0;i<s.n;i++)for(int j=0;j<int(record);j++)raw[start+record*i+j]=raw[128+56*MAX_SHOTS+36+40*i+j];
   file.data.version=version;file.data.checksum=2166136261u;
   for(u32 i=12;i<bytes;i++)file.data.checksum=(file.data.checksum^raw[i])*16777619u;
   FILE* out=fopen("SimBox-Map-99.sbx","wb");assert(out&&fwrite(raw,1,bytes,out)==bytes);assert(!fclose(out));
   assert(file.read());file.unpack(loaded,playback);
-  assert(!playback.air.vacuum&&playback.air.fog&&playback.air.density==1.225f);
+  assert(!playback.adaptive()&&!playback.impact.byDensity);
+  assert(playback.air==(version==6?opt.air:Atmosphere::standard()));
   assert(playback.nodes==(version>1)&&playback.quality==(version==1?1:2)&&playback.gravity==3.7f);
   assert(playback.detail.depth==(version>=3?4:0)&&loaded.n==s.n&&loaded.events[0].delay==.75f);
   assert(loaded.events[1].diameter==(version>=4?.84f:defaultDiameter)&&loaded.events[1].speed==44);

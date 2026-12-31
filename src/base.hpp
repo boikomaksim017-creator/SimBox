@@ -163,6 +163,20 @@ struct Atmosphere {
  }
  float factor()const{return vacuum?0:density/1.225f;}
 };
+// Only the third model refines time. Keep the two original integrators
+// independent of the chosen preset, including when loading old experiments.
+struct ImpactConfig {
+ int enabled,profile,customHz,byDensity;
+ static ImpactConfig standard(){return {0,1,3840,0};}
+ bool valid()const{
+  return (enabled==0||enabled==1)&&profile>=0&&profile<=4&&customHz>=240&&customHz<=16000&&
+         (byDensity==0||byDensity==1);
+ }
+ int target()const{
+  constexpr int hz[]={480,1920,3840,7680};
+  return profile==4?customHz:hz[profile];
+ }
+};
 struct Options{
  int duration,hz,rate,sub,iterations,threads,device,ramMB;
  float gravity,drag,friction,restitution,strength;
@@ -170,6 +184,18 @@ struct Options{
  bool nodes;int quality;Detail detail;
  float unitScale; // metres per solver unit, supplied by the active scene
  Atmosphere air;
+ ImpactConfig impact;
+ bool adaptive()const{return nodes&&impact.enabled;}
+ int baseHz()const{return hz*sub*slices();}
+ // Every accepted interval is an integer number of ticks on the same
+ // clock. A higher user-specified base frequency always takes priority.
+ int refinement()const{
+  if(!adaptive())return 1;
+  int multiple=1;
+  while(baseHz()*multiple*2<=impact.target())multiple*=2;
+  return multiple;
+ }
+ int clockHz()const{return baseHz()*refinement();}
  float airDrag()const{return drag*air.factor();}
  int levels()const{return detail.levels(unitScale);}
  bool fine()const{return nodes&&levels()>0;}
@@ -177,7 +203,7 @@ struct Options{
  int minHz()const{return nodes&&!quality?180:120<<quality;}
  int passes()const{return nodes&&!quality?3:2<<quality;}
  int slices()const{return (minHz()+hz*sub-1)/(hz*sub);}
- void defaults(){*this={10,60,60,1,2,1,0,256,9.81f,.12f,.58f,.24f,1.f,false,false,256,false,1,Detail::standard(),1.f,Atmosphere::standard()};}
+ void defaults(){*this={10,60,60,1,2,1,0,256,9.81f,.12f,.58f,.24f,1.f,false,false,256,false,1,Detail::standard(),1.f,Atmosphere::standard(),ImpactConfig::standard()};}
  int frames()const{return duration*rate+1;}
  int steps()const{return duration*hz*sub;}
  u64 bytes(int n)const{return u64(n)*frames()*(sizeof(Pose)+(nodes?sizeof(NodeShape):0));}
@@ -245,6 +271,10 @@ struct Scene {
  int form[MAX_N];
  bool freeForms()const{for(int i=0;i<n;i++)if(form[i])return true;return false;}
  V center(int i)const{return home[i]-V{0,form[i]>=PRISM?blockSide/6:0,0};}
+ float bakeMass(int i,const Options& settings)const{
+  return settings.adaptive()&&settings.impact.byDensity?
+   densities[surface[i].kind]*volume(form[i],dims.edge):kg[i];
+ }
  float density(int i)const{return kg[i]/volume(form[i],dims.edge);}
  Event inWorld(Event e)const{
   float u=dims.unit();

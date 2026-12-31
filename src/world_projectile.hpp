@@ -25,7 +25,7 @@ struct Flight {
  static constexpr int limit=12002;
  FlightPoint keys[limit];
  int count,first,ground;V contact;
- void reset(){count=0;first=ground=-1;}
+ void reset(){count=0;first=ground=-1;contact={};}
  void record(FlightPoint point,bool floor=false){
   if(count==limit-1){point.resting=true;point.v={};}
   if(count>0&&!floor&&first<0)first=count;

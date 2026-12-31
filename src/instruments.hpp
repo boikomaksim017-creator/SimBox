@@ -23,7 +23,7 @@ inline void Application::instruments(){
  bool canvas=!overInstruments()&&!input.right&&input.y>60&&input.y<Ht-(studio?71:mode==EDIT?94:134);
  if(studio)canvas=canvas&&input.x>247&&input.x<W-315&&!hover(W*.5f-222,73,400,44)&&!hover(W*.5f-306,Ht-122,560,39);
  else if(mode==EDIT)canvas=canvas&&input.x>236&&input.x<W-354;
- else canvas=canvas&&!hover(18,76,268,showMass?275:34)&&!(input.x>W-310&&input.y<(selected<0?282:457)+(options.fine()?100:0));
+ else canvas=canvas&&!(showEnergy&&hover(W-310,76,310,484))&&!hover(18,76,268,showMass?275:34)&&!(input.x>W-310&&input.y<(selected<0?282:457)+(options.fine()?100:0));
  float scale=scene.dims.unit(),depth=300;
  bool replay=mode==PLAYBACK;
  V ray=cam.ray(input.x,input.y,W,Ht);
@@ -75,7 +75,8 @@ inline void Application::instruments(){
   bool fractured=!ball&&replay&&options.nodes&&(recorded[id].broken&NodeShape::rubble);
   Event e=ball?scene.events[shot]:Event{};
   int kind=ball?e.material-1:scene.surface[id].kind;
-  float mass=ball?e.massKg():scene.kg[id],rho=ball?e.density():scene.density(id);
+  float mass=ball?e.massKg():studio?scene.kg[id]:scene.bakeMass(id,options);
+  float rho=ball?e.density():mass/volume(scene.form[id],scene.dims.edge);
   float infoX=input.x+24,infoY=clamp(input.y+16,175.f,Ht-301);
   if(infoX+284>W-(studio?315:mode==EDIT?354:315))infoX=input.x-306;
   box(infoX,infoY,282,149,0xfa131c25,8);

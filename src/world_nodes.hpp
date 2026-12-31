@@ -65,15 +65,90 @@ struct NodeLattice {
   }
   body.pinned=0;for(float w:b.inv)body.pinned|=w==0;
  }
+ // The lattice shares a clock with the shot and debris tapes. XPBD
+ // compliance scales as 1/dt^2. Dyadic rescaling is exact in binary.
+ void setRate(int hz){
+  float next=1.f/hz;
+  if(next==dt)return;
+  float factor=dt/next;
+  for(int i=0;i<n;i++)if(!(shape[i].broken&NodeShape::rubble))
+   for(auto& beam:state[i].link)beam.alpha*=factor*factor;
+  dt=next;
+ }
+ float requiredHz()const{
+  float speed2=0;
+  for(int i=0;i<n;i++)if(!debris.cells[i].retired)
+   for(V v:state[i].v)speed2=maxv(speed2,dot(v,v));
+  // Limit ordinary travel to one sixth of a cell. Rigid debris also
+  // has an independent subcycle for motion below the lattice scale.
+  float rate=root(speed2)/.10f;
+  for(int i=0;i<debris.used;i++){
+   auto& f=debris.parts[i];if(f.dead)continue;
+   rate=maxv(rate,maxv(len(f.v)/(.65f*f.radius),len(f.spin)/.6f)/8.f);
+  }
+  return rate;
+ }
+ double beamEnergy(int i,int k,float length)const{
+  auto& beam=state[i].link[k];
+  double dx=length-beam.rest;
+  float soft=1;
+  if(options.detail.fatigue){
+   // Find the two ends of the lexicographically indexed beam.
+   int a=0,b=k;
+   while(b>=7-a){b-=7-a;a++;}
+   auto& local=debris.cells[i].local;
+   soft=maxv(.12f,1.f-.7f*beam.damage-.14f*(local[a]+local[a+1+b]));
+  }
+  return .5*dx*dx*soft/(beam.alpha*dt*dt);
+ }
+ double pinEnergy(const Joint& e,const Corner& p)const{
+  double invTime=1./(double(dt)*dt);
+  double factor=options.detail.fatigue?1.-.78*p.damage:1.;
+  return 2.*dot(p.lambda,p.lambda)*invTime*invTime/(e.stiffness*factor);
+ }
+ // Kinetic and potential energy at an accepted state. At L0 the eight
+ // loose nodes carry the mass. At finer levels the live leaves do.
+ double measure(EnergyBalance& out)const{
+  double potential=0;
+  for(int i=0;i<n;i++)if(!debris.cells[i].retired){
+   auto& s=shape[i];double m=scene->kg[i]/8.;
+   for(int a=0;a<8;a++){
+    V v=state[i].v[a];
+    ((s.broken&NodeShape::rubble)?out.chips:out.solid)+=.5*m*dot(v,v);
+    potential+=m*options.gravity*s.p[a].y;
+   }
+  }
+  for(int i=0;i<debris.used;i++){
+   auto& f=debris.parts[i];if(f.dead)continue;
+   out.chips+=f.kinetic();potential+=double(f.mass)*options.gravity*f.pose.p.y;
+  }
+  return potential;
+ }
+ double strainEnergy(int i)const{
+  auto& s=shape[i];double result=0;
+  int k=0;
+  for(int a=0;a<7;a++)for(int b=a+1;b<8;b++,k++)
+   if(!(s.broken&(1u<<k)))result+=beamEnergy(i,k,len(s.p[a]-s.p[b]));
+  return result;
+ }
  void predict(){
   for(int i=0;i<n;i++){
    if(debris.cells[i].retired)continue;
    auto& b=state[i];auto& s=shape[i];
    for(int k=0;k<8;k++){
     b.impact[k]=b.floorSpeed[k]=0;b.old[k]=s.p[k];b.incoming[k]={};if(!b.inv[k])continue;
-    V& v=b.v[k];v.y-=options.gravity*dt;v=v*(1.f/(1+options.airDrag()*dt));
-    // Keep an extreme mass/impulse ratio from crossing a cell in one solve.
-    float length=len(v)*dt;if(length>.20f)v=v*(.20f/length);
+    V& v=b.v[k];v.y-=options.gravity*dt;
+    V old=v;v=v*(1.f/(1+options.airDrag()*dt));
+    if(options.adaptive())debris.energy.air+=scene->kg[i]/16.*(dot(old,old)-dot(v,v));
+    // At the configured ceiling the guard remains as a last resort.
+    float length=len(v)*dt;
+    if(length>.20f){
+     old=v;v=v*(.20f/length);
+     if(options.adaptive()){
+      debris.energy.clamps++;
+      debris.energy.clipping+=scene->kg[i]/16.*(dot(old,old)-dot(v,v));
+     }
+    }
     b.incoming[k]=v;s.p[k]+=v*dt;
    }
   }
@@ -163,12 +238,13 @@ struct NodeLattice {
      }
     }
     peak=maxv(peak,demand);
+    double stored=options.adaptive()?pinEnergy(e,pin):0;
     if(options.fine()&&!options.detail.fatigue){if(demand>2.25f)pin.damage=1;}
     else if(demand>1)pin.damage+=dt*18.f*(demand-1)*(demand-1);
     if(options.detail.fatigue)pin.damage+=fatigueStep(demand,pin.damage,
       .5f*(laws[scene->surface[i].kind].creep+laws[scene->surface[j].kind].creep),dt);
     if(pin.damage>=1){
-     pin.damage=1;
+     pin.damage=1;debris.energy.fracture+=stored;
      if(!debris.scanning)debris.log.losePin(i,j,e.axis,q,debris.time);
      continue;
     }
@@ -277,6 +353,7 @@ struct NodeLattice {
    if(l.damage>peakDamage){peakDamage=l.damage;from=x;to=y;}
    c.damage=maxv(c.damage,l.damage);
    if(capacity&&(ratio>3||l.damage>=1)){
+    if(options.adaptive())debris.energy.fracture+=beamEnergy(i,k,length);
     s.broken|=1u<<k;fractures++;broken++;continue;
    }
    if(m.flow>0&&amount>m.yield){
@@ -287,6 +364,7 @@ struct NodeLattice {
    float w=b.inv[x]+b.inv[y];if(w<=0||length<1.e-7f)continue;
    V axis=d*(1.f/length);
    V impulse=axis*(dot(b.v[y]-b.v[x],axis)*minv(.25f,m.loss*dt*240)/w);
+   if(options.adaptive())debris.energy.damping+=dot(b.v[y]-b.v[x],impulse)-.5*w*dot(impulse,impulse);
    b.v[x]+=impulse*b.inv[x];b.v[y]+=impulse*(-b.inv[y]);
   }
   c.risk=maxv(c.risk,maxv(load,c.damage));
@@ -331,6 +409,11 @@ struct NodeLattice {
       debris.log.marks[other].rim[side^1]=debris.time;
      if(!joint.broken)expose(g,id);
     }
+   }
+   if(options.adaptive()){
+    debris.energy.fracture+=strainEnergy(i);
+    for(int id:g.link[i])if(id>=0&&!g.joints[id].broken)
+     for(auto& p:seams[id].joint)if(p.damage<1)debris.energy.fracture+=pinEnergy(g.joints[id],p);
    }
    fractures+=28-broken;s.broken=(NodeShape::rubble<<1)-1;
    g.separate(i,*scene);
@@ -443,6 +526,11 @@ struct NodeLattice {
   float depth=minv(best,.08f);
   if(approach<-.85f)depth=maxv(depth,minv(.08f,-bounce*approach*dt-dot(norm,rel)));
   V push=norm*depth-slide*minv(1.f,friction*depth/maxv(len(slide),1.e-7f));
+  if(options.adaptive()){
+   // Work of the positional contact projection, including friction.
+   // Split the correction by inverse mass exactly as in correct().
+   debris.energy.contacts-=(dot(rel,push)+.5*dot(push,push))/(mobility*dt*dt);
+  }
   correct(a.i,x.mask,push*(x.share/mobility));correct(b.i,y.mask,push*(-y.share/mobility));
  }
  void contacts(){
@@ -467,14 +555,20 @@ struct NodeLattice {
    debris.observe(i,maxv(0.f,-b.v[k].y),len(d)/dt);
    if(b.v[k].y<-.85f){b.impact[k]=-b.v[k].y;b.floorSpeed[k]=-bounce*b.v[k].y;}
    float slide=minv(1.f,options.friction*surface.friction/.58f*lift/maxv(len(d),1.e-7f));
+   if(options.adaptive()){
+    float dy=p.y-b.old[k].y;
+    double after=lift+dy;
+    debris.energy.contacts+=.5*((2-slide)*slide*dot(d,d)+dy*dy-after*after)/(b.inv[k]*dt*dt);
+   }
    p+=V{0,lift,0}-d*slide;
   }
  }
- bool advance(Masonry& g,Pool& pool,Particle* body,Pose* pose){
-  debris.time=float(++debris.substep)/(options.hz*options.sub*options.slices());
-  // Release failed contacts before the seam solve can dissipate the
-  // incoming momentum into the entire connected component.
-  for(int i=0;i<n;i++)if(debris.cells[i].direct>0&&debris.cells[i].direct>debris.threshold(i)){
+ bool advance(Masonry& g,Pool& pool,Particle* body,Pose* pose,int ticks=1){
+  debris.substep+=ticks;
+  debris.time=float(debris.substep)/options.clockHz();
+  // Classic nodes release before projection. Nodes+ transfer the load
+  // through intact seams first, then evaluate damage in finishCell.
+  if(!options.adaptive())for(int i=0;i<n;i++)if(debris.cells[i].direct>0&&debris.cells[i].direct>debris.threshold(i)){
    for(int id:g.link[i])if(id>=0&&!g.joints[id].broken)expose(g,id);
    g.separate(i,*scene);
   }
@@ -491,17 +585,26 @@ struct NodeLattice {
    auto& b=state[i];auto& s=shape[i];
    for(int k=0;k<8;k++){
     V p=s.p[k];if(!(dot(p,p)<1.e12f))return false;
-    b.v[k]=(p-b.old[k])*(1.f/dt);
+    // Do not turn float rounding of a tiny free displacement into
+    // artificial drag when increasing the frequency.
+    b.v[k]=options.adaptive()?b.incoming[k]+(p-(b.old[k]+b.incoming[k]*dt))*(1.f/dt):
+                             (p-b.old[k])*(1.f/dt);
    }
    // Apply restitution once after projection. A flat impact excites
    // translation of the lattice, a corner impact excites individual nodes.
    float speed=0,vy=0;int hits=0;
    for(int k=0;k<8;k++){if(b.floorSpeed[k]>0){speed+=b.floorSpeed[k];hits++;}vy+=b.v[k].y*.125f;}
+   double beforeBounce=0;
+   if(options.adaptive()&&hits)for(V v:b.v)beforeBounce+=v.y*v.y;
    if(hits>=3&&!body[i].pinned&&!(s.broken&NodeShape::rubble)){
     float correction=maxv(0.f,speed/hits-vy);
     for(auto& velocity:b.v)velocity.y+=correction;
    }else for(int k=0;k<8;k++)if(b.floorSpeed[k]>0)
     b.v[k].y=maxv(b.v[k].y,b.floorSpeed[k]);
+   if(options.adaptive()&&hits){
+    for(V v:b.v)beforeBounce-=v.y*v.y;
+    debris.energy.contacts+=beforeBounce*scene->kg[i]/16.;
+   }
    finishCell(i,g);
   }
   if(debris.enabled&&!debris.advance(*this,dt))return false;

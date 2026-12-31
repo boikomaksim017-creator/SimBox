@@ -235,7 +235,7 @@ static int smokeTest(){
   for(;*str;str++){int c=*str==','?188:*str=='.'?190:int(*str);input.set(c,true);input.set(c,false);}
   frame();
  };
- click(1340,188);click(1355,249);frame();
+ click(1240,188);click(1355,249);frame();
  if(!app.options.nodes||app.options.quality!=2)return 90;
  click(1356,309);enter("32");key(27);if(app.options.duration!=10)return 91;
  click(1356,309);enter("2");key(13);
@@ -248,10 +248,10 @@ static int smokeTest(){
  if(app.options.threads!=1)return 94;
  click(1357,141);click(1352,322);enter("4.25");key(13);
  if(ab(app.scene.events[0].radius-4.25f)>.0001f)return 95;
- click(1137,141);click(1150,248);click(1240,185);
+ click(1137,141);click(1150,248);click(1150,185);
  if(app.options.nodes||app.options.quality!=0)return 96;
  printf("Input: model, precision, Enter, Esc, comma, period, events, threads, rate cap PASS\n");
- app.options.defaults();click(1350,188);click(1356,310);enter("3");key(13);
+ app.options.defaults();click(1250,188);click(1356,310);enter("3");key(13);
  app.scene.make(3);
  for(int i=0;i<8;i++){app.scene.add(i*2-7,8,0);app.scene.set(i,palette[i].paint);}
  app.cam.yaw=.12f;app.cam.tilt=-.16f;app.cam.basis();
@@ -620,6 +620,33 @@ static int smokeTest(){
   app.t=when;frame();if(fingerprint()!=damage)return 182;
   printf("%s: %d rims, %d fragments, seek PASS\n",wood?"Wood":"Steel",app.renderer.rimCount,app.sim.lattice.debris.track.visible);
  }
- printf("Rendering, input, edit, cancel, playback, scrubbing, event tools: PASS\n");
+ // Compare both versions of the node model without changing the map.
+ key(27);app.load(0);lab.make(3);app.options.defaults();
+ app.options.duration=1;app.options.detail.depth=0;app.options.gravity=app.options.drag=0;
+ for(int y=0;y<6;y++)for(int x=-2;x<=2;x++)lab.add(x,y,0);
+ lab.events[0]={{0,2.1f,5},{0,0,-1},0,0,.2f,0,200,1,1,4};lab.count=1;
+ app.edit();app.cam.yaw=.36f;app.cam.tilt=-.1f;app.cam.basis();
+ app.cam.p=V{0,1.8f,0}-app.cam.d*5.f;
+ click(1360,188);frame();
+ if(!app.options.adaptive()||!app.showImpact||app.options.video||app.options.device)return 183;
+ click(1160,328);click(1355,545);frame();
+ if(app.options.impact.profile!=2||!app.options.impact.byDensity)return 184;
+ shot("adaptive-settings");
+ click(1355,218);if(app.showImpact)return 185;
+ click(1250,188);if(!app.options.nodes||app.options.adaptive())return 186;
+ click(1360,188);if(app.options.clockHz()!=3840)return 187;
+ if(!app.file.encode(lab,app.options))return 188;
+ if(getenv("SIMBOX_PACKAGE_EXAMPLES")){
+  const char* name="Impact-Steel.sbx";
+  int i=0;do{app.file.path[i]=PathChar(name[i]);}while(name[i++]);
+  if(app.file.exists()||!app.file.write()||!app.file.read())return 189;
+ }
+ key(32);while(app.mode==BAKE)app.work();
+ if(app.mode!=PLAYBACK||!app.sim.lattice.debris.energy.retries||lab.kg[0]!=48)return 190;
+ app.playing=false;app.t=.222;click(1358,102);frame();
+ if(!app.showEnergy||app.sim.scene.kg[0]<497)return 191;
+ shot("adaptive-energy");
+ click(1358,102);if(app.showEnergy)return 192;
+ printf("Rendering, input, edit, cancel, playback, event tools, Nodes+ and energy: PASS\n");
  return 0;
 }

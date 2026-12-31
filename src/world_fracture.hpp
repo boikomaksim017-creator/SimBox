@@ -133,7 +133,18 @@ inline Q deltaSpin(Q q,V omega,float dt){
  V a=omega*(dt*.5f),b={q.x,q.y,q.z},v=b+a*q.w+cross(a,b);
  return normalized({v.x,v.y,v.z,q.w-dot(a,b)});
 }
+// Energies are in kg * (solver unit / s)^2. Convert once for display.
+// The residual includes projections, plastic flow and unmetered contacts.
+// Never distribute it back into the velocities or call it fracture work.
+struct EnergyBalance {
+ double launch,charge,gravity,balls,solid,chips,elastic,fracture,air,damping,contacts,clipping;
+ int clamps,steps,peakHz,retries;
+ double residual()const{
+  return launch+charge+gravity-balls-solid-chips-elastic-fracture-air-damping-contacts-clipping;
+ }
+};
 struct ShardWorld {
+ EnergyBalance energy;
  struct Fragment {
   Pose pose,birthPose;int born,died;V v,spin,axis[3],half;
   void beginLife(int step){born=step;died=0;birthPose=pose;}
@@ -152,6 +163,16 @@ struct ShardWorld {
   }
   void axes(){
    axis[0]=rotate(pose.q,{1,0,0});axis[1]=rotate(pose.q,{0,1,0});axis[2]=rotate(pose.q,{0,0,1});
+  }
+  double kinetic()const{
+   // Inertia about the three principal axes of a rectangular fragment.
+   double spin2=0;
+   float h[]={half.x,half.y,half.z};
+   for(int k=0;k<3;k++){
+    double w=dot(axis[k],spin);
+    spin2+=w*w*(h[(k+1)%3]*h[(k+1)%3]+h[(k+2)%3]*h[(k+2)%3])/3.;
+   }
+   return .5*mass*(dot(v,v)+spin2);
   }
   V invI(V d)const{
    float a=half.x*half.x,b=half.y*half.y,c=half.z*half.z;
@@ -172,7 +193,7 @@ struct ShardWorld {
  Options opt;const Scene* scene;
  ShardTrack track;FractureLog log;
  void init(const Scene& src,Options settings,bool scan,bool retain=false){
-  scene=&src;opt=settings;time=0;substep=0;scanning=scan;enabled=settings.fine()&&!scan;
+  energy={};scene=&src;opt=settings;time=0;substep=0;scanning=scan;enabled=settings.fine()&&!scan;
   used=live=hot=splits=secondary=chips=refined=blocked=deepest=wearBreaks=0;
   track.clear();log.reset(src.n);
   u64 budget=u64(settings.ramMB)*1048576,base=settings.bytes(src.n);
@@ -195,7 +216,7 @@ struct ShardWorld {
   if(!track.sample(t,hz))return false;
   int a=int(t*hz),b=a+1;
   if(a<0||b>=track.frames)return true;
-  int frequency=opt.steps()/opt.duration*opt.slices();
+  int frequency=opt.clockHz();
   int left=int((long long)a*frequency/hz);
   int current=int(t*frequency+1.e-8);
   if(current<=left)return true;
@@ -427,6 +448,12 @@ struct ShardWorld {
      a.wornCorner=(dot(leading,a.axis[0])>0?1:0)|(dot(leading,a.axis[1])>0?2:0)|(dot(leading,a.axis[2])>0?4:0);
     }
    }
+   if(opt.adaptive()){
+    V t=cross(ra,impulse);
+    double work=dot(relative,impulse)+.5*(dot(impulse,impulse)*wa+dot(t,a.invI(t)));
+    if(dot(impulse,impulse)>0)work+=.5*dot(impulse,impulse)*target.angular(unit(impulse));
+    energy.contacts-=work;
+   }
    a.kick(ra,impulse);
    a.peak=maxv(a.peak,j*wa);
    if(approach>2.2f&&time>=log.marks[a.owner].nextSound){
@@ -514,15 +541,31 @@ struct ShardWorld {
   int sub=1;float span=.01f;
   for(int k=0;k<used;k++)if(!parts[k].dead){
    auto& a=parts[k];span=maxv(span,2.01f*a.radius);
-   sub=maxv(sub,clamp(1+int(minv(7.f,len(a.v)*dt/(.65f*a.radius))),1,8));
+   if(opt.adaptive()){
+    float demand=maxv(len(a.v)*dt/(.65f*a.radius),len(a.spin)*dt/.6f);
+    sub=maxv(sub,1+int(minv(63.f,demand)));
+   }else sub=maxv(sub,clamp(1+int(minv(7.f,len(a.v)*dt/(.65f*a.radius))),1,8));
   }
   float h=dt/sub;
   for(int s=0;s<sub;s++){
    for(int k=0;k<used;k++){
     auto& a=parts[k];if(a.dead)continue;
-    a.age+=h;a.v.y-=opt.gravity*h;a.v=a.v*(1.f/(1+opt.airDrag()*h));
-    a.v=a.v*minv(1.f,.8f*a.radius/maxv(1.e-8f,len(a.v)*h));
-    a.spin=a.spin*minv(1.f/(1+(.08f/.12f)*opt.airDrag()*h),.7f/maxv(1.e-8f,len(a.spin)*h));
+    a.age+=h;a.v.y-=opt.gravity*h;
+    float spinDrag=1.f/(1+(.08f/.12f)*opt.airDrag()*h);
+    double before=opt.adaptive()?a.kinetic():0;
+    a.v=a.v*(1.f/(1+opt.airDrag()*h));
+    if(opt.adaptive()){
+     a.spin=a.spin*spinDrag;
+     double after=a.kinetic();energy.air+=before-after;
+     if(len(a.v)*h>.8f*a.radius||len(a.spin)*h>.7f){
+      a.v=a.v*minv(1.f,.8f*a.radius/maxv(1.e-8f,len(a.v)*h));
+      a.spin=a.spin*minv(1.f,.7f/maxv(1.e-8f,len(a.spin)*h));
+      energy.clipping+=after-a.kinetic();energy.clamps++;
+     }
+    }else{
+     a.v=a.v*minv(1.f,.8f*a.radius/maxv(1.e-8f,len(a.v)*h));
+     a.spin=a.spin*minv(spinDrag,.7f/maxv(1.e-8f,len(a.spin)*h));
+    }
     a.pose.p+=a.v*h;a.pose.q=deltaSpin(a.pose.q,a.spin,h);a.axes();
     if(!(dot(a.pose.p,a.pose.p)<1.e10f))return false;
    }

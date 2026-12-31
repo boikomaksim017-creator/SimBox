@@ -29,7 +29,7 @@ inline void Application::mapChanged(bool focus){
  sim.estimate=0;selected=mapHover=-1;
  options.unitScale=scene.dims.unit();
  if(options.nodes&&scene.freeForms()){
-  options.nodes=false;
+  options.nodes=false;options.impact.enabled=0;
   notify("Шары и призмы    /    Включена модель Блоки");
  }
  eventIndex=scene.count?0:-1;tool=0;tab=0;
