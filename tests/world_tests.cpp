@@ -77,6 +77,52 @@ static void overload(float joint,float load,Response outcome){
  else if(outcome==Response::Tip)assert(lost>2&&world.fatigue[2]<1&&world.pieceCount&&world.pieces[1].toppling);
  else assert(!lost&&world.fatigue[2]<1);
 }
+// A section rebuild must not pull the roof back to the edit pose.
+// A lateral pulse is followed by local loss of support during the swing.
+static void continuity(bool changeCourse,int sub){
+ bridge.make(1);
+ bridge.events[bridge.count++]={{1.8f,12.15f,2.7f},{},1.6f,5.35f,.65f,0,0,0};
+ Options o;o.defaults();o.duration=2;o.sub=sub;
+ assert(world.begin(bridge,o));
+ int roof=bridge.n-1;
+ while(world.tick<o.hz*sub*11/10)assert(world.step());
+ int oldRoot=world.owner[roof];assert(oldRoot>=0);
+ int from=world.modes[oldRoot].section.level;
+ V x=world.now[roof].p,v=vel(world.body[roof]);
+ assert(len(x-bridge.home[roof])>.015f&&len(v)>.001f);
+ if(changeCourse){
+  for(int i=0;i<bridge.n;i++){
+   V p=bridge.home[i];
+   if(p.y>4.8f&&p.y<5.4f&&p.x>1.7f)world.release(i,{2,0,0});
+  }
+ }else world.release(0,{-2,0,0});
+ world.recheck=true;
+ assert(world.step());
+ int root=world.owner[roof];assert(root>=0);
+ int to=world.modes[root].section.level;
+ V step=world.now[roof].p-x;
+ float dt=1.f/(o.hz*sub),error=len(step-v*dt);
+ printf("Recoil: course %d->%d, root %d->%d, sub %d, displacement %.6f m, step %.6f m, prediction error %.7f m, speed %.4f -> %.4f m/s\n",
+   from,to,oldRoot,root,sub,len(x-bridge.home[roof]),len(step),error,len(v),len(vel(world.body[roof])));fflush(stdout);
+ if(changeCourse)assert(from!=to);else assert(root!=oldRoot);
+ assert(error<.002f/sub);
+}
+static void traceSide(float x,float y,float power,float radius){
+ bridge.make(1);bridge.events[bridge.count++]={{x,y,2.7f},{},power,radius,.65f,0,0,0};
+ Options o;o.defaults();o.duration=2;assert(world.begin(bridge,o));
+ int roof=bridge.n-50;float peak=0;int frame=0;int from=0,to=0;
+ while(world.busy){
+  V p=world.now[roof].p,v=vel(world.body[roof]);int r=world.owner[roof];
+  int level=r>=0?world.modes[r].section.level:0;
+  assert(world.step());
+  if(world.body[roof].live)break;
+  int root=world.owner[roof],next=root>=0?world.modes[root].section.level:0;
+  float jump=len(world.now[roof].p-p-v*(1.f/60));
+  if(world.tick>40&&jump>peak){peak=jump;frame=world.tick;from=level;to=next;}
+ }
+ printf("Recoil scan: x=%.1f y=%.1f power %.1f r=%.2f max error %.5f m at %d, course %d -> %d, moving %d\n",
+  x,y,power,radius,peak,frame,from,to,world.moving);fflush(stdout);
+}
 int main(){
  contacts();
  world.detect();Options opt;opt.defaults();opt.duration=4;
@@ -132,5 +178,15 @@ int main(){
  // fracture. Check both limit states and their intact controls.
  overload(1,3.25f,Response::Stable);overload(.3f,3.25f,Response::Tip);
  overload(1,2.9f,Response::Stable);overload(.3f,2.9f,Response::Fracture);
+ traceSide(1.8f,12.15f,23,5.35f);
+ traceSide(.6f,11.1f,23,5.1f);
+ traceSide(1.8f,11.1f,36,6.1f);
+ traceSide(1.8f,11.1f,23,5.1f);
+ traceSide(2.4f,11.1f,23,5.1f);
+ traceSide(2.4f,11.1f,36,6.1f);
+ traceSide(2.4f,11.1f,20,4.7f);
+ traceSide(1.8f,11.1f,18,4.7f);
+ traceSide(.6f,11.1f,18,4.7f);
+ continuity(true,1);continuity(false,1);continuity(true,4);
  world.stop();
 }
