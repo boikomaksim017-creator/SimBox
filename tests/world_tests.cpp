@@ -138,9 +138,34 @@ static void traceSide(float x,float y,float power,float radius){
   x,y,power,radius,peak,frame,from,to,world.moving);fflush(stdout);
  assert(peak<.01f&&swing>.05f&&changes>0);
 }
+static void atmosphere(){
+ Options o;o.defaults();o.duration=1;o.detail.scan=0;
+ FlightPoint p={{0,12,0},{10,0,0},0};
+ auto air=p.at(1,o);
+ o.air.fog=0;assert(air.p.x==p.at(1,o).p.x);
+ o.air.density*=2;auto dense=p.at(1,o);
+ o.air.vacuum=1;auto vacuum=p.at(1,o);
+ assert(ab(vacuum.p.x-10)<.00001f&&ab(vacuum.p.y-7.095f)<.00001f);
+ assert(dense.p.x<air.p.x&&air.p.x<vacuum.p.x&&vacuum.v.x==10);
+ o.air.vacuum=0;o.air.density=0;assert(!o.airDrag()&&p.at(1,o).p.x==10);
+ o.air.density=-1;bridge.make(3);bridge.add(0,20,0);assert(!world.begin(bridge,o));
+ o.air=Atmosphere::standard();o.drag=1.f;
+ for(bool nodes:{false,true}){
+  o.nodes=nodes;float drop[2];
+  for(int mode=0;mode<2;mode++){
+   o.air.vacuum=mode;
+   assert(world.begin(bridge,o));
+   while(world.busy)assert(world.step());
+   drop[mode]=bridge.home[0].y-world.now[0].p.y;
+   world.stop();
+  }
+  assert(drop[0]>3.3f&&drop[0]<4.f&&ab(drop[1]-4.905f)<.12f);
+ }
+ printf("Atmosphere: vacuum, density, independent fog and gravity in both solvers PASS\n");
+}
 int main(){
  contacts();
- world.detect();Options opt;opt.defaults();opt.duration=4;
+ world.detect();atmosphere();Options opt;opt.defaults();opt.duration=4;
  bridge.make(2);run(opt);
  assert(world.moving==0);
  float initial=eastHeight(0);

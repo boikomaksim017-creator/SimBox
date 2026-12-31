@@ -11,7 +11,7 @@ struct FlightPoint {
  FlightPoint at(double t,const Options& settings)const{
   double start=maxv(time,resume);
   if(resting||t<=start)return {p,v,t,resting,resume};
-  double h=t-start,k=settings.drag;
+  double h=t-start,k=settings.airDrag();
   double decay=k*h>.00001?exp(-k*h):1.-k*h+.5*k*k*h*h;
   double length=k*h>.00001?(1.-decay)/k:h*(1.-.5*k*h);
   double fall=k*h>.00001?(h-length)/k:.5*h*h;

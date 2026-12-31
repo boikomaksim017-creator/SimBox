@@ -18,7 +18,7 @@ struct NodeLattice {
  ShardWorld debris;
  struct Beam {float rest,original,alpha,lambda,damage;};
  struct Particle8 {V v[8],old[8],incoming[8];float inv[8],floorSpeed[8],impact[8];Beam link[28];};
- struct Corner {V lambda;float damage;};
+ struct Corner {V lambda,plastic;float damage;};
  struct Seam {Corner joint[4];};
  Particle8 state[MAX_N];Seam seams[3*MAX_N];
  NodeShape shape[MAX_N],previous[MAX_N],snap[MAX_N];
@@ -71,7 +71,7 @@ struct NodeLattice {
    auto& b=state[i];auto& s=shape[i];
    for(int k=0;k<8;k++){
     b.impact[k]=b.floorSpeed[k]=0;b.old[k]=s.p[k];b.incoming[k]={};if(!b.inv[k])continue;
-    V& v=b.v[k];v.y-=options.gravity*dt;v=v*(1.f/(1+options.drag*dt));
+    V& v=b.v[k];v.y-=options.gravity*dt;v=v*(1.f/(1+options.airDrag()*dt));
     // Keep an extreme mass/impulse ratio from crossing a cell in one solve.
     float length=len(v)*dt;if(length>.20f)v=v*(.20f/length);
     b.incoming[k]=v;s.p[k]+=v*dt;
@@ -118,6 +118,16 @@ struct NodeLattice {
   Particle8& a=state[i];Particle8& b=state[j];
   constexpr float offset=.5f*(pitch-blockSide)/blockSide,nearW=1.f+offset;
   float soft=4.f/(e.stiffness*dt*dt);
+  int left=scene->surface[i].kind,right=scene->surface[j].kind;
+  bool steel=left==3&&right==3;
+  // Rest offsets rotate with the deformed beam. Each corner can yield
+  // separately so asymmetric loads leave a permanent bend.
+  V ex={},ey={},ez={};
+  if(steel){
+   V* x=shape[i].p;
+   ex=unit(x[1]-x[0]+(x[7]-x[6]));
+   ez=unit(cross(ex,x[2]-x[0]+(x[7]-x[5])));ey=cross(ez,ex);
+  }
   int alive=0;V force={},moment={},center=shape[i].center();
   float peak=0;
   for(int q=0;q<4;q++){
@@ -126,6 +136,7 @@ struct NodeLattice {
    V *x=shape[i].p,*y=shape[j].p;
    if(!pass)pin.lambda={};
    V gap=(y[v]-x[u])*nearW-(y[u]-x[v])*offset;
+   if(steel)gap=gap-ex*pin.plastic.x-ey*pin.plastic.y-ez*pin.plastic.z;
    float w=nearW*nearW*(a.inv[u]+b.inv[v])+offset*offset*(a.inv[v]+b.inv[u]);
    float compliance=options.detail.fatigue?soft/(1-.78f*pin.damage):soft;
    V inc=(gap-pin.lambda*compliance)*(1.f/(w+compliance));pin.lambda+=inc;
@@ -137,6 +148,20 @@ struct NodeLattice {
     float normal=axial/(axial>0?6200.f:30000.f);
     float shear=len(f-axis*axial)/11500.f;
     float demand=root(normal*normal+shear*shear)/(e.capacity*options.strength);
+    if(left==2||right==2){
+     // Bond normal to the grain cleaves earlier. Break the symmetry
+     // between four pins without time-dependent noise or camera state.
+     float across=e.axis==0?.79f:axial>0?1.39f:1.08f;
+     demand*=across*(.82f+.36f*rnd(id*31+q*139+3));
+    }
+    if(steel&&demand>.82f){
+     float remaining=.085f*blockSide-len(pin.plastic);
+     if(remaining>0){
+      V flow=unit(f)*minv(remaining,dt*.47f*(demand-.82f));
+      pin.plastic+=V{dot(flow,ex),dot(flow,ey),dot(flow,ez)};
+      demand=.82f+(demand-.82f)*.72f;
+     }
+    }
     peak=maxv(peak,demand);
     if(options.fine()&&!options.detail.fatigue){if(demand>2.25f)pin.damage=1;}
     else if(demand>1)pin.damage+=dt*18.f*(demand-1)*(demand-1);
@@ -197,8 +222,17 @@ struct NodeLattice {
   float limit=root(mat.hardness)*options.strength;
   auto& c=debris.cells[i];int kind=mat.kind;
   bool direct=c.direct>debris.threshold(i);
-  c.direct=0;
   float collision=c.peak,impact=maxv(c.peak,c.shock);
+  // A blast splits fibres through differential velocity, not by
+  // translating all eight nodes at the same speed.
+  float cleavage=0;
+  if(kind==2&&c.shock>0){
+   for(int a=0;a<8;a++)for(int bit=2;bit<=4;bit*=2)if(!(a&bit))
+    cleavage=maxv(cleavage,len(b.incoming[a]-b.incoming[a|bit]));
+   collision=maxv(collision,cleavage);
+   impact=maxv(collision,c.direct);
+  }
+  c.direct=0;
   float load=impact/debris.threshold(i);
   if(options.fine()&&options.detail.crumbs)c.wear+=laws[kind].wear*c.slide*dt*minv(1.f,c.peak)*.18f;
   if(impact>1.8f&&debris.time>=debris.log.marks[i].nextSound){
@@ -229,7 +263,11 @@ struct NodeLattice {
     ratio=maxv(ratio,wave/(limit*(closing<0?m.crush:m.stretch)));
     if(wave>amount&&m.flow>0){amount=wave;strain=closing<0?-wave:wave;}
    }
-   if(kind==2&&(x^y)==1)ratio*=.62f;
+   if(kind==2){
+    int span=x^y;
+    float grain=span==1?.62f:(span&1)?1.05f:strain>=0?1.85f:1.24f;
+    ratio*=grain*(.90f+.20f*rnd(157*i+31*k+7));
+   }
    load=maxv(load,ratio);
    if(options.detail.fatigue)l.damage+=fatigueStep(ratio,l.damage,laws[kind].creep,dt);
    if(mat.kind==4&&ratio>1.1f)l.damage=1;
@@ -263,7 +301,7 @@ struct NodeLattice {
   if(!debris.scanning)debris.log.mark(i,debris.time,s.center(),kind,peakDamage,from,to);
   // Detail selects the debris representation. A crushing impact is
   // allowed to destroy a cell even when fine fragments are disabled.
-  bool crushed=direct||(debris.enabled&&(c.wear>=1||load>=1.8f||impact>debris.threshold(i)));
+  bool crushed=direct||cleavage>debris.threshold(i)||(debris.enabled&&(c.wear>=1||load>=1.8f||impact>debris.threshold(i)));
   if(!capacity&&(crushed||c.damage>=1)){
    // No leaf slots remain. Release the cell as a coarse body so the
    // budget cannot turn the rest of the damaged wall into a rigid slab.

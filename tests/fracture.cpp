@@ -37,6 +37,25 @@ int main(){
  s.make(2);s.count=0;run();
  printf("Unloaded bridge: %d / %d broken, %d links, %d pieces\n",w.structure.broken,w.structure.count,w.lattice.fractures,d.live);fflush(stdout);
  assert(!w.structure.broken&&!d.live&&!w.lattice.fractures);
+ // Individual fibre and plate volumes, centroids and velocity field.
+ w.stop();
+ for(int material=2;material<=3;material++){
+  s.make(3);s.add(0,8,0);s.set(0,palette[material].paint);
+  o.defaults();o.duration=1;o.nodes=true;o.detail.scan=0;o.detail.depth=1;
+  assert(w.begin(s,o));
+  V incoming[8];for(int k=0;k<8;k++)incoming[k]={2,k&2?3.f:-3.f,0};
+  assert(d.retire(0,w.lattice.shape[0],incoming,1,16)&&d.live==8);
+  checkMass();V center={},velocity={};float spread=0;
+  for(int k=0;k<8;k++){
+   auto& f=d.parts[k];float fraction=f.mass/s.kg[0];
+   assert(f.half.x==.296f&&f.half.y<f.half.x&&f.half.z<f.half.x);
+   spread=maxv(spread,ab(fraction-.125f));
+   center+=f.pose.p*fraction;velocity+=f.v*fraction;
+  }
+  assert(spread>.005f&&len(center-s.home[0])<.0001f&&len(velocity-V{2,0,0})<.0001f);
+  w.stop();
+ }
+ o.defaults();o.nodes=true;o.duration=1;o.quality=0;
  // Force all four subdivision levels once, inspect the first release,
  // then stop immediately. No 4096-piece pile is needed to test topology.
  s.make(3);s.add(0,8,0);s.set(0,palette[4].paint);

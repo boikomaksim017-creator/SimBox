@@ -188,6 +188,7 @@ struct Simulation {
   stop();scene=src;opt=opts;n=scene.n;trial=test;error=nullptr;
   if(scene.count<0||scene.count>MAX_SHOTS)return fail("Проверьте события");
   if(!scene.dims.valid())return fail("Проверьте размер детали и шаг сетки");
+  if(!opts.air.valid()||!(opts.drag>=0&&opts.drag<=3))return fail("Проверьте настройки среды");
   opt=src.inWorld(opts);
   for(int k=0;k<scene.count;k++){
    auto& e=scene.events[k];
@@ -499,7 +500,7 @@ struct Simulation {
   }
  }
  bool integrate(float h,int passes){
-  float damp=1.f/(1+opt.drag*h);
+  float damp=1.f/(1+opt.airDrag()*h);
   for(int j=1;j<=pieceCount;j++)if(pieces[j].active){
    pieces[j].advance(h,opt.gravity,damp);
    if(!pieces[j].hinged)dropGuide(j);

@@ -122,7 +122,7 @@ struct BreakLaw {float impact,wear,creep,roughness;};
 // Peak normal speed in m/s at preset strength, abrasion, delayed damage,
 // and internal roughness. Axial plasticity is solved in the node lattice.
 constexpr BreakLaw laws[8]={
- {12,.95f,.48f,.33f},{9,.78f,.42f,.23f},{18,.28f,.22f,.13f},{38,.06f,.08f,.10f},
+ {12,.95f,.48f,.33f},{9,.78f,.42f,.23f},{13,.28f,.22f,.26f},{38,.06f,.08f,.10f},
  {5,.14f,.12f,.58f},{48,.03f,.05f,.09f},{15,.61f,.26f,.41f},{7,.32f,.33f,.45f}
 };
 inline float fatigueStep(float ratio,float damage,float rate,float dt){
@@ -249,25 +249,52 @@ struct ShardWorld {
   if(!scanning)log.add(time,p,n,power,scene->surface[i].kind,type);
  }
  bool room(int cost)const{return live+cost<=opt.detail.limit&&used+cost+1<=maxPieces;}
- // Eight equal-volume children inherit the velocity field about the parent's
- // centre of mass. Grain runs along X: long splinters use one X slab.
+ // Use the same cut for both neighbours. First split runs along X,
+ // then finer levels shorten and subdivide individual splinters.
+ static float cut(int k,int count,u32 seed){
+  if(k==0)return -1;
+  if(k==count)return 1;
+  return (2.f*k+.72f*(rnd(seed+217*k)-.5f))/count-1;
+ }
  void splitLayer(Fragment parent,float energy,const V* nodal,float release){
   int i=parent.owner,kind=scene->surface[i].kind,start=used;
   cells[i].leaves+=parent.level?7:8;
   if(parent.level){live--;splits++;}
   deepest=maxv(deepest,parent.level+1);
-  bool fibres=kind==2&&!parent.level;
-  V h=parent.half*.5f;
-  if(fibres)h={parent.half.x,parent.half.y*.25f,parent.half.z*.5f};
+  bool directional=kind==2||kind==3;
+  u32 pattern=1237*i+97*start+29;
+  int nx=2,ny=2,nz=2;
+  if(directional&&!parent.level){
+   nx=1;
+   if(rnd(pattern)<.5f)ny=4;else nz=4;
+  }
   V mean={};
   for(int a=0;a<8;a++){
+   V h=parent.half*.5f;
    V offset={a&1?h.x:-h.x,a&2?h.y:-h.y,a&4?h.z:-h.z};
-   if(fibres){offset.x=0;offset.y=(2*(a&3)-3)*h.y;}
+   float fraction=.125f;
+   V speed=nodal?nodal[a]:parent.v;
+   if(directional){
+    int ix=a%nx,iy=a/nx%ny,iz=a/(nx*ny);
+    V lo={cut(ix,nx,pattern+37),cut(iy,ny,pattern+89),cut(iz,nz,pattern+129)};
+    V hi={cut(ix+1,nx,pattern+37),cut(iy+1,ny,pattern+89),cut(iz+1,nz,pattern+129)};
+    V size=(hi-lo)*.5f,mid=(lo+hi)*.5f;
+    fraction=size.x*size.y*size.z;
+    h={size.x*parent.half.x,size.y*parent.half.y,size.z*parent.half.z};
+    offset={mid.x*parent.half.x,mid.y*parent.half.y,mid.z*parent.half.z};
+    if(nodal){
+     speed={};
+     for(int k=0;k<8;k++){
+      float weight=(1+(k&1?mid.x:-mid.x))*(1+(k&2?mid.y:-mid.y))*(1+(k&4?mid.z:-mid.z))*.125f;
+      speed+=nodal[k]*weight;
+     }
+    }
+   }
    V r=rotate(parent.pose.q,offset);
    auto& f=parts[used++];live++;f={};f.seed=used-1;f.owner=i;f.level=parent.level+1;
-   f.mass=parent.mass*.125f;f.pose={parent.pose.p+r,parent.pose.q};
+   f.mass=parent.mass*fraction;f.pose={parent.pose.p+r,parent.pose.q};
    f.half=h;f.axes();f.radius=len(h);f.beginLife(substep);
-   f.v=nodal?parent.v+(nodal[a]-parent.v)*.62f:parent.v+cross(parent.spin,r);
+   f.v=nodal?parent.v+(speed-parent.v)*.62f:parent.v+cross(parent.spin,r);
    f.spin=parent.spin;
    // Radial release of a small share of the energy lost in a hard
    // collision. Opposite children get paired impulses and torques.
@@ -275,10 +302,11 @@ struct ShardWorld {
     u32 seed=u32(i*4789+start*29+minv(a,7-a)*239);
     V axis=unit(V{rnd(seed)-.5f,rnd(seed+5)-.5f,rnd(seed+7)-.5f});
     float recoil=release*(.65f+.35f*rnd(seed+17));
-    f.v+=unit(r)*recoil;
-    f.spin+=axis*((a<4?1.f:-1.f)*recoil*.53f/f.radius);
+    V eject=directional?unit(unit(r)+axis*.93f):unit(r);
+    f.v+=eject*recoil;
+    f.spin+=axis*((a<4?1.f:-1.f)*recoil*(directional?1.12f:.53f)/f.radius);
    }
-   mean+=f.v*.125f;
+   mean+=f.v*fraction;
   }
   for(int a=start;a<start+8;a++){
    auto& f=parts[a];f.v+=parent.v-mean;
@@ -337,6 +365,7 @@ struct ShardWorld {
   for(int k=0;k<8;k++)root.spin+=cross(s.p[k]-root.pose.p,velocities[k]-root.v)*(.25f/(blockSide*blockSide));
   float loss=1.f-clamp(opt.restitution*scene->surface[i].restitution/.24f,0.f,1.f);
   float release=loss*minv(3.f,impact*.32f*laws[scene->surface[i].kind].roughness);
+  if(scene->surface[i].kind==3)release=maxv(release,minv(2.4f,loss*load*.64f));
   split(root,load,velocities,release);
   event(i,root.pose.p,{0,1,0},.6f*load,CRUSH);return true;
  }
@@ -491,9 +520,9 @@ struct ShardWorld {
   for(int s=0;s<sub;s++){
    for(int k=0;k<used;k++){
     auto& a=parts[k];if(a.dead)continue;
-    a.age+=h;a.v.y-=opt.gravity*h;a.v=a.v*(1.f/(1+opt.drag*h));
+    a.age+=h;a.v.y-=opt.gravity*h;a.v=a.v*(1.f/(1+opt.airDrag()*h));
     a.v=a.v*minv(1.f,.8f*a.radius/maxv(1.e-8f,len(a.v)*h));
-    a.spin=a.spin*minv(1.f/(1+.08f*h),.7f/maxv(1.e-8f,len(a.spin)*h));
+    a.spin=a.spin*minv(1.f/(1+(.08f/.12f)*opt.airDrag()*h),.7f/maxv(1.e-8f,len(a.spin)*h));
     a.pose.p+=a.v*h;a.pose.q=deltaSpin(a.pose.q,a.spin,h);a.axes();
     if(!(dot(a.pose.p,a.pose.p)<1.e10f))return false;
    }

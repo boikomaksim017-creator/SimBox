@@ -69,5 +69,5 @@ int main(){
   BallHit floor;floor.normal={0,1,0};world.ballResponse(ball,v,floor);
   assert(v.v.y>last);last=v.v.y;
  }
- printf("Scale: SI flight, 8 densities, shape sweeps, material bounce and SBX v5 PASS\n");
+ printf("Scale: SI flight, 8 densities, shape sweeps, material bounce and SBX v6 PASS\n");
 }

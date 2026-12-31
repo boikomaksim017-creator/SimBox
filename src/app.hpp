@@ -140,6 +140,9 @@ static int pickNodes(const NodeShape* cells,int count,V eye,V ray,const ShardWor
 }
 enum Mode{EDIT,BAKE,PLAYBACK};
 struct Application {
+ struct {bool open;Atmosphere draft;float drag;} environment;
+ void airPanel(int w,int h);
+
  MapEditor map;MapFile file;void* owner;
  struct Numeric {
   float* real;int* whole;float low,high,step,initial;
@@ -200,6 +203,7 @@ struct Application {
   }
   float* real=field.real;int* whole=field.whole;
   if(done)field.finish(true);
+  if(environment.open)return;
   if(real==&meter.rho)map.brush.kg=clamp(meter.rho*volume(map.brush.form,scene.dims.edge),.000001f,1.e9f);
   if(real==&meter.draft.edge||real==&meter.draft.grid)return;
   if(before!=(real?*real:float(*whole))){
@@ -240,7 +244,7 @@ struct Application {
  float mouseX,mouseY;int widthPx,heightPx;
  void notify(const char* msg){notice=msg;noticeUntil=clock+4;}
  void edit(){
-  meter.reset();audio.pause();sim.stop();mode=EDIT;t=0;playing=scrub=hidden=false;selected=-1;dragItem=0;
+  environment.open=false;meter.reset();audio.pause();sim.stop();mode=EDIT;t=0;playing=scrub=hidden=false;selected=-1;dragItem=0;
   for(int i=0;i<scene.n;i++)poses[i]={scene.center(i),{0,0,0,1}};
  }
  void load(int k){
@@ -311,6 +315,7 @@ struct Application {
   rect(0,0,W,58,0x11171e);rect(0,57,W,1,border);
   cube(32,29,16,orange);label(61,28,"SimBox",26);rect(175,15,1,29,border);
   label(196,29,sceneName(scene.preset),16);
+  if(mode==EDIT)btn(W-309,11,126,35,"Среда    H",options.air.vacuum||!options.air.fog,15);
   if(mode==EDIT)btn(343,11,132,35,"Карты     B",1,15);
   float x=W*.5f-135;
   for(int i=0;i<3;i++){
@@ -320,7 +325,7 @@ struct Application {
    if(i<2){line(x+62,24,x+67,29,2,inactive);line(x+67,29,x+62,34,2,inactive);}x+=91;
   }
   if(mode==PLAYBACK){if(btn(W-186,11,166,35,"В редактор    Esc"))edit();}
-  else{label(W-108,29,"v0.5.0",13,muted,2);if(btn(W-94,12,74,34,"Tab",0,14))hidden=true;}
+  else{label(W-108,29,"v0.5.1",13,muted,2);if(btn(W-94,12,74,34,"Tab",0,14))hidden=true;}
  }
  void sidebar(){
   float x=17,y=76,w=213;
@@ -419,12 +424,14 @@ struct Application {
    integer(x,y,w,"Итерации контактов",options.iterations,1,8);y+=37;
    rect(x,y-5,w,1,border);
    number(x,y,w,"Гравитация, м/с²",options.gravity,0,50,.1f,"%.2f");y+=31;
-   number(x,y,w,"Сопротивление",options.drag,0,3,.02f,"%.2f");y+=31;
+   if(!options.air.factor()){label(x,y+14,"Вакуум",14,muted);label(x+w,y+14,"Без сопротивления",14,orange,2);}
+   else number(x,y,w,"Сопр. при 1,225 кг/м³",options.drag,0,3,.02f,"%.2f");
+   y+=31;
    number(x,y,w,"Трение",options.friction,0,1,.05f,"%.2f");y+=31;
    number(x,y,w,"Отскок",options.restitution,0,1,.05f,"%.2f");y+=31;
    number(x,y,w,"Прочность связей",options.strength,.1f,5,.1f,"%.2f");y+=35;
    if(btn(x,y,w,28,"Сбросить настройки физики",0,13)){
-    Options d=options;options.defaults();options.detail=d.detail;options.threads=d.threads;options.device=d.device;
+    Options d=options;options.defaults();options.air=d.air;options.detail=d.detail;options.threads=d.threads;options.device=d.device;
     options.ramMB=d.ramMB;options.disk=d.disk;options.video=d.video;options.videoMB=d.videoMB;modified=true;
    }
   }else if(tab==1){
@@ -803,12 +810,19 @@ struct Application {
   W=winW/S;Ht=winH/S;input.x=mouseX/S;input.y=mouseY/S;
   item=0;modified=false;if(!input.hold)dragItem=0;
   auto& p=input.press;auto& k=input.key;
+  renderer.air=options.air;
   if(closing){
    audio.pause();closePanel();renderer.draw(cam,poses,scene,-1,winW,winH);
    renderer.overlay();input.reset();return;
   }
   options.unitScale=scene.dims.unit();
   editDigits();
+  if(mode==EDIT&&!meter.dialog&&!environment.open&&!hidden&&!k[17]&&
+     (p['H']||(building?clicked(W*.5f+181,75,98,41):clicked(W-309,11,126,35)))){
+   field.finish(true);map.cancel();environment={true,options.air,options.drag};
+   input.reset();
+  }
+  if(mode==EDIT&&environment.open){airPanel(winW,winH);return;}
   if(mode!=BAKE&&!hidden&&!input.key[17]){
    if(p['I'])meter.info=!meter.info;
    if(p['L']){meter.ruler=!meter.ruler;meter.points=0;map.cancel();meter.dialog=false;}
@@ -882,6 +896,7 @@ struct Application {
    mode==PLAYBACK?sim.flights:nullptr,&options,&sim.structure);renderer.overlay();input.reset();
  }
 };
+#include "environment.hpp"
 #include "sandbox.hpp"
 #include "instruments.hpp"
 static Application app;

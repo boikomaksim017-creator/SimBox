@@ -336,6 +336,7 @@ inline void Application::studioUI(){
  if(ctrl&&key['X']&&m.copy(scene)){m.editSelected(scene,true);changeTool(STAMP);mapChanged();}
  x=W*.5f-222;y=75;
  box(x,y,398,41,panel,7);
+ btn(x+403,y,98,41,"Среда   H",options.air.vacuum||!options.air.fog,14);
  if(m.tool==FILL&&m.fillMode==EMPTY_FILL)label(x+54,y+20,"Контур",13,muted,1);
  else if(btn(x+5,y+5,98,31,"По грани",m.onSurface,13))m.onSurface=true;
  if(btn(x+108,y+5,75,31,"Слой",!m.onSurface,13))m.onSurface=false;

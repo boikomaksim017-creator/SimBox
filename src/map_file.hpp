@@ -24,9 +24,10 @@ struct MapFile {
   int nodes,quality;Detail detail;
   Dimensions dims;
   Event events[MAX_SHOTS];
+  Atmosphere air;
   Record blocks[MAX_N];
  } data;
- static_assert(sizeof(Record)==40&&sizeof(Event)==56&&sizeof(Data)==128+56*MAX_SHOTS+40*MAX_N);
+ static_assert(sizeof(Record)==40&&sizeof(Event)==56&&sizeof(Data)==128+56*MAX_SHOTS+20+40*MAX_N);
  byte used[mapVolume];
  PathChar path[1024],temporary[1032];
  static bool range(float v,float low,float high){return v>=low&&v<=high;}
@@ -45,7 +46,7 @@ struct MapFile {
  }
  bool verify(u32 length){
   const Data& d=data;
-  if(length<sizeof(Data)-sizeof(d.blocks)||d.magic!=0x31584253u||d.version!=5||!d.dims.valid()||!d.detail.valid()||d.nodes<0||d.nodes>1||d.quality<0||d.quality>2||
+  if(length<sizeof(Data)-sizeof(d.blocks)||d.magic!=0x31584253u||d.version!=6||!d.air.valid()||!d.dims.valid()||!d.detail.valid()||d.nodes<0||d.nodes>1||d.quality<0||d.quality>2||
     d.n<0||d.n>MAX_N||d.count<0||d.count>MAX_SHOTS||d.phase<0||d.phase>3||
     d.preset<0||d.preset>3||length!=size()||checksum()!=d.checksum)return false;
   if(d.duration<1||d.duration>60||d.hz<10||d.hz>1000||d.rate<1||d.rate>d.hz||
@@ -70,7 +71,7 @@ struct MapFile {
  bool encode(const Scene& scene,const Options& settings){
   if(scene.n<0||scene.n>MAX_N||scene.count<0||scene.count>MAX_SHOTS)return false;
   memset(&data,0,sizeof(data));Data& d=data;
-  d.magic=0x31584253u;d.version=5;d.dims=scene.dims;d.detail=settings.detail;d.nodes=settings.nodes;d.quality=settings.quality;d.n=scene.n;d.count=scene.count;d.phase=scene.phase;d.preset=scene.preset;
+  d.magic=0x31584253u;d.version=6;d.air=settings.air;d.dims=scene.dims;d.detail=settings.detail;d.nodes=settings.nodes;d.quality=settings.quality;d.n=scene.n;d.count=scene.count;d.phase=scene.phase;d.preset=scene.preset;
   d.duration=settings.duration;d.hz=settings.hz;d.rate=settings.rate;d.sub=settings.sub;d.iterations=settings.iterations;
   d.gravity=settings.gravity;d.drag=settings.drag;d.friction=settings.friction;d.restitution=settings.restitution;d.strength=settings.strength;
   for(int i=0;i<d.count;i++){
@@ -86,7 +87,7 @@ struct MapFile {
   scene.dims=d.dims;o.unitScale=d.dims.unit();scene.n=d.n;scene.count=d.count;scene.phase=d.phase;scene.preset=d.preset;
   for(int i=0;i<scene.count;i++)scene.events[i]=d.events[i];
   for(int i=0;i<scene.n;i++){scene.home[i]=position(d.blocks[i].cell,d.phase);scene.set(i,d.blocks[i].paint);}
-  o.detail=d.detail;o.nodes=d.nodes!=0;o.quality=d.quality;
+  o.air=d.air;o.detail=d.detail;o.nodes=d.nodes!=0;o.quality=d.quality;
   if(o.nodes){o.video=false;o.device=0;}
   o.duration=d.duration;o.hz=d.hz;o.rate=d.rate;o.sub=d.sub;o.iterations=d.iterations;
   o.gravity=d.gravity;o.drag=d.drag;o.friction=d.friction;o.restitution=d.restitution;o.strength=d.strength;
@@ -158,28 +159,29 @@ struct MapFile {
   bool ok=fread(&extra,1,1,f)==0&&!ferror(f);fclose(f);
 #endif
   // Check legacy bytes before expanding records backwards in place.
-  if(ok&&bytes>=12&&data.version>=1&&data.version<=4){
-   u32 at=data.version==1?68:data.version==2?76:120;
-   u32 stride=data.version<4?48:52,blocks=at+stride*MAX_SHOTS;
-   if(bytes<blocks||data.n<0||data.n>MAX_N||bytes!=blocks+36*data.n)return false;
+  if(ok&&bytes>=12&&data.version>=1&&data.version<=5){
+   u32 at=data.version==1?68:data.version==2?76:data.version==5?128:120;
+   u32 stride=data.version<4?48:data.version==4?52:56,record=data.version==5?40:36,blocks=at+stride*MAX_SHOTS;
+   if(bytes<blocks||data.n<0||data.n>MAX_N||bytes!=blocks+record*data.n)return false;
    byte* p=(byte*)&data;u32 sum=2166136261u;
    for(u32 i=12;i<bytes;i++)sum=(sum^p[i])*16777619u;
    if(data.checksum!=sum)return false;
    for(int k=data.n-1;k>=0;k--){
-    for(int j=35;j>=0;j--)p[128+56*MAX_SHOTS+40*k+j]=p[blocks+36*k+j];
-    data.blocks[k].paint.form=BLOCK;
+    for(int j=int(record)-1;j>=0;j--)p[128+56*MAX_SHOTS+20+40*k+j]=p[blocks+record*k+j];
+    if(data.version<5)data.blocks[k].paint.form=BLOCK;
    }
    for(int k=MAX_SHOTS-1;k>=0;k--){
     for(int j=int(stride)-1;j>=0;j--)p[128+56*k+j]=p[at+stride*k+j];
     if(stride==48)data.events[k].diameter=data.events[k].projectile?defaultDiameter:0;
-    data.events[k].material=0;
+    if(data.version<5)data.events[k].material=0;
    }
-   data.dims=Dimensions::standard();
+   data.air=Atmosphere::standard();
+   if(data.version<5)data.dims=Dimensions::standard();
    if(data.version==1){data.nodes=0;data.quality=1;}
    if(data.version<3){
     data.detail=Detail::standard();data.detail.depth=0;data.detail.fatigue=0;
    }
-   data.version=5;data.checksum=checksum();bytes=size();
+   data.version=6;data.checksum=checksum();bytes=size();
   }
   return ok&&verify(bytes);
  }

@@ -46,6 +46,7 @@ layout(location=2) in vec4 stone;
 layout(location=3) in vec3 nodes[8];
 layout(location=11) in vec4 detail;
 layout(location=12) in vec3 splits[2];
+layout(location=14) in vec3 bend;
 flat out vec4 fractureData;
 flat out vec4 splitEdges;
 flat out int surfaceAxis;
@@ -96,17 +97,64 @@ vec3 rimPoint(vec3 p){
   bool crushed=(int(detail.y)&(4096<<(2*i+s)))!=0;
   float loss=crushed?.085+.235*grain[i]:.008+.06*grain[i]*grain[i];
   float profile=sbProfile(plane+float(i)*19.);
-  q[i]+=ramp*clamp(profile-sign(p[i])*loss,-.425,.425);
+  if(int(stone.w)==2){
+   // A shared cut through the grain makes complementary tongues at
+   // the two ends of a break. Side splits follow the long fibres.
+   vec3 fibres=sbFacet(plane*vec3(.0,1.,1.)+23.);
+   float rip=i==0?1.04*(fibres.x-.5)+.19*sin(plane.y*1.6+plane.z):
+                       .20*(fibres.z-.5)+.055*profile;
+   q[i]+=ramp*(rip-sign(p[i])*(crushed?.12:.048));
+   if(i!=0)q.x+=.23*ramp*p.x*(fibres.y-.5);
+  }else if(int(stone.w)==3){
+   // Necking and shear lips on ductile surfaces. Bend the section
+   // before the break, with a much smaller roughness at its rim.
+   vec3 side=p;side[i]=0.;
+   vec3 tear=sbFacet(vec3(plane[i],float(i),27.));
+   vec3 tangent=tear-.5;tangent[i]=0.;
+   float shear=dot(side,tangent);
+   float curl=sin(dot(plane,vec3(.74,.37,.53)));
+   float lift=.31*shear+.20*curl+.24*(sbFacet(plane).y-.5);
+   q-=side*(ramp*(.22+.14*shear-.08*curl));
+   q+=tangent*ramp*ramp*.32;
+   q[i]+=ramp*(lift+.27*shear-sign(p[i])*.075);
+  }else q[i]+=ramp*clamp(profile-sign(p[i])*loss,-.425,.425);
   depth=max(depth,opened*max(0.,abs(p[i])*4.-3.)*(crushed?1.:.77));
  }
  // At a cut the transverse edges meet across the original 8 mm
  // block seam. Avoid contracting them into bright ribs inside a crater.
  vec3 join=(1.-step(vec3(.001),abs(q-p)))*p*p*p;
- q+=depth*(jitter+join*(detail.z>.5?0.:.014));
+ q+=depth*(jitter*(int(stone.w)==3?.23:int(stone.w)==2?.48:1.)+join*(detail.z>.5?0.:.014));
  chipped=depth;
  vec3 t=q*.5+.5;
- return mix(mix(mix(nodes[0],nodes[1],t.x),mix(nodes[2],nodes[3],t.x),t.y),
+ vec3 curve=vec3(0.);
+ if(int(stone.w)==3&&detail.x>0.){
+  float along=t[int(detail.x)-1];
+  curve=along*(1.-along)*mix(position,-bend,along);
+ }
+ return curve+mix(mix(mix(nodes[0],nodes[1],t.x),mix(nodes[2],nodes[3],t.x),t.y),
             mix(mix(nodes[4],nodes[5],t.x),mix(nodes[6],nodes[7],t.x),t.y),t.z);
+}
+// Root each strand on a sampled vertex of a torn end face. Its direction
+// follows the deformed grain. The depth pass uses this same geometry.
+vec3 strandPoint(int vertex,out vec3 p){
+ int id=vertex/9,side=id/49;
+ float dir=side==0?1.:-1.;
+ p=vec3(dir,float(id%7-3)*.25,float((id/7)%7-3)*.25);
+ vec3 root=rimPoint(p);
+ float weight=sbOpening(0,side,p);
+ if(weight<=.001)return root;
+ vec3 seed=sbFacet(rotation.xyz+p*vec3(19.,8.,8.));
+ vec3 along=mix(mix(nodes[1]-nodes[0],nodes[3]-nodes[2],.5+.5*p.y),
+                mix(nodes[5]-nodes[4],nodes[7]-nodes[6],.5+.5*p.y),.5+.5*p.z);
+ vec3 up=.5*(nodes[2]-nodes[0]+nodes[7]-nodes[5]);
+ vec3 sideAxis=.5*(nodes[4]-nodes[0]+nodes[7]-nodes[3]);
+ if(vertex%3==2){
+  float lengthFraction=.055+.32*seed.x*seed.x;
+  p.x+=dir*lengthFraction;
+  return root+weight*lengthFraction*(dir*along+.32*(seed.y-.5)*up+.32*(seed.z-.5)*sideAxis);
+ }
+ float angle=float((vertex/3+vertex%3)%3)*2.0943951;
+ return root+weight*((.008+.032*seed.y)*(cos(angle)*up+sin(angle)*sideAxis)-.047*dir*along);
 }
 // 26 shared surface samples form an angular piece inside its contact box.
 // The seed belongs to a fragment, never to the camera or playback frame.
@@ -118,7 +166,28 @@ vec3 shardPoint(vec3 p){
  float tip=max(0.,dot(p,dir));
  float scale=nodes[2].x;
  vec3 v=p+(1.-face)*(random-.5)*.88;
- if(nodes[2].z>0.){
+ if(int(stone.w)==2||int(stone.w)==3){
+  vec3 skew=sbFacet(vec3(detail.w,1.,4.))-.5;
+  float endSign=skew.x>0.?1.:-1.;
+  float t=p.x*endSign;
+  vec3 fibre=sbFacet(vec3(p.yz,detail.w+21.));
+  v=p;
+  if(int(stone.w)==2){
+   // Long grooves on the sides, torn-off bundles at both ends.
+   float slope=dot(p.yz,skew.yz);
+   float wear=.12+.33*abs(t)+.24*t;
+   v.x*=1.-clamp(wear*(.75+.75*fibre.x+slope*sign(t)),.015,.82);
+   v.yz*=1.-(.21+.21*face.x+.155*t)*(.86+fibre.yz*.6);
+   v.yz+=.30*skew.yz*t;
+   v.yz+=skew.yz*(.47*t*t)+.06*(random.yz-.5);
+  }else{
+   float roll=(t+.18)*(t+.18);
+   v.z=(p.z*.56+skew.y*roll*1.14+skew.z*p.y*t);
+   v.y+=skew.x*roll*.53;
+   v.x*=1.-(.15+.31*fibre.x+.24*p.y*sign(t))*face.x;
+   v.y*=.89-.11*face.x+.12*skew.x*t;
+  }
+ }else if(nodes[2].z>0.){
   // Brittle cleavage. Intersect the block envelope with two different
   // oblique planes. A layer has a preferred grain but each wedge has
   // its own slope, thickness, chipped corners and thin end.
@@ -141,7 +210,7 @@ void main(){
  chipped=0.;
  bool rim=stone.x< -1.5;
  bool shard=stone.x== -1.25;
- int divs=rim?8:shard?2:1;
+ int divs=rim?8:shard?((int(stone.w)==2||int(stone.w)==3)?4:2):1;
  int face=(gl_VertexID/(6*divs*divs))%6,k=gl_VertexID%6;
  float x=(k==1||k==2||k==4)?1.:-1., y=(k==2||k>=4)?1.:-1.;
  if(divs>1){
@@ -175,6 +244,10 @@ void main(){
   float lat=((float(tile/40)+.5*(1.+y))/24.-.5)*3.14159265;
   p=vec3(cos(az)*cos(lat),sin(lat),sin(az)*cos(lat));
   world=position+stone.x*rot(p);normal=rot(p);
+ }
+ else if(rim&&gl_VertexID>=2304){
+  world=strandPoint(gl_VertexID-2304,p);normal=n;
+  surfaceAxis=0;fractureData.y=1.;chipped=1.;
  }
  else if(rim){world=rimPoint(p);normal=n;}
  else if(shard){world=shardPoint(p);normal=n;}
@@ -214,7 +287,7 @@ flat in vec4 meta;
 out vec4 color;
 uniform vec4 eye;
 uniform sampler2D shadows;
-uniform vec4 workspace;
+uniform vec4 workspace,mist;
 float sbStoneHash(vec3 p){
  p=fract(p*.1031);p+=dot(p,p.yzx+33.33);return fract((p.x+p.y)*p.z);
 }
@@ -270,7 +343,7 @@ void main(){
  if(meta.w< -2.5){
   float r=dot(localPos.xy,localPos.xy);
   if(r>1.)discard;
-  float opacity=meta.y*(1.-r);
+  float opacity=meta.y*(1.-r)*(1.-mist.z*smoothstep(mist.x,mist.y,length(eye.xyz-world)));
   if(meta.w< -3.5)color=vec4(1.,.51+.45*(1.-r),.1,opacity);
   else color=vec4(particleTint,opacity*(.75+.25*sbStoneHash(floor(localPos*33.))));
   return;
@@ -356,8 +429,28 @@ void main(){
   c*=mix(1.,.85,fract(meta.w)*2.);
   vec3 albedo=vec3(1.);
   if(mat==1)albedo=vec3(1.02,.52,.39)+grain*1.6;
-  if(mat==2)albedo=vec3(1.09,.77,.42)*(.97+.06*sin(localPos.y*25.+localPos.z*8.+grain*15.));
-  if(mat==3)albedo=vec3(.50,.73,.96);
+  if(mat==2){
+   float longitudinal=localPos.x;
+   vec2 crossSection=localPos.yz+vec2(.65,1.37)+fractureData.w*.38;
+   float ring=length(crossSection)+.012*sin(longitudinal*2.7+4.*crossSection.y);
+   if(surfaceAxis!=0){
+    float across=surfaceAxis==1?localPos.z:localPos.y;
+    ring=across+.011*sin(2.4*longitudinal+across*5.+fractureData.w*14.)+.17*fractureData.w;
+   }
+   float lines=ring*43.+sbTrace(ring*6.,3.2)*2.;
+   float fibre=sbTrace(ring*115.+.26*sin(longitudinal*4.),fractureData.w*7.);
+   float fade=1.-smoothstep(.38,2.,fwidth(lines));
+   float streaks=(.032*sin(lines)+.21*(fibre-.5)-.068*pow(max(0.,cos(lines)),7.))*fade;
+   float torn=max(chipped,min(1.,fractureData.y));
+   albedo=mix(vec3(.945,.61,.32),vec3(1.14,.86,.54),torn)*(1.+streaks*(1.+torn));
+  }
+  if(mat==3){
+   float bare=max(chipped,min(1.,fractureData.y));
+   albedo=mix(vec3(.58,.73,.87),vec3(.675,.72,.81),bare);
+   float horizon=reflect(normalize(world-eye.xyz),n).y;
+   c+=mix(vec3(-.052),vec3(.11,.125,.146),smoothstep(-.2,.25,horizon));
+   c+=.09*bare*pow(max(0.,1.-abs(horizon-.31)),6.);
+  }
   if(mat==4)albedo=vec3(.41,1.05,1.26);
   if(mat==5)albedo=vec3(.23,.27,.39);
   if(mat==6)albedo=vec3(.66,.65,.68)+grain*2.;
@@ -365,13 +458,14 @@ void main(){
   c*=albedo;
   if(mat==3||mat==4||mat==7){
    vec3 viewDir=normalize(eye.xyz-world);
-   c+=.25*pow(1.-clamp(dot(viewDir,n),0.,1.),3.)+.5*pow(max(0.,dot(n,normalize(sun+viewDir))),24.);
+   float gain=mat==3?.47:1.;
+   c+=gain*(.25*pow(1.-clamp(dot(viewDir,n),0.,1.),3.)+.5*pow(max(0.,dot(n,normalize(sun+viewDir))),24.));
   }
   c+=.038*max(dot(n,vec3(-1.,0.,0.)),0.);
   if(fractureData.z<.5&&fractureData.y<.5)c*=1.-.27*smoothstep(.89,1.,e);
   float aa=clamp(.48*length(fwidth(localPos)),.001,.3);
   float nearGrain=1.-smoothstep(.023,.102,aa);
-  if(fractureData.y>.5||chipped>.005){
+  if(mat!=2&&mat!=3&&(fractureData.y>.5||chipped>.005)){
    vec3 anchor=localPos+fractureData.w*7.;
    float aggregate=sbStoneHash(floor(anchor*16.+.8*sbStoneHash(floor(anchor*39.))));
    float bite=smoothstep(.24,.80,chipped+.42*(aggregate-.5)*nearGrain);
@@ -387,7 +481,7 @@ void main(){
     c+=vec3(.09,.082,.068)*smoothstep(.76,1.,localPos.y)*max(0.,n.y);
    }
   }
-  if((fractureData.x>0.||meta.x< -1.5)&&fractureData.y<.5){
+  if(mat!=2&&mat!=3&&(fractureData.x>0.||meta.x< -1.5)&&fractureData.y<.5){
    vec2 xy=surfaceAxis==2?localPos.xy:surfaceAxis==0?localPos.yz:localPos.zx;
    float seed=fractureData.w*23.71+float(surfaceAxis)*5.31+step(0.,localPos[surfaceAxis])*3.17;
    // Only branch from failed joints bordering this particular face.
@@ -409,6 +503,7 @@ void main(){
     c=sbCrack(c,xy,seed+27.,fractureData.x,aa,mat);
    }
   }
+  if(mat==3)c=min(c,vec3(.70))+.27*(1.-exp(-3.2*max(c-.70,vec3(0.))));
   c*=mix(.72,1.,smoothstep(0.,.78,world.y));
   if(meta.z==1.)c=mix(c,vec3(1.,.405,.035),.23+.77*smoothstep(.78,.93,e));
   if(meta.z==2.)c=mix(c,vec3(.10,.84,1.),.20+.68*smoothstep(.78,.93,e));
@@ -417,7 +512,7 @@ void main(){
    color=vec4(mix(c,tint,.28+.72*edge),.54+.46*edge);return;
   }
  }
- c=mix(c,vec3(.795,.884,.968),smoothstep(38.,80.,distanceToEye));
+ c=mix(c,vec3(.795,.884,.968),mist.z*smoothstep(mist.x,mist.y,distanceToEye));
  color=vec4(c,1.);
 }
 )GL";
@@ -460,7 +555,7 @@ struct Camera {
   return unit(d+r*((x-width*(.5f+.5f*xoff))/(height*focal))+u*((height*.5f-y)/(height*focal)));
  }
 };
-struct Instance {Pose pose;float half,shade,select,mode;V nodes[8];Q detail;V splits[2];};
+struct Instance {Pose pose;float half,shade,select,mode;V nodes[8];Q detail;V splits[2];V bend;};
 struct Vertex {float x,y,u,v;u32 rgb;};
 struct Glyph {int x,y,w,h,dx,dy;float advance;};
 static Glyph table[12000];static byte atlas[1024*1024];
@@ -507,6 +602,7 @@ static void label(float x,float cy,const char*s,float size=15,u32 color=0xf2f5fa
  }
 }
 struct Renderer {
+ Atmosphere air;
  u32 sky,main,shadow,flat,vao,buffer,depth,fb,ui,vertices,font;
  Instance balls[2*MAX_N+MAX_SHOTS];
  Instance all[maxLeaves+MAX_N+10002],rims[MAX_N];int rimCount,wedges;
@@ -538,6 +634,7 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
   for(int k=0;k<2;k++){
    glEnableVertexAttribArray(12+k);glVertexAttribPointer(12+k,3,0x1406,0,sizeof(Instance),44+8*sizeof(V)+sizeof(Q)+k*sizeof(V));glVertexAttribDivisor(12+k,1);
   }
+  glEnableVertexAttribArray(14);glVertexAttribPointer(14,3,0x1406,0,sizeof(Instance),sizeof(Instance)-sizeof(V));glVertexAttribDivisor(14,1);
   glGenFramebuffers(1,&fb);glBindFramebuffer(0x8d40,fb);
   glFramebufferTexture2D(0x8d40,0x8d00,3553,depth,0);glDrawBuffer(0);glReadBuffer(0);
   if(glCheckFramebufferStatus(0x8d40)!=0x8cd5){report("Depth buffer unavailable");return false;}
@@ -565,7 +662,7 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
    auto& c=log.cues[j];float age=time-c.time;
    if(c.type==CRACK)continue; // a seam opening is not a dust emitter
    bool sparks=c.type==SPARK;
-   if(!sparks&&(!d.opt.detail.dust||c.kind==3||c.kind==5))continue;
+   if(!sparks&&(!d.opt.air.factor()||!d.opt.detail.dust||c.kind==3||c.kind==5))continue;
    if(!sparks&&c.type==STRIKE&&c.power<.2f)continue;
    if(age<0||age>(sparks?.46f:2.25f))continue;
    float strength=c.power*(c.type==STRIKE?.45f:1.f);
@@ -577,11 +674,12 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
     float t=age/life,fade=1-t;
     V v={2*rnd(seed+1)-1,2*rnd(seed+2)-.75f,2*rnd(seed+3)-1};
     v=(v+c.normal*.32f)*(sparks?3+4*rnd(seed+4):.25f+1.5f*strength);
-    V p=c.p+v*(sparks?age:(.075f+.10f*rnd(seed+9)+age/(1+age*1.6f)));
+    float air=d.opt.air.factor();
+    V p=c.p+v*(sparks?age:(.075f+.10f*rnd(seed+9)+age/(1+age*1.6f*air)));
     p.y+=sparks?-4.9f*age*age:.35f*age;
     if(p.y<0&&sparks)continue;
     float size=sparks?.013f+.008f*fade:(.09f+.47f*strength)*(.5f+1.25f*t)*(.68f+.6f*rnd(seed+5));
-    float opacity=sparks?fade:minv(.11f,.014f+.055f*strength)*fade*fade;
+    float opacity=sparks?fade:minv(.11f,.014f+.055f*strength)*fade*fade*minv(1.f,air);
     auto& fx=out[count++];fx={};fx.pose.p=p;fx.half=size;fx.shade=opacity;fx.mode=sparks?-4.f:-3.f;
     fx.nodes[0]=v+V{0,-9.8f*age,0};
     fx.nodes[1]=c.kind==1?V{.8f,.49f,.31f}:c.kind==4||c.kind==7?V{.79f,.95f,1}:V{.84f,.78f,.69f};
@@ -599,17 +697,19 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
   while(vertices3d[id].root!=id)id=vertices3d[id].root;
   return id;
  }
- void stitch(const Masonry& graph,const NodeShape* cells,const FractureLog& log,float time,int count){
+ void stitch(const Masonry& graph,const NodeShape* cells,const FractureLog& log,float time,int count,const Scene& scene,bool hideGrid){
   for(int i=0;i<8*count;i++)vertices3d[i]={i,{},0};
   for(int k=0;k<graph.count;k++){
    const auto& j=graph.joints[k];
+   bool graphSteel=scene.surface[j.a].kind==3&&scene.surface[j.b].kind==3;
+   if(!hideGrid&&!graphSteel)continue;
    if((cells[j.a].broken|cells[j.b].broken)&NodeShape::rubble)continue;
    if(log.marks[j.a].face[2*j.axis]<=time)continue;
    for(int q=0;q<4;q++){
     if(log.lost[j.a][2*j.axis][q]<=time)continue;
     int a=NodeLattice::corner(j.axis,q),b=a^(1<<j.axis);
     V gap=cells[j.a].p[a]-cells[j.b].p[b];
-    if(dot(gap,gap)>.024f*.024f)continue;
+    if(!graphSteel&&dot(gap,gap)>.024f*.024f)continue;
     int left=group(8*j.a+a),right=group(8*j.b+b);
     vertices3d[right].root=left;
    }
@@ -624,11 +724,37 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
    }
   }
  }
+ // Along a slender steel member, interpolate the two cross sections
+ // with a common tangent on each joined end. Fully torn pins never
+ // contribute to the curve. Evaluate from the sampled frame for seeking.
+ bool curve(Instance& obj,int i,const Scene& s,const NodeShape* cells,const Masonry& graph,
+            const FractureLog& log,float time){
+  int axis=-1;
+  V delta[2]={};
+  obj.detail.x=0;obj.pose.p={};
+  auto tangent=[](const NodeShape& cell,int a){
+   V v={};
+   for(int k=0;k<8;k++)v+=cell.p[k]*((k&(1<<a))?.25f:-.25f);
+   return v;
+  };
+  for(int side=0;side<6;side++){
+   int id=graph.link[i][side];if(id<0)continue;
+   const auto& joint=graph.joints[id];int j=joint.a==i?joint.b:joint.a;
+   if(s.surface[j].kind!=3||cells[j].broken&NodeShape::rubble||log.profile(i,side,time))continue;
+   if(axis>=0&&axis!=joint.axis)return false;
+   axis=joint.axis;
+   V adjust=(tangent(cells[j],axis)-tangent(cells[i],axis))*.5f;
+   delta[side&1]=adjust*minv(1.f,.23f/maxv(.00001f,len(adjust)));
+  }
+  if(axis<0||dot(delta[0],delta[0])+dot(delta[1],delta[1])<.000025f)return false;
+  obj.detail.x=float(axis+1);obj.pose.p=delta[1];obj.bend=delta[0];
+  return true;
+ }
  void draw(Camera& cam,Pose* pose,const Scene& scene,int selected,int w,int h,MapEditor* edit=nullptr,const NodeShape* cells=nullptr,const ShardWorld* d=nullptr,float time=0,bool hideGrid=false,
            const Flight* flights=nullptr,const Options* settings=nullptr,const Masonry* graph=nullptr){
-  bool joined=hideGrid&&cells&&d&&graph;
-  if(joined)stitch(*graph,cells,d->log,time,scene.n);
-  int shots=0,ghosts=0;rimCount=wedges=0;
+  bool joined=cells&&d&&graph;
+  if(joined)stitch(*graph,cells,d->log,time,scene.n,scene,hideGrid);
+  int shots=0,ghosts=0,woodEnds=0;rimCount=wedges=0;
   if(settings)for(int k=0;k<scene.count;k++){
    auto e=scene.inWorld(scene.events[k]);if(!e.projectile)continue;
    if(flights&&(!flights[k].count||time<e.delay))continue;
@@ -659,11 +785,13 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
     if(graph&&d)for(int side=0;side<6;side++)
      if(graph->link[i][side]>=0&&!(mask&(1<<side)))mask|=1<<(18+side);
     all[n].detail={d?d->log.crack(i,time):0.f,float(mask),hideGrid?1.f:0.f,rnd(87*i+19)};
-    if(hideGrid){all[n].shade=1;all[n].mode=float(scene.surface[i].kind);if(!cells)all[n].half=.3f;}
+    bool metal=cells&&scene.surface[i].kind==3;
+    if(metal)all[n].detail.z=1;
+    if(hideGrid||metal){all[n].shade=1;all[n].mode=float(scene.surface[i].kind);if(!cells)all[n].half=.3f;}
     if(scene.form[i]>=PRISM){all[n].detail.z=float(scene.form[i]);all[n].half=.5f*blockSide;}
     if(cells)for(int j=0;j<8;j++){
      V p=cells[i].p[j];
-     if(joined){
+     if(joined&&(hideGrid||metal)){
       const auto& vertex=vertices3d[group(8*i+j)];
       p=vertex.sum*(1.f/vertex.count);
      }
@@ -672,7 +800,8 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
     int rim=d?d->log.rim(i,time):0;
     float rough=laws[scene.surface[i].kind].roughness;
     int opened=0;
-    if(cells&&d&&rough>=.20f){
+    bool ductile=metal||scene.surface[i].kind==2;
+    if(cells&&d&&(rough>=.20f||ductile)){
      for(int side=0;side<6;side++){
       int bits=d->log.profile(i,side,time);
       auto& v=all[n].splits[side&1];
@@ -680,21 +809,26 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
       opened|=bits;
      }
     }
-    if(opened){
+    bool curved=metal&&joined&&curve(all[n],i,scene,cells,*graph,d->log,time);
+    if(opened||curved){
      auto& edge=rims[rimCount++];edge=all[n];
      edge.detail.y=float(mask|(rim<<12));
      edge.half=-2;
      V home=scene.home[i]*(2.f/pitch);
-     edge.pose.q={float(fl(home.x+.5f)),float(fl(home.y+.5f)),float(fl(home.z+.5f)),minv(1.f,rough*3.f)};
+     edge.pose.q={float(fl(home.x+.5f)),float(fl(home.y+.5f)),float(fl(home.z+.5f)),ductile?1.f:minv(1.f,rough*3.f)};
+     if(scene.surface[i].kind==2&&(edge.splits[0].x||edge.splits[1].x)){
+      Instance tmp=rims[woodEnds];rims[woodEnds++]=edge;edge=tmp;
+     }
     }else n++;
    }
   }
   all[n]={{{},{0,0,0,1}},0,1,0,-1};
   // This scratch range is reused for particles after both solid passes.
-  int fragments=0;
+  int fragments=0,slivers=0;
+  Instance* tail=all+sizeof(all)/sizeof(*all);
   auto piece=[&](int owner,Pose at,V half,u32 seed,int missing){
    int kind=scene.surface[owner].kind;
-   auto& obj=all[n+1+fragments++];
+   auto& obj=(kind==2||kind==3)?*(tail-++slivers):all[n+1+fragments++];
    obj={at,-1.25f,.83f+.21f*rnd(seed),selected==owner?1.f:0.f,float(kind)};
    obj.detail={0,63,1,rnd(seed+1)};
    if(kind==4||kind==7)half.z*=.38f+.62f*rnd(seed+31);
@@ -742,10 +876,15 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
    if(rimCount){
     glBufferData(0x8892,sizeof(Instance)*rimCount,rims,0x88e0);
     glDrawArraysInstanced(4,0,36*64,rimCount);
+    if(woodEnds)glDrawArraysInstanced(4,36*64,2*49*9,woodEnds);
    }
    if(fragments){
     glBufferData(0x8892,sizeof(Instance)*fragments,all+n+1,0x88e0);
     glDrawArraysInstanced(4,0,36*4,fragments);
+   }
+   if(slivers){
+    glBufferData(0x8892,sizeof(Instance)*slivers,tail-slivers,0x88e0);
+    glDrawArraysInstanced(4,0,36*16,slivers);
    }
    if(!shots)return;
    glBufferData(0x8892,sizeof(Instance)*shots,balls,0x88e0);
@@ -760,6 +899,7 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
   glClearColor(.675f,.801f,.924f,1);glClear(0x4100);glDisable(0xb71);glUseProgram(sky);glDrawArrays(4,0,3);glEnable(0xb71);glUseProgram(main);
   glBindTexture(3553,depth);vec(main,"eye",cam.p,cam.xoff);vec(main,"forward",cam.d,0);
   vec(main,"rightAxis",cam.r,2.f*cam.focal*h/w);vec(main,"upAxis",cam.u,2.f*cam.focal);
+  vec(main,"mist",{air.start/scene.dims.unit(),air.end/scene.dims.unit(),float(air.fog)},0);
   V shift=lattice(scene.phase);vec(main,"workspace",{shift.x,shift.z,scene.dims.grid/scene.dims.unit()},edit?1.f:0.f);
   glDrawArraysInstanced(4,0,36,n+1);drawDetails();
   if(d){

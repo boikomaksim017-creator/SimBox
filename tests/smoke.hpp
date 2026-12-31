@@ -570,6 +570,56 @@ static int smokeTest(){
  Point cursor=app.cam.project(flying.p,1440,840);
  app.mouseX=cursor.x;app.mouseY=cursor.y;frame();shot("materials-replay");
  printf("Materials: density input, metric resize/undo, ruler, steel shot, mixed shape bake PASS\n");
+ // The modal preview must neither paint under the cursor nor mutate
+ // the saved experiment on Esc. Exercise the two entry points and undo.
+ app.load(2);app.options.defaults();app.meter.info=false;frame();
+ click(1180,29);if(!app.environment.open)return 168;
+ click(1320,241);enter("0,73");key(13);
+ click(1320,418);enter("13");key(13);
+ click(1320,455);enter("45");key(13);
+ frame();shot("atmosphere");
+ if(app.environment.draft.density!=.73f||app.renderer.air.start!=13||app.renderer.air.end!=45)return 169;
+ u32 misty=fingerprint();
+ click(1350,375);frame();if(fingerprint()==misty)return 170;
+ key(27);if(app.environment.open||app.options.air!=Atmosphere::standard())return 171;
+ key('B');int prior=lab.n;click(950,93);
+ if(!app.environment.open||lab.n!=prior)return 172;
+ click(1320,195);frame();shot("vacuum");click(1320,546);
+ if(app.environment.open||app.options.airDrag()||!app.options.air.vacuum||prior!=lab.n)return 173;
+ key('Z');if(app.options.air.vacuum)return 174;
+ key('Y');if(!app.options.air.vacuum)return 175;
+ key('H');click(1140,195);click(1320,546);
+ if(app.options.airDrag()!=.12f||app.options.air.vacuum)return 176;
+ for(int material=2;material<=3;material++){
+  bool wood=material==2;
+  app.load(0);lab.make(3);app.options.defaults();app.options.duration=1;app.options.nodes=true;
+  for(int y=0;y<10;y++)for(int x=-5;x<=5;x++){
+   if(!wood&&x%3&&y!=9&&y!=0)continue;
+   int i=lab.n;lab.add(x,y,0);lab.set(i,palette[material].paint);
+   if(!wood){lab.kg[i]=64;lab.surface[i].bond=1.1f;}
+  }
+  lab.events[0]={{0,2.7f,.63f},{},wood?12.f:64.f,2.65f,.25f};
+  lab.count=1;app.eventIndex=0;
+  if(!app.file.encode(lab,app.options))return 177;
+  if(getenv("SIMBOX_PACKAGE_EXAMPLES")){
+   const char* name=wood?"Wood-Splinters.sbx":"Steel-Bend.sbx";
+   int i=0;do{app.file.path[i]=PathChar(name[i]);}while(name[i++]);
+   if(app.file.exists()||!app.file.write()||!app.file.read())return 178;
+  }
+  app.file.unpack(lab,app.options);app.edit();
+  app.cam.yaw=wood?.67f:.68f;app.cam.tilt=wood?-.18f:-.15f;app.cam.basis();
+  app.cam.p=V{0,wood?2.7f:2.35f,-.5f}-app.cam.d*(wood?4.6f:6.45f);
+  key(32);while(app.mode==BAKE)app.work();
+  if(app.mode!=PLAYBACK||!app.sim.structure.broken)return 179;
+  app.playing=false;app.hidden=true;app.t=.20;frame();u32 whole=fingerprint();
+  double when=wood?25./60.:20./60.;
+  app.t=when;frame();u32 damage=fingerprint();
+  if(damage==whole||!app.renderer.rimCount||!app.sim.lattice.debris.track.visible)return 180;
+  shot(wood?"wood-splinters":"steel-bend");
+  app.t=.20;frame();if(fingerprint()!=whole)return 181;
+  app.t=when;frame();if(fingerprint()!=damage)return 182;
+  printf("%s: %d rims, %d fragments, seek PASS\n",wood?"Wood":"Steel",app.renderer.rimCount,app.sim.lattice.debris.track.visible);
+ }
  printf("Rendering, input, edit, cancel, playback, scrubbing, event tools: PASS\n");
  return 0;
 }

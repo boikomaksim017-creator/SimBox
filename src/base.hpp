@@ -153,19 +153,31 @@ struct Detail {
  }
 };
 static_assert(sizeof(Detail)==44);
+struct Atmosphere {
+ int fog,vacuum;
+ float start,end,density; // metres, metres, kg/m³
+ bool operator==(const Atmosphere&)const=default;
+ static Atmosphere standard(){return {1,0,38,80,1.225f};}
+ bool valid()const{
+  return (fog==0||fog==1)&&(vacuum==0||vacuum==1)&&start>=0&&end>=start+1&&end<=500&&density>=0&&density<=20;
+ }
+ float factor()const{return vacuum?0:density/1.225f;}
+};
 struct Options{
  int duration,hz,rate,sub,iterations,threads,device,ramMB;
  float gravity,drag,friction,restitution,strength;
  bool disk,video;int videoMB;
  bool nodes;int quality;Detail detail;
  float unitScale; // metres per solver unit, supplied by the active scene
+ Atmosphere air;
+ float airDrag()const{return drag*air.factor();}
  int levels()const{return detail.levels(unitScale);}
  bool fine()const{return nodes&&levels()>0;}
  bool survey()const{return fine()&&detail.adaptive&&detail.scan;}
  int minHz()const{return nodes&&!quality?180:120<<quality;}
  int passes()const{return nodes&&!quality?3:2<<quality;}
  int slices()const{return (minHz()+hz*sub-1)/(hz*sub);}
- void defaults(){*this={10,60,60,1,2,1,0,256,9.81f,.12f,.58f,.24f,1.f,false,false,256,false,1,Detail::standard(),1.f};}
+ void defaults(){*this={10,60,60,1,2,1,0,256,9.81f,.12f,.58f,.24f,1.f,false,false,256,false,1,Detail::standard(),1.f,Atmosphere::standard()};}
  int frames()const{return duration*rate+1;}
  int steps()const{return duration*hz*sub;}
  u64 bytes(int n)const{return u64(n)*frames()*(sizeof(Pose)+(nodes?sizeof(NodeShape):0));}
