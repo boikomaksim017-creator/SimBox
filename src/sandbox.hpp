@@ -162,7 +162,7 @@ inline void Application::studioPointer(){
     mapChanged();m.clearPlan();
    }
    else if(input.click&&m.tool==FIXTURE)notify(m.aperture()?"Выберите стену для проёма":"Здесь уже стоит объект");
-   else if(input.click&&m.tool==STAMP)notify("Место занято. Включите замену или выберите другое место");
+   else if(input.click&&m.tool==STAMP)fault="Место занято. Включите замену или выберите другое место";
   }
  }
  m.last=target;
@@ -441,7 +441,7 @@ inline void Application::studioFrame(int w,int h,double dt){
  auto& k=input.key;auto& p=input.press;
  if(meter.dialog){
   Input saved=input;input.reset();studioUI();input=saved;
-  instruments();
+  instruments();faultBanner();
   renderer.draw(cam,poses,scene,-1,w,h,&map);
   renderer.overlay();input.reset();return;
  }

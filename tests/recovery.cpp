@@ -22,8 +22,40 @@ static u32 snapshot(){
  for(int i=0;i<t.count;i++){auto pt=t.keys[i];hash(&pt.p,sizeof(V));hash(&pt.v,sizeof(V));hash(&pt.time,sizeof(double));}
  return h;
 }
-int main(){
+// These cases run in separate processes so no solver buffers survive.
+static void lateRestart(bool write){
+ Recovery a={};a.inspect(true);
+ if(write){
+  a.discard();
+  o.defaults();o.duration=10;o.rate=60;o.nodes=true;o.impact.enabled=1;
+  o.disk=1;o.detail.depth=4;o.detail.limit=100000;o.spatialMM=40;
+  scene.make(3);for(int i=-1;i<=1;i++)for(int j=0;j<4;j++)scene.add(float(i),float(j),0);
+  scene.count=1;scene.events[0]={{.035f,1.42f,2},{0,0,-1},0,0,.65f,50,100,1,.3f};
+  assert(sim.begin(scene,o));
+  while(sim.scanning)assert(sim.step());
+  while(sim.tick<584){assert(sim.step());if(sim.tick==13||sim.tick==584||sim.tick==27||sim.tick==223)assert(a.save(sim,file,scene,o));}
+  printf("Checkpoint %d / %d, %d frames, %d fragments, %d active\n",sim.tick,sim.endTick,sim.cache.frames,sim.lattice.debris.used,sim.lattice.debris.live);
+  // An incomplete next write must leave the previous pair usable.
+  {
+   Disk temp={},frames={};u32 incomplete=13;
+   assert(temp.open(a.scratchPath(),true,true)&&temp.io.put(&incomplete,4));
+   assert(frames.open(a.framesPath(),true)&&frames.seek(a.last.length)&&frames.io.put(&incomplete,4));
+  }
+ }else{
+  assert(a.pending);
+  assert(a.restore(sim,file,scene,o));assert(sim.tick==584);assert(!sim.scanning&&sim.cache.frames==585);
+  int i=0;
+  while(sim.busy){assert(sim.step());i++;}
+  assert(i==16&&sim.cache.frames==601);
+  for(int j=0;j<601;j++)assert(sim.cache.at(j)&&sim.lattice.debris.track.at(j));
+  printf("Recovered %d / %d, %d frames, %d new steps\n",sim.tick,sim.endTick,sim.cache.frames,i);
+  a.discard();
+ }
+ sim.stop();
+}
+int main(int argc,char** argv){
  sim.detect();
+ if(argc==2){lateRestart(!strcmp(argv[1],"write"));return 0;}
  for(int model=0;model<4;model++){
   o.defaults();o.duration=1;o.rate=37;o.nodes=model>0;o.impact.enabled=model?model-1:0;
   o.disk=model%2;o.detail.depth=1;o.detail.limit=256;o.spatialMM=150;

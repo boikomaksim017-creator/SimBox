@@ -27,11 +27,12 @@ struct TapeIO {
 struct Recovery {
  struct Header {
   u32 magic,version,layout,checksum;
-  int tick,end,scan,frames,blocks;
+  int tick,end,scan,frames,blocks;u32 padding;
   double elapsed;
   u64 length;
   u32 hash,reserved;
  } last;
+ static_assert(sizeof(Header)==64);
  bool enabled,pending,warning;
  double savedAt;
  const char* statePath()const{return testing?"Test-Resume.sbr":"SimBox-Resume.sbr";}
@@ -130,7 +131,7 @@ struct Recovery {
  }
  bool save(Simulation& s,MapFile& file,const Scene& source,const Options& options){
   if(!enabled||!s.busy||s.trial||!file.encode(source,options))return false;
-  Header h={magic,version,layout,0,s.tick,s.endTick,int(s.scanning),s.cache.frames,s.n,s.elapsed};
+  Header h={magic,version,layout,0,s.tick,s.endTick,int(s.scanning),s.cache.frames,s.n,0,s.elapsed};
   int from=pending?last.frames:0;
   if(from>h.frames)return false;
   TapeIO tape={};

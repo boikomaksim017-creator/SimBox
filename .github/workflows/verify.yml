@@ -24,6 +24,8 @@ jobs:
         env:
           SIMBOX_CAPTURE_FRACTURE: "1"
           SDL_AUDIODRIVER: dummy
+      - name: Check portable PE linker and string pointer relocations
+        run: python3 tools/cross.py build/cross-check.exe
       - name: Capture the regression scene
         run: |
           cd build

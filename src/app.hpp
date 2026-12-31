@@ -184,7 +184,8 @@ struct Application {
   if(closeX(x+w-37,y+6)){fault=nullptr;input.click=false;}
  }
  void endSession(){
-  if(mode==BAKE&&started&&sim.busy&&!measure&&recovery.enabled)checkpoint();
+  if(mode==BAKE&&started&&sim.busy&&!measure&&recovery.enabled&&
+     (!recovery.pending||recovery.last.scan!=int(sim.scanning)||recovery.last.tick!=sim.tick))checkpoint();
   closeVideo();audio.shutdown();sim.stop();
  }
  enum Problem {NO_ISSUE,BAKE_ISSUE,READ_ISSUE};
@@ -276,7 +277,16 @@ struct Application {
   }
  }
  bool closing;
- void requestClose(){field.finish(true);if(map.dirty){closing=true;notice=nullptr;input.blur();}else quit=true;}
+ void requestClose(){
+  field.finish(true);
+  if(mode==BAKE&&started&&sim.busy&&!measure&&recovery.enabled){
+   checkpoint();
+   // If the disk is full, keep the process alive. Esc cancels the bake
+   // explicitly and still leaves the last successful checkpoint intact.
+   if(recovery.warning)return;
+  }
+  if(map.dirty){closing=true;notice=nullptr;input.blur();}else quit=true;
+ }
  void closePanel();
  bool building;int mapHover;double confirmUntil;int confirmSlot;
  void studioFrame(int w,int h,double dt);
@@ -379,6 +389,7 @@ struct Application {
   }else if(accept&&available)startReplay(false);
  }
  void work(){
+  if(closing||quit)return;
   if(!started){
    if(!sim.begin(scene,options,measure)){failedBake();return;}
    started=true;recovery.savedAt=seconds();return;
@@ -571,7 +582,7 @@ struct Application {
     int inc=input.x<x+40?-1:1;
     options.device=(options.device+devices.n+inc)%devices.n;modified=true;
     if(!options.device)options.video=false;
-    if(devices.n==1)notify("Доступен только CPU. Проверьте драйверы GPU");
+    if(devices.n==1)fault="Доступен только CPU. Проверьте драйверы GPU";
     }
    }
    Device d=devices.list[options.device];

@@ -6,7 +6,7 @@ HEADERS = $(wildcard src/*.hpp) src/glyphs.inc src/contact.h src/kernel.inc
 all: build/SimBox
 build:
 	mkdir -p build
-build/SimBox: src/main.cpp $(HEADERS) tests/smoke.hpp | build
+build/SimBox: src/main.cpp $(HEADERS) tests/smoke.hpp tests/studio_smoke.hpp | build
 	$(CXX) $(CXXFLAGS) $< $(LIBS) -l:libSDL2-2.0.so.0 -o $@
 build/physics: tests/physics.cpp $(HEADERS) | build
 	$(CXX) $(CXXFLAGS) $< $(LIBS) -o $@
