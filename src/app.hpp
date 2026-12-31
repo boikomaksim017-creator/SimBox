@@ -292,7 +292,9 @@ struct Application {
   auto m=sim.cache.massAt(t,options.rate);
   y+=41;
   if(!m.id){
-   box(x,y,w,44,panel);label(x+14,y+22,"Остались отдельные блоки",14,muted);
+   box(x,y,w,72,panel);label(x+14,y+22,"Остались отдельные блоки",14,muted);
+   char line[80];formatText(line,"Разрывы на карте    %d / %d",m.failed,m.total);
+   label(x+14,y+49,line,14,muted);
    return;
   }
   V projection={m.center.x,m.bearing?m.pivot.y:0,m.center.z};
@@ -320,23 +322,20 @@ struct Application {
    circle(c.x,c.y,11,0x11171e);circle(c.x,c.y,8,orange);circle(c.x,c.y,4,0x11171e);
    circle(c.x,c.y,2,white);
   }
-  bool flex=!m.bearing;
-  char msg[100];box(x,y,w,flex?202:172,panel,8);
+  char msg[100];box(x,y,w,m.bearing?232:202,panel,8);
   label(x+15,y+22,"Самая тяжёлая часть",16,white);
   formatText(msg,"%.2f т     /     высота %.2f м",m.kg*.001,double(m.center.y));
   label(x+15,y+53,msg,15,muted);
   label(x+15,y+86,m.bearing?"Опрокидывание":m.demand>1?"Перегрузка связи":m.id>0?"В движении":m.angle>.0001f?"Упругий изгиб":"На опоре",15,orange);
-  if(flex){
-   formatText(msg,"Макс. наклон     %.2f°",m.angle*57.29578);
-   label(x+15,y+117,msg,14,white);
-   formatText(msg,"Макс. нагрузка      %.0f %%",m.demand*100.);
-   label(x+15,y+146,msg,14,m.demand>1?0xff9274:muted);
-  }
+  formatText(msg,"Макс. наклон     %.2f°",m.angle*57.29578);
+  label(x+15,y+117,msg,14,white);
+  formatText(msg,"Макс. нагрузка      %.0f %%",m.demand*100.);
+  label(x+15,y+146,msg,14,m.demand>1?0xff9274:muted);
   formatText(msg,"Разрывы на карте    %d / %d",m.failed,m.total);
-  label(x+15,y+(flex?176:146),msg,14,muted);
+  label(x+15,y+176,msg,14,muted);
   if(m.bearing){
    formatText(msg,"Плечо силы тяжести    %.2f м",double(len(projection-m.pivot)));
-   label(x+15,y+117,msg,14,white);
+   label(x+15,y+206,msg,14,white);
   }
  }
  void inspector(){

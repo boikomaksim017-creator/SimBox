@@ -15,22 +15,29 @@ static float wall(){
   const Joint& f=sim.structure.joints[k];
   assert(sim.structure.link[f.a][2*f.axis]==k&&sim.structure.link[f.b][2*f.axis+1]==k);
  }
- float peak=0,at=0;int frame=0;
+ float peak=0,at=0,anyPeak=0,anyAt=0;int frame=0;
  while(sim.busy){
   assert(sim.step());
-  float worst=0;
+  float worst=0,any=0;
   for(int i=0;i<model.n;i++)for(int j=i+1;j<model.n;j++){
-   if(sim.owner[i]!=sim.owner[j])continue;
    const auto& a=sim.body[i];const auto& b=sim.body[j];
    V d=pos(a)-pos(b);if(dot(d,d)>1.052f)continue;
    Axis normal;float depth;
-   if(overlap3(a.axis,b.axis,axis3(pos(a)-pos(b)),&normal,&depth))worst=maxv(worst,depth);
+   if(overlap3(a.axis,b.axis,axis3(d),&normal,&depth)){
+    any=maxv(any,depth);
+    if(sim.owner[i]==sim.owner[j])worst=maxv(worst,depth);
+   }
   }
   if(worst>peak){peak=worst;frame=sim.tick;}
-  if(sim.tick==96)at=worst;
+  anyPeak=maxv(anyPeak,any);
+  if(sim.tick==96){at=worst;anyAt=any;}
  }
  printf("Wall: 500 blocks, penetration at 1.60 s %.6f m, peak %.6f m at %d, released %d\n",at,peak,frame,sim.moving);fflush(stdout);
- assert(sim.moving>0);
+ printf("Wall: all pairs including separated rubble, 1.60 s %.6f m, peak %.6f m, broken %d / %d\n",anyAt,anyPeak,sim.structure.broken,sim.structure.count);fflush(stdout);
+ assert(sim.moving>0&&sim.linksLost>0&&sim.structure.broken<sim.structure.count);
+ auto before=sim.cache.massAt(.5,60),after=sim.cache.massAt(1.6,60);
+ assert(!before.failed&&after.failed>0&&before.total==1180&&after.total==1180);
+ assert(at<.001f&&anyAt<.002f&&anyPeak<.025f);
  return peak;
 }
 static void connectedContact(int part){
@@ -68,7 +75,18 @@ static void loadPath(){
  assert(g.neighbor[0][0]<0&&g.neighbor[1][1]<0&&sim.owner[0]==sim.owner[1]);
  // The two blocks are still joined through the other three faces.
  assert(g.joints[g.link[0][2]].demand>0);
- printf("Bond loop: one failed face, remaining path intact, torsion %.2f Nm\n",weak.twist);
+ // Close the crack while the long path is still connected. No direct
+ // weld remains to separate these neighbours, only the contact solver.
+ float torque=weak.twist;
+ opt.hz=1000;assert(sim.begin(model,opt));
+ g.sever(g.link[0][0],model);sim.recheck=true;
+ sim.body[1].x=sim.now[1].p.x=.59f;
+ sim.body[0].vx=1;sim.body[1].vx=-1;
+ assert(sim.step()&&sim.owner[0]==sim.owner[1]&&g.broken==1);
+ float gap=sim.body[1].x-sim.body[0].x;
+ assert(gap>=blockSide-.0007f);
+ printf("Bond loop: indirect contact separation %.6f m\n",gap);
+ printf("Bond loop: one failed face, remaining path intact, torsion %.2f Nm\n",torque);
 }
 static void compressed(){
  model.make(3);model.add(0,2,0);model.add(1,2,0);
@@ -88,6 +106,6 @@ int main(){
  float worst=wall();
  connectedContact(0);connectedContact(1);
  compressed();loadPath();
- assert(worst<.01f);
+ assert(worst<.005f);
  sim.stop();
 }

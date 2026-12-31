@@ -217,7 +217,7 @@ static int smokeTest(){
  if(app.mode!=PLAYBACK||app.scene.n!=500||app.sim.structure.count!=1180)return 87;
  app.playing=false;app.showMass=true;app.speedIndex=3;
  app.cam.yaw=.38f;app.cam.tilt=-.22f;app.cam.basis();
- app.cam.p=V{0,2.85f,0}-app.cam.d*19.f;
+ app.cam.p=V{0,3.55f,0}-app.cam.d*21.f;
  app.t=1.6;frame();shot("wall-contact");
  if(getenv("SIMBOX_CAPTURE_WALL")){
   // One original 60 Hz sample per 30 fps movie frame. Use a fixed

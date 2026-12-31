@@ -6,7 +6,7 @@
 struct MassFrame {
  V center,pivot;
  float kg;
- int id; // static component < 0, detached piece > 0, no assembly = 0
+ int id; // grounded component < 0, detached piece > 0, no assembly = 0
  bool bearing;
  float angle,demand;
  int total,failed;
@@ -77,7 +77,7 @@ struct Piece {
  double massKg,inertiaKgM2;
  float speed,angle;
  Q rotation;
- bool active,hinged,shattered,toppling;
+ bool active,hinged;
  float acceleration(V g)const{
   double torque=massKg*dot(cross(center-pivot,g),axis);
   return float(torque/inertiaKgM2);
@@ -97,8 +97,8 @@ struct Piece {
    velocity=cross(axis*speed,center-pivot);
    V a=cross(axis*alpha,center-pivot)+cross(axis*speed,velocity);
    // A bearing can push but cannot pull. Retain the tangential velocity
-   // at lift-off. An already cracked beam joint can also open in bending.
-   if(a.y+gravity<0||(!toppling&&ab(angle)>.15f))hinged=false;
+   // at lift-off and continue individual integration.
+   if(a.y+gravity<0)hinged=false;
   }else{
    velocity=(velocity+g*dt)*damp;
    center+=velocity*dt;
@@ -110,7 +110,7 @@ struct Simulation {
  int n,tick,moving,grid[BUCKETS+MAX_N],pieceCount;
  Masonry structure;
  Piece pieces[MAX_N+1];
- int owner[MAX_N],size[MAX_N],largest,linksLost;
+ int owner[MAX_N],largest,linksLost;
  bool grounded[MAX_N],awake;
  MassFrame previous;
  bool fired[MAX_SHOTS],busy,trial,recheck;
@@ -119,7 +119,7 @@ struct Simulation {
  double startTime,elapsed,estimate;int endTick;
  const char* error;
  MassFrame heaviest()const{
-  if(largest<0)return {};
+  if(largest<0){MassFrame m={};m.total=structure.count;m.failed=structure.broken;return m;}
   MassProperties measured={};float angle=0,peak=0;int guided=0;
   for(int i=0;i<n;++i)if(owner[i]==largest){
    measured.add(pos(body[i]),scene.kg[i]);if(body[i].part)guided=body[i].part;
@@ -140,7 +140,7 @@ struct Simulation {
   moving=0;
   for(int i=0;i<n;i++)if(!structure.seen[i]){
    int feet=0,count=structure.collect(i,body,feet);
-   size[i]=count;grounded[i]=feet>0;
+   grounded[i]=feet>0;
    double kg=0;
    for(int k=0;k<count;k++){
     int j=structure.queue[k];owner[j]=i;kg+=scene.kg[j];
@@ -202,7 +202,7 @@ struct Simulation {
  void overturn(const int* ids,int count,const Balance& b){
   if(pieceCount>=n||count<2)return;
   int id=++pieceCount;
-  Piece& piece=pieces[id];piece={};piece.active=piece.toppling=piece.hinged=true;
+  Piece& piece=pieces[id];piece={};piece.active=piece.hinged=true;
   piece.massKg=b.mass.kg;piece.center=piece.home=b.mass.center();
   piece.pivot=b.pivot;piece.axis=b.axis;
   double spin=0;
@@ -379,7 +379,7 @@ struct Simulation {
  // Split positional correction for crowded contacts. Reuse separating
  // planes within each sweep (orientations are fixed), refreshing candidates
  // after displacements. The device pass already handled restitution.
- struct Plane {int a,b;V normal;float extent,share;};
+ struct Plane {int a,b;V normal;float extent,share,shift;};
  Plane contacts[16*MAX_N];
  void projectContacts(){
   for(int sweep=0;sweep<6;sweep++){
@@ -396,7 +396,7 @@ struct Simulation {
       worst=maxv(worst,depth);
       float share=a.pinned?0:b.pinned?1:b.kg/(a.kg+b.kg);
       V v=vector3(normal);
-      if(count<16*MAX_N)contacts[count++]={i,j,v,dot(v,d)+depth,share};
+      if(count<16*MAX_N)contacts[count++]={i,j,v,dot(v,d)+depth,share,0};
      }
     }
    }
@@ -404,17 +404,20 @@ struct Simulation {
    for(int pass=0;pass<32;pass++){
     float residual=0;
     for(int k=0;k<count;k++){
-     const Plane& c=contacts[k];auto& a=body[c.a];auto& b=body[c.b];
+     Plane& c=contacts[k];auto& a=body[c.a];auto& b=body[c.b];
      float depth=c.extent-dot(c.normal,pos(a)-pos(b));
-     if(depth<.00001f)continue;
-     residual=maxv(residual,depth);
-     V move=c.normal*depth;
+     if(depth<=0&&c.shift==0)continue;
+     // Project the accumulated separation onto the unilateral constraint.
+     // Revisit previous displacements so an isolated pair never overshoots.
+     float delta=maxv(-c.shift,depth*(pass<28?1.5f:1.f));
+     c.shift+=delta;residual=maxv(residual,ab(delta));
+     V move=c.normal*delta;
      a.x+=move.x*c.share;a.y+=move.y*c.share;a.z+=move.z*c.share;
      b.x-=move.x*(1-c.share);b.y-=move.y*(1-c.share);b.z-=move.z*(1-c.share);
     }
     for(int i=0;i<n;i++)if(!body[i].pinned)
      body[i].y=maxv(body[i].y,extent3(body[i].axis,ax(0,1,0))+.004f);
-    if(residual<.0001f)break;
+    if(residual<.00005f)break;
    }
   }
   for(int i=0;i<n;i++)now[i].p=pos(body[i]);

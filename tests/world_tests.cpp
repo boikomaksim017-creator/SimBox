@@ -126,7 +126,7 @@ static void traceSide(float x,float y,float power,float radius){
   float jump=len(recorded-p-v*(1.f/60));
   if(world.tick>60){
    swing=maxv(swing,len(recorded-bridge.home[roof]));
-   if(level!=next)changes++;
+   if(next>level)changes++;
   }
   if(world.tick==61||world.tick==86||world.tick==87||world.tick==108)
    printf("Recoil frame %d: broken %d->%d, deflection %.5f m, step %.5f m, speed %.4f m/s\n",
