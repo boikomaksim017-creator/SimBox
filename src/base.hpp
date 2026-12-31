@@ -1,0 +1,163 @@
+#pragma once
+// SimBox 0.1. No platform headers are required by the solver.
+using u32=unsigned int; using u64=unsigned long long; using byte=unsigned char;
+#ifdef _WIN32
+#ifndef SIMBOX_CROSS
+#include <cstdio>
+#include <cstdlib>
+#include <cmath>
+#include <cstring>
+#endif
+using usize=unsigned long long;
+extern "C" {
+#ifdef SIMBOX_CROSS
+void* malloc(usize); void free(void*); void* memset(void*,int,usize);
+void* memcpy(void*,const void*,usize); int _snprintf(char*,usize,const char*,...);
+double sqrt(double); double cos(double); double sin(double); double acos(double);
+double pow(double,double); double exp(double); double floor(double);
+#endif
+void* LoadLibraryA(const char*); void* GetProcAddress(void*,const char*);
+void* CreateThread(void*,usize,u32(*)(void*),void*,u32,u32*);
+void* CreateEventA(void*,int,int,const char*); int SetEvent(void*);
+u32 WaitForSingleObject(void*,u32); int CloseHandle(void*);
+int QueryPerformanceCounter(long long*); int QueryPerformanceFrequency(long long*);
+void GetSystemInfo(void*); void Sleep(u32);
+u32 GetTempPathA(u32,char*); u32 GetTempFileNameA(const char*,const char*,u32,char*);
+void* CreateFileA(const char*,u32,u32,void*,u32,u32,void*); int DeleteFileA(const char*);
+int WriteFile(void*,const void*,u32,u32*,void*); int ReadFile(void*,void*,u32,u32*,void*);
+int SetFilePointerEx(void*,long long,long long*,u32);
+}
+inline double seconds(){long long a,b;QueryPerformanceFrequency(&b);QueryPerformanceCounter(&a);return double(a)/double(b);}
+inline void* lib(const char* n){return LoadLibraryA(n);}
+inline void* sym(void*l,const char*n){return GetProcAddress(l,n);}
+inline int cpus(){u32 info[20]={};GetSystemInfo(info);return info[8];}
+struct Signal {
+ void* h;
+ void init(){h=CreateEventA(nullptr,0,0,nullptr);}
+ void wait(){WaitForSingleObject(h,0xffffffff);}
+ void send(){SetEvent(h);}
+ void close(){CloseHandle(h);}
+};
+struct Temp {
+ void* f;
+ bool open(){
+  char path[270],name[270];u32 n=GetTempPathA(260,path);
+  if(!n||n>245||!GetTempFileNameA(path,"sbx",0,name))return false;
+  f=CreateFileA(name,0xc0000000,0,nullptr,2,0x04000100,nullptr);
+  if(f==(void*)-1){DeleteFileA(name);f=nullptr;return false;}return true;
+ }
+ bool put(const void*p,u32 n){u32 count;return WriteFile(f,p,n,&count,nullptr)&&n==count;}
+ bool get(u64 pos,void*p,u32 n){u32 count;return SetFilePointerEx(f,pos,nullptr,0)&&ReadFile(f,p,n,&count,nullptr)&&count==n;}
+ void close(){if(f)CloseHandle(f);f=nullptr;}
+};
+#else
+#include <cstdio>
+#include <cstdlib>
+#include <cmath>
+#include <cstring>
+#include <unistd.h>
+#include <time.h>
+#include <dlfcn.h>
+#include <pthread.h>
+#include <semaphore.h>
+#include <errno.h>
+using usize=unsigned long;
+inline double seconds(){timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return t.tv_sec+1e-9*t.tv_nsec;}
+inline void* lib(const char*n){return dlopen(n,RTLD_NOW|RTLD_LOCAL);}
+inline void* sym(void*l,const char*n){return dlsym(l,n);}
+inline int cpus(){return int(sysconf(_SC_NPROCESSORS_ONLN));}
+struct Signal {
+ sem_t sem;
+ void init(){sem_init(&sem,0,0);}
+ void wait(){while(sem_wait(&sem)&&errno==EINTR){}}
+ void send(){sem_post(&sem);}
+ void close(){sem_destroy(&sem);}
+};
+struct Temp {
+ FILE* f;
+ bool open(){f=tmpfile();if(!f){char path[]=".simboxXXXXXX";int fd=mkstemp(path);if(fd<0)return false;unlink(path);f=fdopen(fd,"w+b");if(!f)::close(fd);}return f;}
+ bool put(const void*p,u32 n){return fwrite(p,1,n,f)==n;}
+ bool get(u64 pos,void*p,u32 n){return !fseeko(f,pos,SEEK_SET)&&fread(p,1,n,f)==n;}
+ void close(){if(f)fclose(f);f=nullptr;}
+};
+#endif
+template<usize N,class... Args> inline void formatText(char (&buffer)[N], const char* pattern,Args... args){
+#ifdef SIMBOX_CROSS
+ _snprintf(buffer,N-1,pattern,args...);
+#else
+ std::snprintf(buffer,N,pattern,args...);
+#endif
+ buffer[N-1]=0;
+}
+template<class T> inline T minv(T a,T b){return a<b?a:b;}
+template<class T> inline T maxv(T a,T b){return a>b?a:b;}
+template<class T> inline T clamp(T x,T a,T b){return minv(maxv(x,a),b);}
+inline float ab(float a){return a<0?-a:a;}
+inline int fl(float a){return int(a)-(a<int(a));}
+inline float root(float x){return float(sqrt(x));}
+inline u32 hash32(u32 s){s^=s>>16;s*=0x7feb352d;s^=s>>15;s*=0x846ca68b;return s^(s>>16);}
+inline float rnd(u32 n){return float(hash32(n)&65535)/65535.f;}
+struct V {
+ float x,y,z;
+ V operator+(V a)const{return {x+a.x,y+a.y,z+a.z};}
+ V operator-(V a)const{return {x-a.x,y-a.y,z-a.z};}
+ V operator*(float f)const{return {x*f,y*f,z*f};}
+ V& operator+=(V a){return *this=*this+a;}
+};
+inline float dot(V a,V b){return a.x*b.x+a.y*b.y+a.z*b.z;}
+inline V cross(V a,V b){return {a.y*b.z-a.z*b.y,a.z*b.x-a.x*b.z,a.x*b.y-a.y*b.x};}
+inline float len(V v){return root(dot(v,v));}
+inline V unit(V v){return v*(1.f/maxv(0.000001f,len(v)));}
+struct Q{float x,y,z,w;};
+inline Q normalized(Q q){
+ float s=1/root(maxv(1.e-16f,q.x*q.x+q.y*q.y+q.z*q.z+q.w*q.w));
+ return {q.x*s,q.y*s,q.z*s,q.w*s};
+}
+inline Q slerp(Q a,Q b,float f){
+ float d=a.x*b.x+a.y*b.y+a.z*b.z+a.w*b.w; float sign=d<0?-1.f:1.f;
+ d=ab(d); float l=1-f,r=f;
+ if(d<.9995f){float angle=float(acos(d)),inv=1/root(1-d*d);l=float(sin(l*angle))*inv;r=float(sin(r*angle))*inv;}
+ r*=sign;return normalized({a.x*l+b.x*r,a.y*l+b.y*r,a.z*l+b.z*r,a.w*l+b.w*r});
+}
+inline V rotate(Q q,V v){V u={q.x,q.y,q.z};return v+cross(u,cross(u,v)+v*q.w)*2;}
+struct Pose{V p;Q q;};
+static_assert(sizeof(Pose)==28);
+inline Pose blend(Pose a,Pose b,float t){if(t<=0)return a;if(t>=1)return b;return {a.p+(b.p-a.p)*t,slerp(a.q,b.q,t)};}
+constexpr int MAX_N=2520, MAX_SHOTS=12, MAX_THREADS=32;
+constexpr float pitch=.60f;
+struct Options{
+ int duration,hz,rate,sub,iterations,threads,device,ramMB;
+ float gravity,drag,friction,restitution,strength;
+ bool disk,video;int videoMB;
+ void defaults(){*this={10,60,60,1,2,1,0,256,9.81f,.12f,.58f,.24f,1.f,false,false,256};}
+ int frames()const{return duration*rate+1;}
+ int steps()const{return duration*hz*sub;}
+ u64 bytes(int n)const{return u64(n)*frames()*sizeof(Pose);}
+};
+struct Event {V p,dir;float power,radius,delay,mass,speed;int projectile;};
+struct Scene {
+ int preset,n,count; V home[MAX_N];Event events[MAX_SHOTS];
+ void add(float x,float y,float z){home[n++]={x*pitch,(y+.5f)*pitch,z*pitch};}
+ void make(int type){
+  n=count=0;preset=type;
+  if(type==0){
+   for(int x=0;x<25;++x)for(int y=0;y<10;++y)for(int z=0;z<2;++z)add(x-12,y,z-.5f);
+  }else if(type==1){
+   for(int y=0;y<30;++y)for(int x=0;x<9;++x)for(int z=0;z<9;++z)
+    if(x==0||x==8||z==0||z==8||(x==1||x==7)||((x==2||x==6)&&(z==1||z==7)))add(x-4,y,z-4);
+  }else{
+   // Five blocks deep. Three openings with stepped arch crowns; 500 blocks in elevation.
+   for(int x=0;x<50;++x){
+    int start=0;
+    for(int k=0;k<3;++k){int d=x-(5+14*k);
+     if(d>=0&&d<12){int e=minv(d,11-d);start=(e==0?6:e==1?9:e==2?10:11)+(k==1&&e==5);}
+    }
+    for(int y=start;y<17;++y)for(int z=0;z<5;++z)add(x-24.5f,y,z-2);
+   }
+  }
+ }
+ void demo(){
+  V target=preset==0?V{0,3,.6f}:preset==1?V{0,5,2.7f}:V{0,9.3f,1.5f};
+  events[0]={target,{},23,5.1f,.65f,0,0,0};count=1;
+ }
+};

@@ -1,0 +1,402 @@
+#pragma once
+#include "graphics.hpp"
+constexpr u32 orange=0xff812d,muted=0xb3bfcd,white=0xf5f7fb,panel=0xf7161c24,
+ border=0x343e4a,well=0x27313d,inactive=0x7d8b9b;
+static const char* sceneName(int i){return i==0?"Стена":i==1?"Башня":"Арочный мост";}
+static const char* backend(int i){return i==1?"OpenCL":i==2?"CUDA":"CPU";}
+struct Input {
+ float x,y,dx,dy,wheel;bool click,hold,right,key[256],press[256];
+ void set(int c,bool down){if(c>0&&c<256){if(down&&!key[c])press[c]=true;key[c]=down;}}
+ void reset(){click=false;dx=dy=wheel=0;memset(press,0,sizeof(press));}
+ void blur(){memset(this,0,sizeof(Input));}
+} input;
+static bool hover(float x,float y,float w,float h){return input.x>=x&&input.x<x+w&&input.y>=y&&input.y<y+h;}
+static bool clicked(float x,float y,float w,float h){return input.click&&hover(x,y,w,h);}
+static bool btn(float x,float y,float w,float h,const char* t,int style=0,float size=15){
+ bool hot=hover(x,y,w,h);
+ u32 bg=style==2?(hot?0xffa45a:orange):style==1?(hot?0x5c3a23:0x493122):hot?0x3c4958:well;
+ box(x,y,w,h,bg);label(x+w/2,y+h/2,t,size,style==2?0x151b21:style==1?orange:white,1);
+ return hot&&input.click;
+}
+static void cube(float x,float y,float a,u32 c){
+ Point p[]={{x,y-a},{x+.89f*a,y-.51f*a},{x+.89f*a,y+.51f*a},{x,y+a},{x-.89f*a,y+.51f*a},{x-.89f*a,y-.51f*a}};
+ for(int j=0;j<6;j++){Point t=p[(j+1)%6];line(p[j].x,p[j].y,t.x,t.y,2.4f,c);
+  if(j%2)line(p[j].x,p[j].y,x,y,2.2f,c);}
+}
+static void thumb(float x,float y,int k){
+ box(x,y,66,50,0x10161e);
+ int cols=k==0?8:k==1?5:12,rows=k==0?5:k==1?8:6;
+ float s=k==2?4.f:5.f;
+ for(int i=cols-1;i>=0;i--)for(int j=0;j<rows;j++){
+  if(k==2&&(i%4==1||i%4==2)&&j<3)continue;
+  float l=x+32+(i-cols*.5f)*s-3,t=y+24+(rows*.5f-1-j)*s+(cols*.5f-i)*.56f;
+  u32 c=(i+j)%3==0?0xc1ac96:0xd9c8b3;
+  rect(l,t,s-.4f,s-.38f,c);
+  if(j==rows-1){
+   tri({l,t},{l+s,t},{l+7,t-4},0xf4e8d1);tri({l+s,t},{l+7,t-4},{l+s+7,t-4},0xf4e8d1);
+  }
+  if(i==cols-1||k==2&&(i%4==0&&j<3)){
+   tri({l+s,t},{l+s+7,t-4},{l+s,t+s},0x887968);
+   tri({l+s+7,t-4},{l+s+7,t+s-4},{l+s,t+s},0x887968);
+  }
+ }
+}
+static int pick(Pose* ps,int n,V p,V dir){
+ float best=150;int found=-1;
+ for(int i=0;i<n;++i){
+  Q q=ps[i].q;q.w=-q.w;V a=rotate(q,p-ps[i].p),d=rotate(q,dir);
+  float near=0,far=best;
+  for(int j=0;j<3;j++){
+   float b=j==0?a.x:j==1?a.y:a.z,v=j==0?d.x:j==1?d.y:d.z;
+   if(ab(v)<1e-7f){if(ab(b)>.3f)far=-1;continue;}
+   float l=(-.3f-b)/v,r=(.3f-b)/v;near=maxv(near,minv(l,r));far=minv(far,maxv(l,r));
+  }
+  if(near<=far&&near<best){best=near;found=i;}
+ }return found;
+}
+enum Mode{EDIT,BAKE,PLAYBACK};
+struct Application {
+ Renderer renderer;Simulation sim;Scene scene;Options options;Pose poses[MAX_N];
+ Camera cam;Mode mode;int tool,selected,eventIndex,tab,speedIndex,dragItem,item,threads;
+ bool playing,scrub,hidden,quit,measure,started,modified;double t,clock,noticeUntil;
+ const char* notice;float dragX,startValue;Event brush;
+ float mouseX,mouseY;int widthPx,heightPx;
+ void notify(const char* msg){notice=msg;noticeUntil=clock+4;}
+ void edit(){
+  sim.stop();mode=EDIT;t=0;playing=scrub=hidden=false;selected=-1;dragItem=0;
+  for(int i=0;i<scene.n;i++)poses[i]={scene.home[i],{0,0,0,1}};
+ }
+ void load(int k){
+  scene.make(k);scene.demo();eventIndex=0;brush=scene.events[0];brush.mass=18;brush.speed=100;
+  sim.estimate=0;tool=0;tab=0;cam.frame(k);edit();
+ }
+ bool init(){
+  options.defaults();sim.detect();threads=clamp(cpus(),1,MAX_THREADS);load(2);speedIndex=4;
+  return renderer.init();
+ }
+ float speed(){return speedIndex==0?.01f:speedIndex==1?.05f:speedIndex==2?.25f:speedIndex==3?.5f:speedIndex==4?1.f:2.f;}
+ void play(){if(t>=options.duration)t=0;playing=!playing;}
+ void stepFrame(int dir){
+  int i=int(floor(t*options.rate+.5));t=clamp(i+dir,0,options.frames()-1)/double(options.rate);playing=false;
+ }
+ void start(bool trial){
+  if(mode!=EDIT)return;
+  hidden=false;notice=nullptr;measure=trial;mode=BAKE;started=false;dragItem=0;
+ }
+ void work(){
+  if(!started){
+   if(!sim.begin(scene,options,measure)){edit();notify(sim.error);return;}
+   started=true;return;
+  }
+  double end=seconds()+.012;
+  while(sim.busy&&seconds()<end)if(!sim.step()){edit();notify(sim.error);return;}
+  if(!sim.busy){
+   if(measure){mode=EDIT;notify("Проба завершена. Оценка указана внизу");}
+   else{mode=PLAYBACK;playing=true;speedIndex=4;t=0;selected=-1;sim.cache.sample(0,options.rate,poses);}
+  }
+ }
+ void number(float x,float y,float w,const char* name,float& v,float lo,float hi,float d,const char* fmt){
+  int id=++item;float r=x+w-126;char buf[64];formatText(buf,fmt,double(v));
+  label(x,y+15,name,14,muted);box(r,y,126,30,0x0f151c);
+  bool minus=btn(r+2,y+2,26,26,"-",0,18),plus=btn(r+98,y+2,26,26,"+",0,17);
+  bool hot=hover(r+28,y,70,30);label(r+63,y+15,buf,14,hot||id==dragItem?orange:white,1);
+  float old=v;
+  if(minus||plus||hover(r,y,126,30))v+=d*(plus-minus+input.wheel)*(input.key[16]?10:1);
+  if(input.click&&hot){dragItem=id;dragX=input.x;startValue=v;}
+  if(id==dragItem&&input.hold)v=startValue+d*int((input.x-dragX)*.3f)*(input.key[16]?10:1);
+  v=clamp(v,lo,hi);if(old!=v)modified=true;
+ }
+ void integer(float x,float y,float w,const char* name,int& v,int lo,int hi,int d=1){
+  float f=float(v);number(x,y,w,name,f,float(lo),float(hi),float(d),"%.0f");v=int(f+.5f);
+ }
+ void header(){
+  rect(0,0,W,58,0x11171e);rect(0,57,W,1,border);
+  cube(32,29,16,orange);label(61,28,"SimBox",26);rect(175,15,1,29,border);
+  label(196,29,sceneName(scene.preset),16);
+  float x=W*.5f-135;
+  for(int i=0;i<3;i++){
+   label(x,29,i==0?"EDIT":i==1?"BAKE":"PLAYBACK",16,(int)mode==i?orange:muted);
+   float s=i==2?92:46;
+   if((int)mode==i)rect(x,54,s,3,orange);
+   if(i<2){line(x+62,24,x+67,29,2,inactive);line(x+67,29,x+62,34,2,inactive);}x+=91;
+  }
+  if(mode==PLAYBACK){if(btn(W-186,11,166,35,"В редактор    Esc"))edit();}
+  else{label(W-108,29,"v0.1.1",13,muted,2);if(btn(W-94,12,74,34,"Tab",0,14))hidden=true;}
+ }
+ void sidebar(){
+  float x=17,y=76,w=213;
+  box(x,y,w,254,panel,9);label(x+15,y+22,"Сцены",18);
+  for(int i=0;i<3;i++){
+   float top=y+44+i*67;bool active=i==scene.preset;
+   box(x+9,top,w-18,61,active?orange:hover(x+9,top,w-18,61)?0x516275:well,6);
+   if(active)box(x+10.5f,top+1.5f,w-21,58,0x332a24,5);
+   thumb(x+15,top+5,i);label(x+89,top+20,i==2?"Мост":sceneName(i),15,active?orange:white);
+   label(x+89,top+42,i==0?"500 блоков":i==1?"1 500 блоков":"2 500 блоков",12.5f,muted);
+   if(!active&&clicked(x+9,top,w-18,61))load(i);
+  }
+  y=342;
+  box(x,y,w,170,panel,9);label(x+15,y+22,"Инструменты",17);
+  for(int i=0;i<3;i++){
+   const char* text=i==0?"1     Выбор":i==1?"2     Заряд C4":"3     Снаряд";
+   if(btn(x+10,y+44+i*40,w-20,34,text,i==tool,14)){tool=i;if(tool){tab=2;eventIndex=-1;}}
+  }
+  y=524;
+  box(x,y,w,112,panel,9);char msg[64];formatText(msg,"События     %d / %d",scene.count,MAX_SHOTS);
+  label(x+14,y+20,msg,14,muted);
+  if(btn(x+10,y+39,92,28,"Убрать",0,13)&&scene.count){eventIndex=--scene.count-1;modified=true;}
+  if(btn(x+110,y+39,93,28,"Очистить",0,13)){scene.count=0;eventIndex=-1;modified=true;}
+  if(btn(x+10,y+74,w-20,28,"Вернуть пример",0,13)){scene.demo();eventIndex=0;modified=true;}
+ }
+ void rightPanel(){
+  float x=W-345,y=76,w=328;box(x,y,w,532,panel,9);
+  label(x+16,y+24,"Настройки",19);
+  for(int i=0;i<3;++i)if(btn(x+12+i*102,y+48,99,33,i==0?"Физика":i==1?"Устройство":"События",tab==i,13.5f))tab=i;
+  x+=16;w-=32;y+=98;
+  if(tab==0){
+   integer(x,y,w,"Длительность, с",options.duration,1,60);y+=36;
+   integer(x,y,w,"Физика, Гц",options.hz,10,1000);y+=36;
+   integer(x,y,w,"Запись, Гц",options.rate,1,options.hz);y+=36;
+   integer(x,y,w,"Подшаги",options.sub,1,8);y+=36;
+   integer(x,y,w,"Итерации контактов",options.iterations,1,8);y+=44;
+   rect(x,y-5,w,1,border);
+   number(x,y,w,"Гравитация, м/с²",options.gravity,0,50,.1f,"%.2f");y+=36;
+   number(x,y,w,"Сопротивление",options.drag,0,3,.02f,"%.2f");y+=36;
+   number(x,y,w,"Трение",options.friction,0,1,.05f,"%.2f");y+=36;
+   number(x,y,w,"Отскок",options.restitution,0,1,.05f,"%.2f");y+=36;
+   number(x,y,w,"Прочность связей",options.strength,.1f,5,.1f,"%.1f");y+=46;
+   if(btn(x,y,w,30,"Вернуть значения физики",0,13)){
+    Options d=options;options.defaults();options.threads=d.threads;options.device=d.device;
+    options.ramMB=d.ramMB;options.disk=d.disk;options.video=d.video;options.videoMB=d.videoMB;modified=true;
+   }
+  }else if(tab==1){
+   auto& devices=sim.compute.devices;
+   label(x,y+5,"Вычислитель",14,muted);
+   if(btn(x,y+24,33,35,"<")||btn(x+w-33,y+24,33,35,">")){
+    int inc=input.x<x+40?-1:1;
+    options.device=(options.device+devices.n+inc)%devices.n;modified=true;
+    if(!options.device)options.video=false;
+    if(devices.n==1)notify("Доступен только CPU. Проверьте драйверы GPU");
+   }
+   Device d=devices.list[options.device];
+   char name[140];formatText(name,"%s   %d / %d",backend(d.kind),options.device+1,devices.n);
+   label(x+w/2,y+41,name,16,orange,1);
+   if(!options.device)formatText(name,"Логических процессоров   /   %d",cpus());
+   else formatText(name,"%.34s",d.name);
+   label(x+w/2,y+81,name,minv(14.f,14.f*w/maxv(1.f,width(name,14))),white,1);
+   if(options.device==0)integer(x,y+104,w,"Потоки CPU",options.threads,1,threads);
+   else label(x,y+120,"Контакты на GPU, связи на CPU",14,muted);
+   label(x,y+158,devices.n>1?"Переключайте устройства стрелками":"CUDA и OpenCL не обнаружены",13,muted);
+   rect(x,y+181,w,1,border);label(x,y+207,"Хранение записи",16);
+   if(btn(x,y+229,92,35,"RAM",!options.disk&&!options.video)){options.disk=false;options.video=false;modified=true;}
+   if(btn(x+101,y+229,94,35,"VRAM",options.video)){
+    if(!options.device)notify("Для VRAM выберите видеокарту");
+    else{options.disk=false;options.video=true;modified=true;}
+   }
+   if(btn(x+204,y+229,92,35,"Диск",options.disk)){options.disk=true;options.video=false;modified=true;}
+   if(options.disk){label(x,y+292,"Временный файл. После возврата",14,muted);label(x,y+312,"в редактор запись удалится.",14,muted);}
+   else integer(x,y+281,w,"Лимит кэша, МиБ",options.video?options.videoMB:options.ramMB,16,4096,16);
+   label(x,y+345,"Проба запустит до 45 подшагов",13,muted);label(x,y+365,"без задержки. Оценка примерная.",13,muted);
+   if(btn(x,y+382,w,34,"Оценить время расчёта",0,14))start(true);
+  }else{
+   if(eventIndex>=scene.count)eventIndex=scene.count-1;
+   char b[80];
+   if(btn(x,y,34,31,"<")&&scene.count)eventIndex=(eventIndex<0?scene.count-1:eventIndex-1);
+   if(btn(x+w-34,y,34,31,">"))eventIndex=eventIndex+1>=scene.count?-1:eventIndex+1;
+   if(eventIndex>=0)formatText(b,"Событие %d из %d",eventIndex+1,scene.count);else formatText(b,"Новый шаблон");
+   label(x+w/2,y+15,b,15,white,1);y+=52;
+   Event& e=eventIndex>=0?scene.events[eventIndex]:brush;
+   if(eventIndex<0)e.projectile=tool==2;
+   label(x,y+10,e.projectile?"Снаряд":"Заряд C4",17,orange);y+=41;
+   if(e.projectile){
+    number(x,y,w,"Масса, кг",e.mass,1,100,1,"%.0f");y+=42;
+    number(x,y,w,"Скорость, м/с",e.speed,5,300,5,"%.0f");y+=42;
+   }else{
+    number(x,y,w,"Импульс",e.power,1,80,1,"%.0f");y+=42;
+    number(x,y,w,"Радиус, м",e.radius,.5f,12,.1f,"%.1f");y+=42;
+   }
+   number(x,y,w,"Задержка, с",e.delay,0,5,.05f,"%.2f");y+=56;
+   if(eventIndex>=0){
+    if(btn(x,y,w,34,"Удалить событие",0,14)){
+     for(int k=eventIndex+1;k<scene.count;k++)scene.events[k-1]=scene.events[k];
+     scene.count--;eventIndex=scene.count-1;modified=true;
+    }
+   }else label(x,y+15,"ЛКМ по сцене добавит событие",14,muted);
+   label(x,y+72,"Новый заряд или выстрел получает",13,muted);
+   label(x,y+93,"значения текущего инструмента.",13,muted);
+   if(btn(x,y+124,w,33,"Настроить новый инструмент",0,13)){eventIndex=-1;if(!tool)tool=1;}
+  }
+ }
+ void summary(){
+  float y=Ht-94;rect(0,y,W,94,0x141b23);rect(0,y,W,1,border);
+  char v[120];Device d=sim.compute.devices.list[options.device];
+  if(!options.device)formatText(v,"CPU    /    %d пот.",options.threads);else formatText(v,"%s + CPU",backend(d.kind));
+  label(25,y+25,"Устройство",13,muted);label(25,y+57,v,18,orange);
+  if(clicked(0,y,181,94))tab=1;
+  formatText(v,"%d",options.steps());label(200,y+25,"Подшагов",13,muted);label(200,y+57,v,18);
+  formatText(v,"%d",options.frames());label(344,y+25,"Снимков",13,muted);label(344,y+57,v,18);
+  u64 bytes=options.bytes(scene.n);
+  bool over=!options.disk&&bytes>u64(options.video?options.videoMB:options.ramMB)*1048576;
+  formatText(v,"%.2f МиБ",bytes/1048576.);label(482,y+25,options.disk?"Кэш на диске":options.video?"Кэш в VRAM":"Кэш в RAM",13,muted);
+  label(482,y+57,v,18,over?0xff786b:white);
+  if(clicked(462,y,169,94))tab=1;
+  label(660,y+25,"Оценка времени",13,muted);
+  if(sim.estimate>0){formatText(v,"~ %.2f с",sim.estimate);label(660,y+57,v,18);}
+  else if(btn(660,y+42,135,31,"Проба",0,15))start(true);
+  if(btn(W-310,y+18,288,56,over?"Изменить лимит":"Запечь     [ Пробел ]",2,18)){
+   if(over)tab=1;else start(false);
+  }
+ }
+ void markers(){
+  for(int k=0;k<scene.count;k++){
+   Event e=scene.events[k];Point p=cam.project(e.p, W,Ht);
+   if(e.projectile){
+    p=cam.project(e.p+e.dir*9,W,Ht);Point q=cam.project(e.p+e.dir*26,W,Ht);
+    line(p.x,p.y,q.x,q.y,2,orange);
+   }
+   if(p.x<0||p.y<0||p.x>W||p.y>Ht)continue;
+   circle(p.x,p.y,12,0x121820);circle(p.x,p.y,10,k==eventIndex?orange:white);
+   char b[80];formatText(b,"%d",k+1);label(p.x,p.y,b,12,0x121820,1);
+   if(k==eventIndex){
+    formatText(b,"%s    %.2f с",e.projectile?"Снаряд":"C4",double(e.delay));
+    line(p.x+8,p.y-8,p.x+27,p.y-35,1.8f,orange);box(p.x+26,p.y-49,114,28,0xee131a22);
+    label(p.x+83,p.y-35,b,13,white,1);
+   }
+  }
+ }
+ void inspector(){
+  float x=W-300,y=76;char s[128];
+  box(x,y,282,selected<0?162:269,panel,9);
+  label(x+17,y+25,"Запись",18);
+  formatText(s,"%d тел     /     %d Гц",scene.n,options.rate);label(x+17,y+61,s,15,muted);
+  formatText(s,"%.2f МиБ     /     %s",options.bytes(scene.n)/1048576.,options.disk?"Диск":options.video?"VRAM":"RAM");label(x+17,y+91,s,15,muted);
+  formatText(s,"%s   /   %.2f с",backend(sim.compute.devices.list[options.device].kind),sim.elapsed);
+  label(x+17,y+129,s,15,orange);
+  if(selected>=0){
+   rect(x+15,y+155,250,1,border);formatText(s,"Блок № %d",selected+1);label(x+17,y+182,s,16);
+   V p=poses[selected].p;formatText(s,"X  %.1f    Y  %.1f    Z  %.1f",double(p.x),double(p.y),double(p.z));label(x+17,y+213,s,14,muted);
+   int f=clamp(int(t*options.rate),0,options.frames()-2);
+   Pose* a=sim.cache.at(f);Pose* b=sim.cache.at(f+1);
+   if(a&&b){formatText(s,"Скорость    %.2f м/с",double(len(a[selected].p-b[selected].p)*options.rate));label(x+17,y+243,s,14,muted);}
+  }
+ }
+ void timeline(){
+  float y=Ht-134;rect(0,y,W,134,0x11171e);rect(0,y,W,1,0x3e4955);
+  char s[96];formatText(s,"%05.2f",t);label(26,y+35,s,28,orange);
+  formatText(s,"/   %d.00 с",options.duration);label(116,y+37,s,16,muted);
+  float x=W*.5f-136;
+  for(int i=0;i<5;i++){
+   float b=x+56*i;u32 c=hover(b,y+12,44,44)?orange:white;
+   if(i==2){circle(b+22,y+34,22,orange);
+    if(playing){rect(b+14,y+25,5,18,0x11171e);rect(b+24,y+25,5,18,0x11171e);}
+    else tri({b+16,y+24},{b+16,y+44},{b+32,y+34},0x11171e);
+   }else{
+    float z=b+22,dir=i<2?-1.f:1.f;
+    tri({z+dir*6,y+34},{z-dir*5,y+26},{z-dir*5,y+42},c);
+    rect(z+dir*((i==0||i==4)?9.f:-10.f),y+25,2.4f,18,c);
+   }
+   if(clicked(b,y+12,44,44)){if(i==2)play();else if(i==1||i==3)stepFrame(i-2);else{t=i?options.duration:0;playing=false;}}
+  }
+  for(int i=0;i<6;i++){
+   const char* text=i==0?"0.01×":i==1?"0.05×":i==2?"0.25×":i==3?"0.5×":i==4?"1×":"2×";
+   if(btn(W-368+i*58,y+18,53,32,text,i==speedIndex,13))speedIndex=i;
+  }
+  float left=30,w=W-60;
+  if(clicked(16,y+64,W-32,68)){scrub=true;playing=false;}
+  if(scrub)t=clamp((input.x-left)/w,0.f,1.f)*options.duration;
+  if(!input.hold)scrub=false;
+  int seg=options.duration<=12?options.duration:10;
+  for(int i=0;i<=seg*10;i++){
+   float u=left+w*i/(seg*10);int h=i%10==0?13:i%5==0?9:5;
+   rect(u,y+103-h,1,h,inactive);
+   if(!(i%10)){formatText(s,options.duration%seg?"%.1f":"%.0f",double(options.duration)*i/(10*seg));label(u,y+76,s,13,muted,1);}
+  }
+  rect(left,y+108,w,6,border);float z=left+float(t/options.duration)*w;rect(left,y+108,z-left,6,orange);
+  tri({z-7,y+85},{z+7,y+85},{z,y+93},orange);rect(z-1,y+87,2,32,orange);
+ }
+ void overlay(){
+  rect(0,0,W,Ht,0x8109121b);float x=W*.5f-255,y=Ht*.5f-122;box(x,y,510,244,0x151d27,10);
+  label(x+25,y+35,measure?"Пробный расчёт":"Запекание симуляции",21);
+  char msg[100];float f=started?float(sim.tick)/sim.endTick:0;
+  formatText(msg,"%d%%",int(f*100));label(x+485,y+35,msg,21,orange,2);
+  box(x+25,y+78,460,8,border);if(f>0)box(x+25,y+78,f*460,8,orange);
+  formatText(msg,"Шаг    %d / %d",started?sim.tick:0,measure?minv(45,options.steps()):options.steps());
+  label(x+25,y+115,msg,15);formatText(msg,"%.2f с",started?sim.elapsed:0.);label(x+485,y+115,msg,15,muted,2);
+  formatText(msg,"В движении    %d    /    %s",started?sim.moving:0,backend(sim.compute.devices.list[options.device].kind));
+  label(x+25,y+150,msg,15,muted);
+  if(btn(x+25,y+183,460,40,"Отменить     Esc"))edit();
+ }
+ void pointer(){
+  if(!input.click||mode==BAKE||dragItem)return;
+  if(!hidden&&(input.y<58||input.y>Ht-(mode==EDIT?94:134)))return;
+  if(!hidden&&mode==EDIT&&((input.x<236&&input.y<645)||(input.x>=W-354&&input.y<620)))return;
+  if(!hidden&&mode==PLAYBACK&&input.x>W-310&&input.y<(selected<0?245:352))return;
+  V dir=cam.ray(input.x,input.y,W,Ht);
+  int index=pick(poses,scene.n,cam.p,dir);
+  if(mode==PLAYBACK||tool==0){selected=index;return;}
+  if(index<0&&tool==1){notify("Выберите поверхность блока");return;}
+  if(scene.count>=MAX_SHOTS){notify("Уже установлено 12 событий");return;}
+  Event e=brush;e.projectile=tool==2;e.dir=dir;e.p=cam.p;
+  if(eventIndex>=0&&scene.events[eventIndex].projectile==e.projectile){
+   Event old=scene.events[eventIndex];e.delay=old.delay;
+   if(e.projectile){e.mass=old.mass;e.speed=old.speed;}else{e.power=old.power;e.radius=old.radius;}
+  }
+  if(tool==1){
+   V a=scene.home[index]-cam.p;float entry=0;
+   for(int j=0;j<3;j++){float b=j==0?a.x:j==1?a.y:a.z,d=j==0?dir.x:j==1?dir.y:dir.z;
+    if(ab(d)>1e-6f)entry=maxv(entry,minv((b-.30f)/d,(b+.30f)/d));}
+   e.p=cam.p+dir*entry;
+  }
+  eventIndex=scene.count;scene.events[scene.count++]=e;tab=2;modified=true;
+ }
+ void frame(int winW,int winH,double dt){
+  widthPx=winW;heightPx=winH;clock+=dt;
+  S=minv(winW/1220.f,winH/760.f);S=minv(S,maxv(1.f,winH/900.f));
+  W=winW/S;Ht=winH/S;input.x=mouseX/S;input.y=mouseY/S;
+  item=0;modified=false;if(!input.hold)dragItem=0;
+  auto& p=input.press;auto& k=input.key;
+  if(p[27]&&mode!=EDIT)edit();
+  if(mode!=BAKE){
+   if(p[9])hidden=!hidden;
+   if(p['F'])cam.frame(scene.preset);
+   if(mode==EDIT){
+    for(int i=0;i<3;i++)if(p['1'+i]){tool=i;if(tool){tab=2;eventIndex=-1;}}
+    if(p[32])start(false);
+   }else{
+    if(p[32])play();if(p[37])stepFrame(-1);if(p[39])stepFrame(1);
+    if(playing){t+=dt*speed();if(t>=options.duration){t=options.duration;playing=false;}}
+   }
+   if(input.right){
+    cam.yaw+=input.dx*.004f;cam.tilt=clamp(cam.tilt-input.dy*.004f,-1.535f,1.535f);
+    cam.basis();
+   }
+   if(input.wheel&&(hidden||mode!=EDIT||input.x<W-345||input.y>610))
+    cam.speed=clamp(cam.speed*float(pow(1.19,input.wheel)),.3f,90.f);
+   cam.p+=(cam.d*float(k['W']-k['S'])+cam.r*float(k['D']-k['A'])+V{0,float(k['E']-k['Q']),0})*
+    (float(minv(dt,.09))*cam.speed*(k[16]?3.f:1.f));
+   cam.p.y=maxv(cam.p.y,.18f);
+  }
+  cam.xoff=mode==EDIT?-22.f/W:0;
+  cam.focal=scene.preset==1?1.f:mode==EDIT?clamp((W-620.f)/Ht*1.14f,.38f,1.04f):clamp(W/Ht*.72f,.55f,1.16f);
+  if(!hidden&&mode!=BAKE){
+   header();
+   if(mode==EDIT){
+    markers();sidebar();rightPanel();summary();
+    if(selected>=0){
+     char msg[90];formatText(msg,"Блок № %d   /   Бетон   /   48 кг",selected+1);
+     box(W*.5f-184,79,268,34,panel);label(W*.5f-50,96,msg,14,white,1);}
+   }else if(mode==PLAYBACK){timeline();inspector();}
+   if(mode!=BAKE){
+    float y=Ht-(mode==EDIT?147:187);
+    const char* s="ПКМ    Обзор      WASD    Полёт      Q / E    Высота      F    К сцене      Tab    Панели";
+    float w=width(s,13)+36;box(W*.5f-w*.5f-42,y,w,34,0xd8141b23);label(W*.5f-42,y+17,s,13,white,1);
+   }
+  }
+  if(mode==BAKE){overlay();input.click=false;}
+  if(mode==PLAYBACK&&!sim.cache.sample(t,options.rate,poses)){edit();notify("Ошибка чтения кэша");}
+  pointer();
+  if(modified)sim.estimate=0;
+  if(notice&&clock<noticeUntil){float w=width(notice,15)+52;box((W-w)*.5f,120,w,43,panel);label(W*.5f,141,notice,15,orange,1);}
+  renderer.draw(cam,poses,scene,selected,winW,winH);renderer.overlay();input.reset();
+ }
+};
+static Application app;

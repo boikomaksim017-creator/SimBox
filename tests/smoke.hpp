@@ -1,0 +1,55 @@
+#pragma once
+static void shot(const char* name){
+ const int w=1440,h=840;static unsigned char pixels[w*h*3];glReadPixels(0,0,w,h,0x1907,0x1401,pixels);
+ char path[100];formatText(path,"%s.ppm",name);FILE* file=fopen(path,"wb");
+ if(!file){report("Cannot write screenshot");exit(1);}
+ fprintf(file,"P6\n%d %d\n255\n",w,h);
+ for(int i=h-1;i>=0;i--)fwrite(pixels+i*w*3,1,w*3,file);
+ fclose(file);
+}
+static int smokeTest(){
+ auto frame=[](){app.frame(1440,840,.016);if(glGetError()!=0){report("GL error");exit(2);} };
+ auto click=[&](int x,int y){app.mouseX=x;app.mouseY=y;input.click=true;frame();};
+ auto key=[&](int k){input.press[k]=true;frame();};
+ frame();shot("edit");click(1259,141);frame();shot("device");
+ if(app.tab!=1)return 3;
+ key(32);if(app.mode!=BAKE)return 4;app.work();frame();shot("bake");key(27);if(app.mode!=EDIT||app.sim.busy)return 5;
+ key(32);int budget=10000;
+ while(app.mode==BAKE&&--budget)app.work();
+ if(app.mode!=PLAYBACK)return 6;
+ key(32);if(app.playing)return 7;
+ click(168,804);frame();
+ int candidate=-1;
+ for(int i=0;i<app.scene.n;i++){
+  V p=app.poses[i].p;Point xy=app.cam.project(p,W,Ht);
+  if(p.y>8 && p.y<13.0f && len(p-app.scene.home[i])>1.3f && xy.x>505 && xy.x<905 && xy.y>108 && xy.y<430){
+   if(candidate==-1||p.z>app.poses[candidate].p.z)candidate=i;
+  }
+ }
+ if(candidate<0)return 21;
+ Point point=app.cam.project(app.poses[candidate].p,W,Ht);click(int(point.x),int(point.y));frame();
+ if(app.selected<0)return 22;
+ shot("replay");
+ if(app.t<.98||app.t>1.02)return 8;
+ double pause=app.t;input.key['D']=true;float old=app.cam.p.x;frame();input.key['D']=false;
+ if(app.t!=pause||old==app.cam.p.x)return 9;
+ key(37);if(app.t>=pause)return 10;
+ key(39);if(ab(float(app.t-pause))>.01f)return 11;
+ click(1411,804);if(app.t!=10)return 12;key(39);if(app.t!=10)return 13;
+ key(27);key('F');key('2');click(650,325);frame();shot("events");if(app.scene.count!=2)return 14;
+ key('3');click(670,420);if(app.scene.count!=3)return 15;
+ click(103,147);frame();shot("wall");if(app.scene.n!=500)return 16;
+ click(100,211);frame();shot("tower");if(app.scene.n!=1500)return 17;
+ key(9);if(!app.hidden)return 18;key(9);
+ click(1259,141);click(1380,417);if(!app.options.disk)return 23;
+ click(1392,292);if(app.threads>1&&app.options.threads!=2)return 24;
+ click(710,803);if(app.mode!=BAKE||!app.measure)return 25;
+ while(app.mode==BAKE)app.work();
+ if(app.mode!=EDIT||app.sim.estimate<=0)return 26;
+ click(1316,790);if(app.mode!=BAKE)return 27;
+ while(app.mode==BAKE)app.work();
+ if(app.mode!=PLAYBACK||app.sim.cache.ram)return 28;
+ key(27);if(app.sim.cache.file.f)return 29;
+ printf("Rendering, input, edit, cancel, playback, scrubbing, event tools: PASS\n");
+ return 0;
+}

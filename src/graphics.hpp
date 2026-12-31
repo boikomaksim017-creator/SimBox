@@ -1,0 +1,266 @@
+#pragma once
+#include "simulation.hpp"
+#include "glyphs.inc"
+void* glAddress(const char*);
+void report(const char*);
+#define FUNCTIONS(X) \
+ X(void,Clear,u32) X(void,ClearColor,float,float,float,float) X(void,Viewport,int,int,int,int) \
+ X(void,Enable,u32) X(void,Disable,u32) X(void,BlendFunc,u32,u32) X(u32,GetError) \
+ X(u32,CreateShader,u32) X(void,ShaderSource,u32,int,const char**,int*) X(void,CompileShader,u32) \
+ X(void,GetShaderiv,u32,u32,int*) X(void,GetShaderInfoLog,u32,int,int*,char*) \
+ X(u32,CreateProgram) X(void,AttachShader,u32,u32) X(void,LinkProgram,u32) X(void,UseProgram,u32) \
+ X(void,GetProgramiv,u32,u32,int*) X(void,GetProgramInfoLog,u32,int,int*,char*) X(void,DeleteShader,u32) \
+ X(int,GetUniformLocation,u32,const char*) X(void,Uniform4f,int,float,float,float,float) X(void,Uniform1i,int,int) \
+ X(void,GenVertexArrays,int,u32*) X(void,BindVertexArray,u32) X(void,GenBuffers,int,u32*) X(void,BindBuffer,u32,u32) \
+ X(void,BufferData,u32,usize,const void*,u32) X(void,EnableVertexAttribArray,u32) \
+ X(void,VertexAttribPointer,u32,int,u32,byte,int,usize) X(void,VertexAttribDivisor,u32,u32) \
+ X(void,DrawArraysInstanced,u32,int,int,int) X(void,DrawArrays,u32,int,int) \
+ X(void,GenTextures,int,u32*) X(void,BindTexture,u32,u32) X(void,TexParameteri,u32,u32,int) \
+ X(void,TexImage2D,u32,int,int,int,int,int,u32,u32,const void*) X(void,GenFramebuffers,int,u32*) \
+ X(void,BindFramebuffer,u32,u32) X(void,FramebufferTexture2D,u32,u32,u32,u32,int) \
+ X(void,ReadBuffer,u32) X(void,DrawBuffer,u32) X(u32,CheckFramebufferStatus,u32) \
+ X(void,ReadPixels,int,int,int,int,u32,u32,void*)
+#define DECL(ret,name,...) static ret(*gl##name)(__VA_ARGS__);
+FUNCTIONS(DECL)
+static u32 shader(u32 base,const char* s){
+ int ok;char log[2048]={};
+ u32 sh=glCreateShader(base);glShaderSource(sh,1,&s,nullptr);glCompileShader(sh);
+ glGetShaderiv(sh,0x8B81,&ok);
+ if(!ok){glGetShaderInfoLog(sh,2047,nullptr,log);
+  char detail[2200];
+  formatText(detail,"OpenGL %s shader:\n%s", base==0x8b31?"vertex":"fragment",log);
+  report(detail);glDeleteShader(sh);return 0;}return sh;
+}
+static u32 program(const char* vs,const char* fs){
+ u32 p=glCreateProgram(),v=shader(0x8b31,vs),f=shader(0x8b30,fs);if(!v||!f)return 0;
+ glAttachShader(p,v);glAttachShader(p,f);glLinkProgram(p);int ok=0;glGetProgramiv(p,0x8b82,&ok);
+ glDeleteShader(v);glDeleteShader(f);
+ if(!ok){char log[2048];glGetProgramInfoLog(p,2047,nullptr,log);report(log);return 0;}return p;
+}
+
+static const char vs3d[]=R"GL(#version 330 core
+layout(location=0) in vec3 position;
+layout(location=1) in vec4 rotation;
+layout(location=2) in vec4 stone;
+uniform vec4 eye,forward,rightAxis,upAxis;
+uniform int pass;
+out vec3 localPos,world,normal,lightpos;
+flat out vec4 meta;
+vec3 rot(vec3 p){return p+2.*cross(rotation.xyz,cross(rotation.xyz,p)+rotation.w*p);}
+void main(){
+ int face=gl_VertexID/6,k=gl_VertexID%6;
+ float x=(k==1||k==2||k==4)?1.:-1., y=(k==2||k>=4)?1.:-1.;
+ vec3 n=vec3(0);n[face/2]=(face%2==0?1.:-1.);
+ vec3 a=n.yzx,b=cross(n,a);
+ vec3 p=n+x*a+y*b;
+ meta=stone;
+ if(stone.w<0.){world=vec3(x*180.,0.,y*180.);normal=vec3(0.,1.,0.);}
+ else {world=position+rot(p*stone.x);normal=rot(n);}
+ localPos=p;
+ vec3 light=normalize(vec3(-.59,1.,.8));
+ vec3 lx=normalize(cross(light,vec3(0.,0.,1.))),ly=cross(lx,light);
+ vec3 w=world-vec3(0,5,0);
+ lightpos=vec3(dot(w,lx)/28.,dot(w,ly)/28.,-dot(w,light)/70.);
+ vec3 d=world-eye.xyz;
+ float z=dot(d,forward.xyz);
+ gl_Position=pass==1?vec4(lightpos,1.):vec4(dot(d,rightAxis.xyz)*rightAxis.w+eye.w*z,
+ dot(d,upAxis.xyz)*upAxis.w,1.0007532*z-.24009,z);
+}
+)GL";
+static const char fs3d[]=R"GL(#version 330 core
+in vec3 localPos,world,normal,lightpos;
+flat in vec4 meta;
+out vec4 color;
+uniform vec4 eye;
+uniform sampler2D shadows;
+float sbStoneHash(vec3 p){
+ p=fract(p*.1031);p+=dot(p,p.yzx+33.33);return fract((p.x+p.y)*p.z);
+}
+float shade(){
+ vec3 st=lightpos*.5+.5;
+ if(max(abs(lightpos.x),abs(lightpos.y))>.997)return 1.;
+ float s=0.;
+ for(int i=-1;i<=1;i++)for(int j=-1;j<=1;j++){
+  float d=texture(shadows,st.xy+vec2(i,j)/2048.).r;
+  s+=smoothstep(-.00020,.0002,d-st.z+.00070);
+ }
+ return s/9.;
+}
+void main(){
+ vec3 n=normalize(normal),c;
+ vec3 sun=normalize(vec3(-.59,1.,.8));
+ float lighting=shade()*min(1.,1.24*max(dot(n,sun),0.));
+ float distanceToEye=length(eye.xyz-world);
+ if(meta.w<0.){
+  vec2 uv=world.xz;
+  vec2 scale=max(fwidth(uv),vec2(.0001));
+  vec2 l=abs(fract(uv+.5)-.5)/scale;
+  vec2 h=abs(fract(uv*.2+.5)-.5)*5./scale;
+  float grid=1.-min(1.,min(l.x,l.y)), thick=1.-min(1.,min(h.x,h.y)*.65);
+  c=mix(vec3(.33,.405,.48),vec3(.69,.75,.799),lighting*1.25);
+  c+=vec3(.078*grid+.067*thick)*(1.-smoothstep(25.,65.,distanceToEye))*(1.-smoothstep(49.9,50.,max(abs(uv.x),abs(uv.y))));
+ }else{
+  vec3 p=abs(localPos);
+  float e=min(max(p.x,p.y),min(max(p.x,p.z),max(p.y,p.z)));
+  float edge=smoothstep(.87,.99,e);
+  float grain=(sbStoneHash(floor(world*135.))-.5)*.043+(sbStoneHash(floor(world*19.))-.5)*.023;
+  c=mix(vec3(.395,.407,.46),vec3(1.,.90,.765),lighting);
+  c+=vec3(.065,.065,.09)*n.y;
+  c=c*meta.y+grain*.78+.052*edge;
+  c*=mix(1.,.85,meta.w);
+  c+=.038*max(dot(n,vec3(-1.,0.,0.)),0.);
+  c*=1.-.27*smoothstep(.89,1.,e);
+  c*=mix(.72,1.,smoothstep(0.,.78,world.y));
+  if(meta.z>0.)c=mix(c,vec3(1.,.405,.035),.23+.77*smoothstep(.78,.93,e));
+ }
+ c=mix(c,vec3(.795,.884,.968),smoothstep(38.,80.,distanceToEye));
+ color=vec4(c,1.);
+}
+)GL";
+static const char vs2d[]=R"GL(#version 330 core
+layout(location=0) in vec2 xy;
+layout(location=1) in vec2 uv;
+layout(location=2) in vec4 tint;
+uniform vec4 size;
+out vec2 st;
+out vec4 col;
+void main(){
+ gl_Position=vec4(xy*vec2(2.,-2.)/size.xy+vec2(-1.,1.),0.,1.);
+ st=uv/1024.;col=tint;
+}
+)GL";
+static const char fs2d[]=R"GL(#version 330 core
+in vec2 st;
+in vec4 col;
+uniform sampler2D atlas;
+out vec4 color;
+void main(){color=vec4(col.rgb,col.a*texture(atlas,st).r);}
+)GL";
+
+struct Point{float x,y;};
+struct Camera {
+ V p,r,u,d;float yaw,tilt,speed,xoff,focal;
+ void frame(int id){
+  yaw=id==1?-.61f:.38f;tilt=id==1?-.22f:-.25f;speed=9;
+  basis();p=V{0,id==1?8.35f:id==2?5.10f:3.f,0}-d*(id==2?36.5f:id==1?31.f:19.f);
+ }
+ void basis(){
+  d=V{float(sin(yaw)*cos(tilt)),float(sin(tilt)),float(-cos(yaw)*cos(tilt))};
+  r=unit(cross(d,{0,1,0}));u=cross(r,d);
+ }
+ Point project(V v,float width,float height){
+  V a=v-p;float z=dot(a,d);if(z<.04f)return {-500,-500};
+  return {width*(.5f+.5f*xoff)+height*focal*dot(a,r)/z,height*.5f-height*focal*dot(a,u)/z};
+ }
+ V ray(float x,float y,float width,float height){
+  return unit(d+r*((x-width*(.5f+.5f*xoff))/(height*focal))+u*((height*.5f-y)/(height*focal)));
+ }
+};
+struct Instance {Pose pose;float half,shade,select,mode;};
+struct Vertex {float x,y,u,v;u32 rgb;};
+struct Glyph {int x,y,w,h,dx,dy;float advance;};
+static Glyph table[12000];static byte atlas[1024*1024];
+static Vertex triangles[140000];static int nv;
+static float W,Ht,S;
+inline void push(float x,float y,u32 c,float u=.5f,float v=.5f){
+ if(nv<140000)triangles[nv++]={x,y,u,v,((c&255)<<16)|(c&0xff00)|((c>>16)&255)|((c>>24)?(c&0xff000000):0xff000000)};
+}
+static void tri(Point a,Point b,Point d,u32 c){push(a.x,a.y,c);push(b.x,b.y,c);push(d.x,d.y,c);}
+static void rect(float x,float y,float w,float h,u32 c){
+ push(x,y,c);push(x+w,y,c);push(x+w,y+h,c);push(x,y,c);push(x+w,y+h,c);push(x,y+h,c);
+}
+static void line(float x,float y,float x2,float y2,float stroke,u32 c){
+ float dx=x2-x,dy=y2-y,f=.5f*stroke/maxv(.0001f,root(dx*dx+dy*dy));dx*=f;dy*=f;
+ Point a{x-dy,y+dx},b{x+dy,y-dx},d{x2+dy,y2-dx},e{x2-dy,y2+dx};tri(a,b,d,c);tri(a,d,e,c);
+}
+static void circle(float x,float y,float r,u32 c){
+ Point prev={x+r,y};
+ for(int i=1;i<=28;i++){float a=i*.22439948f;Point next={x+r*float(cos(a)),y+r*float(sin(a))};tri({x,y},prev,next,c);prev=next;}
+}
+static void box(float x,float y,float w,float h,u32 c,float r=5){
+ r=minv(r,minv(h,w)*.49f);
+ rect(x+r,y,w-2*r,h,c);rect(x,y+r,r,h-2*r,c);rect(x+w-r,y+r,r,h-2*r,c);
+ for(int j=0;j<4;j++){
+  float cx=j==0||j==3?x+w-r:x+r,cy=j<2?y+h-r:y+r;
+  Point prev={cx+r*float(cos(j*1.57079633)),cy+r*float(sin(j*1.57079633))};
+  for(int i=1;i<=6;i++){float a=(6*j+i)*.261799388f;Point pt={cx+r*float(cos(a)),cy+r*float(sin(a))};tri({cx,cy},prev,pt,c);prev=pt;}
+ }
+}
+static int readChar(const char*& p){
+ int a=byte(*p++);if(a<128)return a;int n=a<224?1:2;a&=n==1?31:15;
+ while(n--&&*p)a=(a<<6)+(byte(*p++)&63);return a<12000?a:63;
+}
+static float width(const char*s,float size){float x=0;while(*s)x+=table[readChar(s)].advance;return x*size/32;}
+static void label(float x,float cy,const char*s,float size=15,u32 color=0xf2f5fa,int align=0){
+ if(align)x-=width(s,size)*align*.5f;
+ float f=size/32;
+ while(*s){
+  auto g=table[readChar(s)];float l=x+f*g.dx,t=cy+size*.35f+g.dy*f,r=l+g.w*f,b=t+g.h*f;
+  float u=g.x,v=g.y,U=u+g.w,B=v+g.h;
+  push(l,t,color,u,v);push(r,t,color,U,v);push(r,b,color,U,B);
+  push(l,t,color,u,v);push(r,b,color,U,B);push(l,b,color,u,B);
+  x+=g.advance*f;
+ }
+}
+struct Renderer {
+ u32 sky,main,shadow,flat,vao,buffer,depth,fb,ui,vertices,font;
+ Instance all[MAX_N+2];
+ bool init(){
+#define LOAD(ret,name,...) if(!(gl##name=(decltype(gl##name))glAddress("gl"#name))){report("OpenGL 3.3 required: gl"#name);return false;}
+  FUNCTIONS(LOAD)
+#undef LOAD
+  main=program(vs3d,fs3d);shadow=program(vs3d,"#version 330 core\nvoid main(){}");flat=program(vs2d,fs2d);
+  sky=program(R"GL(#version 330 core
+out float y;
+void main(){
+ vec2 v=vec2(gl_VertexID==1?3.:-1.,gl_VertexID==2?3.:-1.);
+ y=v.y;gl_Position=vec4(v,0.,1.);
+})GL",R"GL(#version 330 core
+in float y;
+out vec4 color;
+void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42,1.12,y)),1.);}
+)GL");
+  if(!sky||!main||!shadow||!flat)return false;
+  glGenVertexArrays(1,&vao);glBindVertexArray(vao);glGenBuffers(1,&buffer);glBindBuffer(0x8892,buffer);
+  for(int i=0;i<3;i++){glEnableVertexAttribArray(i);glVertexAttribPointer(i,i?4:3,0x1406,0,sizeof(Instance),i==0?0:i==1?12:28);glVertexAttribDivisor(i,1);}
+  glGenTextures(1,&depth);glBindTexture(3553,depth);
+  glTexImage2D(3553,0,0x81a6,2048,2048,0,0x1902,0x1405,nullptr);
+  glTexParameteri(3553,0x2801,0x2600);glTexParameteri(3553,0x2800,0x2600);
+  glGenFramebuffers(1,&fb);glBindFramebuffer(0x8d40,fb);
+  glFramebufferTexture2D(0x8d40,0x8d00,3553,depth,0);glDrawBuffer(0);glReadBuffer(0);
+  if(glCheckFramebufferStatus(0x8d40)!=0x8cd5){report("Depth buffer unavailable");return false;}
+  glBindFramebuffer(0x8d40,0);
+  glGenVertexArrays(1,&ui);glBindVertexArray(ui);glGenBuffers(1,&vertices);glBindBuffer(0x8892,vertices);
+  for(int i=0;i<3;i++){glEnableVertexAttribArray(i);glVertexAttribPointer(i,i==2?4:2,i==2?0x1401:0x1406,i==2,sizeof(Vertex),i*8);}
+  atlas[0]=255;int index=0;
+  for(usize i=0;i<sizeof(glyphs);){
+   const byte* a=glyphs+i;int c=a[0]+256*a[1];
+   Glyph& g=table[c];g={2+48*(index%20),2+48*(index/20),a[2],a[3],a[4]-128,a[5]-128,a[6]*.25f};i+=7;
+   for(int y=0;y<g.h;y++)for(int x=0;x<g.w;x++)atlas[(g.y+y)*1024+g.x+x]=glyphs[i++];index++;
+  }
+  glGenTextures(1,&font);glBindTexture(3553,font);
+  glTexImage2D(3553,0,0x8229,1024,1024,0,0x1903,0x1401,atlas);
+  glTexParameteri(3553,0x2801,0x2601);glTexParameteri(3553,0x2800,0x2601);
+  return true;
+ }
+ void vec(u32 pr,const char* name,V v,float w){glUniform4f(glGetUniformLocation(pr,name),v.x,v.y,v.z,w);}
+ void draw(Camera& cam,Pose* pose,const Scene& scene,int selected,int w,int h){
+  int n=scene.n;
+  for(int i=0;i<n;i++)all[i]={pose[i],.296f,.94f+.12f*rnd(i*7547),selected==i?1.f:0.f,(scene.home[i].y>(n==2500?9.6f:n==1500?17.4f:5.4f)||scene.home[i].y<.56f)?1.f:0.f};
+  all[n]={{{},{0,0,0,1}},0,1,0,-1};
+  glBindVertexArray(vao);glBindBuffer(0x8892,buffer);glBufferData(0x8892,sizeof(Instance)*(n+1),all,0x88e0);
+  glEnable(0x0b71);glDisable(0x0be2);glBindFramebuffer(0x8d40,fb);glViewport(0,0,2048,2048);
+  glClear(0x100);glUseProgram(shadow);glUniform1i(glGetUniformLocation(shadow,"pass"),1);
+  glDrawArraysInstanced(4,0,36,n);
+  glBindFramebuffer(0x8d40,0);glViewport(0,0,w,h);
+  glClearColor(.675f,.801f,.924f,1);glClear(0x4100);glDisable(0xb71);glUseProgram(sky);glDrawArrays(4,0,3);glEnable(0xb71);glUseProgram(main);
+  glBindTexture(3553,depth);vec(main,"eye",cam.p,cam.xoff);vec(main,"forward",cam.d,0);
+  vec(main,"rightAxis",cam.r,2.f*cam.focal*h/w);vec(main,"upAxis",cam.u,2.f*cam.focal);
+  glDrawArraysInstanced(4,0,36,n+1);
+ }
+ void overlay(){
+  glDisable(0x0b71);glEnable(0x0be2);glBlendFunc(0x0302,0x0303);
+  glUseProgram(flat);vec(flat,"size",{W,Ht,0},0);glBindTexture(3553,font);glBindVertexArray(ui);
+  glBindBuffer(0x8892,vertices);glBufferData(0x8892,nv*sizeof(Vertex),triangles,0x88e0);glDrawArrays(4,0,nv);nv=0;
+ }
+};
