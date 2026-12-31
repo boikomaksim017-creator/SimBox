@@ -121,7 +121,7 @@ struct Application {
    if(i<2){line(x+62,24,x+67,29,2,inactive);line(x+67,29,x+62,34,2,inactive);}x+=91;
   }
   if(mode==PLAYBACK){if(btn(W-186,11,166,35,"В редактор    Esc"))edit();}
-  else{label(W-108,29,"v0.1.1",13,muted,2);if(btn(W-94,12,74,34,"Tab",0,14))hidden=true;}
+  else{label(W-108,29,"v0.1.2",13,muted,2);if(btn(W-94,12,74,34,"Tab",0,14))hidden=true;}
  }
  void sidebar(){
   float x=17,y=76,w=213;

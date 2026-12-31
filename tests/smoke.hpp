@@ -50,6 +50,15 @@ static int smokeTest(){
  while(app.mode==BAKE)app.work();
  if(app.mode!=PLAYBACK||app.sim.cache.ram)return 28;
  key(27);if(app.sim.cache.file.f)return 29;
+ app.options.defaults();app.options.duration=4;app.load(2);app.scene.count=0;
+ const float piers[]={-4.2f,4.2f,13.5f};
+ for(float x:piers)app.scene.events[app.scene.count++]={{x,1.5f,1.5f},{},36.f,4.7f,.25f,0,0,0};
+ key(32);while(app.mode==BAKE)app.work();
+ if(app.mode!=PLAYBACK)return 30;
+ app.playing=false;
+ app.t=.20;frame();shot("bridge-before");
+ app.t=.97;frame();shot("bridge-fall");
+ app.t=3.82;frame();shot("bridge-after");
  printf("Rendering, input, edit, cancel, playback, scrubbing, event tools: PASS\n");
  return 0;
 }

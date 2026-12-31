@@ -28,7 +28,19 @@ static float eastHeight(double seconds){
 static void run(Options opt){
  assert(world.begin(bridge,opt));while(world.busy)assert(world.step());
 }
+static void contacts(){
+ Particle a={},b={};
+ orient(a,{0,0,0,1});
+ orient(b,{0,0,.38268343f,.92387953f});
+ Axis normal;float depth;
+ // A rotated corner reaches beyond the old spherical approximation.
+ assert(overlap3(a.axis,b.axis,ax(.66f,0,0),&normal,&depth));
+ assert(depth>.045f&&depth<.065f);
+ assert(!overlap3(a.axis,b.axis,ax(.75f,0,0),&normal,&depth));
+ assert(extent3(b.axis,ax(0,1,0))>.41f);
+}
 int main(){
+ contacts();
  world.detect();Options opt;opt.defaults();opt.duration=4;
  bridge.make(2);run(opt);
  assert(world.moving==0);
@@ -45,5 +57,8 @@ int main(){
   V p=bridge.home[i];
   if(p.x<-13&&p.y<.4f)assert(len(p-sample[i].p)<.001f);
  }
+ // Without gravity there is no bending load on the remaining cantilever.
+ opt.gravity=0;opt.duration=1;charges();run(opt);
+ assert(eastHeight(.32)>initial-.02f);
  world.stop();
 }

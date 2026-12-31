@@ -1,5 +1,6 @@
 #pragma once
 #include "compute.hpp"
+#include "world.hpp"
 struct Cache {
  Compute* video;Pose *ram, pair[2][MAX_N];Temp file;int n,frames,loaded[2];u32 stride;
  void clear(){if(ram)free(ram);ram=nullptr;video=nullptr;file.close();frames=0;loaded[0]=loaded[1]=-1;}
@@ -34,11 +35,47 @@ struct Cache {
 };
 inline V pos(Particle a){return {a.x,a.y,a.z};}
 inline V vel(Particle a){return {a.vx,a.vy,a.vz};}
+inline V vector3(Axis a){return {a.x,a.y,a.z};}
+inline Axis axis3(V a){return {a.x,a.y,a.z};}
+static_assert(sizeof(Particle)==92);
+inline void orient(Particle& a,Q q){
+ a.axis[0]=axis3(rotate(q,{1,0,0}));
+ a.axis[1]=axis3(rotate(q,{0,1,0}));
+ a.axis[2]=axis3(rotate(q,{0,0,1}));
+}
+struct Piece {
+ V home,center,pivot,axis,velocity;
+ float inverseInertia,age,speed,angle;
+ Q rotation;
+ bool active,hinged,shattered;
+ void advance(float dt,float gravity,float damp){
+  V g={0,-gravity,0};
+  age+=dt;
+  if(hinged){
+   V arm=center-pivot;
+   speed=(speed+dot(cross(arm,g),axis)*inverseInertia*dt)*damp;
+  }else speed*=damp;
+  angle+=speed*dt;
+  V v=axis*float(sin(angle*.5f));
+  rotation={v.x,v.y,v.z,float(cos(angle*.5f))};
+  if(hinged){
+   center=pivot+rotate(rotation,home-pivot);
+   velocity=cross(axis*speed,center-pivot);
+   // The last attached edge separates once the joint opens.
+   if(ab(angle)>.15f||age>.48f)hinged=false;
+  }else{
+   velocity=(velocity+g*dt)*damp;
+   center+=velocity*dt;
+  }
+ }
+};
 struct Simulation {
  Options opt;Scene scene;Compute compute;Cache cache;
- int n,tick,moving,grid[BUCKETS+MAX_N],adj[MAX_N][6],degree[MAX_N],queue[MAX_N];
- bool fired[MAX_SHOTS],known[MAX_N],busy,trial;
- float damage[MAX_N];Particle body[MAX_N],tmp[MAX_N];V spin[MAX_N];
+ int n,tick,moving,grid[BUCKETS+MAX_N],pieceCount;
+ Masonry structure;
+ Piece pieces[MAX_N+1];
+ bool fired[MAX_SHOTS],busy,trial,recheck;
+ float damage[MAX_N];Particle body[MAX_N],tmp[MAX_N];
  Pose now[MAX_N],last[MAX_N],snap[MAX_N];
  double startTime,elapsed,estimate;int endTick;
  const char* error;
@@ -49,13 +86,6 @@ struct Simulation {
   memset(grid,255,BUCKETS*sizeof(int));
   for(int i=0;i<n;++i){int k=bucket(cellcoord(b[i].x),cellcoord(b[i].y),cellcoord(b[i].z));
    grid[BUCKETS+i]=grid[k];grid[k]=i;}
- }
- void bonds(){
-  memset(degree,0,sizeof(degree));
-  for(int i=0;i<n;i++)for(int j=0;j<i;j++){
-   V d=scene.home[i]-scene.home[j];if(dot(d,d)>.362f)continue;
-   if(degree[i]<6&&degree[j]<6){adj[i][degree[i]++]=j;adj[j][degree[j]++]=i;}
-  }
  }
  bool begin(const Scene& src,Options opts,bool test=false){
   stop();scene=src;opt=opts;n=scene.n;trial=test;error=nullptr;
@@ -69,25 +99,63 @@ struct Simulation {
   if(!compute.start(opt))return fail("Ошибка устройства. Выберите другой режим");
   if(!cache.init(budget,n,&compute))return fail("Не удалось создать кэш. Проверьте лимит");
   moving=tick=0;memset(fired,0,sizeof(fired));memset(damage,0,sizeof(damage));
-  memset(spin,0,sizeof(spin));
-  for(int i=0;i<n;i++){V p=scene.home[i];body[i]={p.x,p.y,p.z,0,0,0,1,0,0};now[i]={p,{0,0,0,1}};}
-  bonds();if(!cache.put(now))return fail("Ошибка записи кэша");
+  pieceCount=0;recheck=true;
+  for(int i=0;i<n;i++){V p=scene.home[i];body[i]={};body[i].x=p.x;body[i].y=p.y;body[i].z=p.z;now[i]={p,{0,0,0,1}};orient(body[i],now[i].q);}
+  structure.build(scene);if(!cache.put(now))return fail("Ошибка записи кэша");
   busy=true;elapsed=0;startTime=seconds();endTick=trial?minv(45,opt.steps()):opt.steps();
   return true;
  }
  void release(int i,V v){
-  Particle& a=body[i];if(!a.live){a.live=1;++moving;}
+  Particle& a=body[i];
+  if(a.part){pieces[a.part].shattered=true;a.part=0;}
+  if(!a.live){a.live=1;++moving;}
   a.vx+=v.x;a.vy+=v.y;a.vz+=v.z;
-  spin[i]+=(V{rnd(i+8)-.5f,rnd(i+567)-.5f,rnd(i+9034)-.5f})*minv(25.f,2+len(v));
+ }
+ void detach(int count,const Masonry::Cut& fracture){
+  if(count==1){release(structure.queue[0],{});return;}
+  // Every block joins at most one free piece. Until impact the piece has
+  // one centre of mass and one orientation, including during free fall.
+  int id=++pieceCount;
+  Piece& piece=pieces[id];piece={};piece.active=true;
+  bool touchesCut=false;
+  for(int k=0;k<count;k++){
+   int i=structure.queue[k];release(i,{});
+   body[i].part=id;piece.home+=scene.home[i];
+   if(fracture.axis>=0){
+    int cell=structure.cell[i][fracture.axis];
+    if(cell==fracture.section||cell==fracture.section+1)touchesCut=true;
+   }
+  }
+  piece.home=piece.home*(1.f/count);piece.center=piece.home;
+  if(!touchesCut||fracture.axis==1)return;
+  piece.pivot=fracture.pivot;
+  piece.axis=fracture.axis==0?V{0,0,1}:V{1,0,0};
+  float inertia=0;
+  for(int k=0;k<count;k++){
+   V arm=cross(piece.axis,scene.home[structure.queue[k]]-piece.pivot);
+   inertia+=dot(arm,arm)+pitch*pitch/6.f;
+  }
+  piece.inverseInertia=count/inertia;
+  piece.hinged=true;
  }
  void supports(){
-  int head=0,tail=0;memset(known,0,n);
-  for(int i=0;i<n;i++)if(!body[i].live&&scene.home[i].y<.31f){known[i]=true;queue[tail++]=i;}
-  while(head<tail){
-   int i=queue[head++];
-   for(int k=0;k<degree[i];++k){int j=adj[i][k];if(!body[j].live&&!known[j]){known[j]=true;queue[tail++]=j;}}
+  // After each failed section redistribute loads on the remaining graph.
+  // Limit work per step in a heavily damaged structure.
+  Masonry::Cut fracture={-1,0,1,{}};
+  for(int pass=0;pass<24;pass++){
+   memset(structure.seen,0,n*sizeof(bool));bool split=false;
+   for(int i=0;i<n;++i)if(!body[i].live&&!structure.seen[i]){
+    int feet=0;
+    int count=structure.collect(i,body,feet);
+    if(!feet){detach(count,fracture);continue;}
+    auto cut=structure.weakest(scene,body,count,opt);
+    if(cut.axis<0)continue;
+    structure.split(count,cut);
+    fracture=cut;split=true;break;
+   }
+   if(!split){recheck=false;return;}
   }
-  for(int i=0;i<n;i++)if(!body[i].live&&!known[i])release(i,{});
+  recheck=true;
  }
  void impact(const Event& e,V center){
   bool dirty=false;
@@ -97,12 +165,18 @@ struct Simulation {
    float strength=e.power*(1-dist/e.radius)*(.84f+.32f*rnd(i+79));
    damage[i]+=strength;
    // Each incident bond contributes to the local failure threshold.
-   if(!body[i].live&&damage[i]<opt.strength*(1.9f+.48f*degree[i]))continue;
-   V dir=unit(d+V{rnd(i+122)*.24f-.12f,.09f,rnd(i+1222)*.24f-.12f});
+   if(!body[i].live&&damage[i]<opt.strength*(1.9f+.48f*structure.degree[i]))continue;
+   V dir=unit(d);
    dir=dir*(e.projectile?.38f:1.f)+(e.projectile?e.dir*.80f:V{0,.32f,0});
-   release(i,dir*strength);dirty=true;
+   V impulse=dir*strength;
+   release(i,impulse);
+   // Eccentric forces cause spin. A centred impulse produces no artificial tumble.
+   float span=maxv(.001f,maxv(ab(d.x),maxv(ab(d.y),ab(d.z))));
+   V point=d*(-.296f/span);
+   body[i].omega=axis3(vector3(body[i].omega)+cross(point,impulse)*17.12f);
+   dirty=true;
   }
-  if(dirty)supports();
+  if(dirty)recheck=true;
  }
  void triggers(float t,float dt){
   for(int k=0;k<scene.count;k++){
@@ -126,12 +200,33 @@ struct Simulation {
   bool save=!trial&&(tick+1)*opt.rate>=cache.frames*frequency;
   if(save)memcpy(last,now,n*sizeof(Pose));
   triggers(float(tick)/frequency,dt);
+  if(recheck)supports();
   if(moving){
    float damp=1.f/(1+opt.drag*dt);
+   for(int j=1;j<=pieceCount;j++){
+    Piece& p=pieces[j];
+    if(p.shattered)p.active=false;
+    if(p.active)p.advance(dt,opt.gravity,damp);
+   }
    for(int i=0;i<n;i++)if(body[i].live){
-    Particle& a=body[i];a.vx*=damp;a.vy=(a.vy-opt.gravity*dt)*damp;a.vz*=damp;
-    a.x+=a.vx*dt;a.y+=a.vy*dt;a.z+=a.vz*dt;
-    a.hit=0;a.roll=damp;
+    Particle& a=body[i];a.hit=0;a.strike=0;a.struck=-1;
+    if(a.part&&!pieces[a.part].active)a.part=0;
+    if(a.part){
+     Piece& p=pieces[a.part];
+     V offset=rotate(p.rotation,scene.home[i]-p.home);
+     V v=p.velocity+cross(p.axis*p.speed,offset),center=p.center+offset;
+     a.x=center.x;a.y=center.y;a.z=center.z;
+     a.vx=v.x;a.vy=v.y;a.vz=v.z;a.omega=axis3(p.axis*p.speed);
+     now[i].q=p.rotation;
+    }else{
+     a.vx*=damp;a.vy=(a.vy-opt.gravity*dt)*damp;a.vz*=damp;
+     a.x+=a.vx*dt;a.y+=a.vy*dt;a.z+=a.vz*dt;
+     a.omega=mul3(a.omega,damp);
+     V u=vector3(a.omega)*(.5f*dt);Q q=now[i].q;
+     V v={q.x,q.y,q.z},r=v+u*q.w+cross(u,v);
+     now[i].q=normalized({r.x,r.y,r.z,q.w-dot(u,v)});
+    }
+    orient(a,now[i].q);
    }
    Particle *a=body,*b=tmp;
    for(int k=0;k<opt.iterations;k++){
@@ -140,21 +235,22 @@ struct Simulation {
     Particle* t=a;a=b;b=t;
    }
    if(a!=body)memcpy(body,a,n*sizeof(Particle));
-   bool dirty=false;
    for(int i=0;i<n;i++)if(body[i].live){
-    Particle& p=body[i];spin[i]=spin[i]*p.roll;
-    V u=spin[i]*(.5f*dt);Q q=now[i].q;V v={q.x,q.y,q.z},r=v+u*q.w+cross(u,v);
-    now[i]={pos(p),normalized({r.x,r.y,r.z,q.w-dot(u,v)})};
-    // A hard collision may break nearby intact bonds.
-    if(p.hit>9*opt.strength){
-     for(int j=0;j<n;++j)if(!body[j].live){
-      V d=pos(body[j])-pos(p);if(dot(d,d)>.49f)continue;
-      if((damage[j]+=p.hit*.27f)>opt.strength*(2+.48f*degree[j])){
-       release(j,unit(d)*(p.hit*.24f));dirty=true;}
+    Particle& p=body[i];now[i].p=pos(p);
+    if(p.part){
+     Piece& chunk=pieces[p.part];
+     bool grounded=p.y<=extent3(p.axis,ax(0,1,0))+.005f;
+     if(grounded||p.strike>3.5f||p.hit>12.f*opt.strength)chunk.shattered=true;
+    }
+    // Damage the actual struck neighbour only.
+    int j=p.struck;
+    if(j>=0&&!body[j].live&&p.strike>7*opt.strength){
+     damage[j]+=p.strike*.30f;
+     if(damage[j]>opt.strength*(2+.48f*structure.degree[j])){
+      release(j,unit(pos(body[j])-pos(p))*(p.strike*.24f));recheck=true;
      }
     }
    }
-   if(dirty)supports();
   }
   if(save){
    float f=float(cache.frames*frequency-tick*opt.rate)/opt.rate;
