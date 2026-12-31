@@ -1,0 +1,49 @@
+#include <initializer_list>
+#ifdef NDEBUG
+#undef NDEBUG
+#endif
+#include "../src/simulation.hpp"
+#include <cassert>
+
+// Reproduce the suspended deck using only normal editor events.
+// Keep the west pier and remove the other three near their bases.
+static Scene bridge;
+static Simulation world;
+static Pose sample[MAX_N];
+
+static void charges(){
+ bridge.make(2);
+ for(float x : {-4.2f,4.2f,13.5f})
+  bridge.events[bridge.count++]={{x,1.5f,1.5f},{},36.f,4.7f,.25f,0,0,0};
+}
+static float eastHeight(double seconds){
+ assert(world.cache.sample(seconds,world.opt.rate,sample));
+ int count=0;float sum=0;
+ for(int i=0;i<bridge.n;i++){
+  V p=bridge.home[i];
+  if(p.x>6&&p.y>9){sum+=sample[i].p.y;count++;}
+ }
+ assert(count>0);return sum/count;
+}
+static void run(Options opt){
+ assert(world.begin(bridge,opt));while(world.busy)assert(world.step());
+}
+int main(){
+ world.detect();Options opt;opt.defaults();opt.duration=4;
+ bridge.make(2);run(opt);
+ assert(world.moving==0);
+ float initial=eastHeight(0);
+ assert(eastHeight(3.82)==initial);
+ charges();run(opt);
+ float before=eastHeight(.2),during=eastHeight(1),after=eastHeight(3.82);
+ printf("East deck mean Y (m) at 0.20 / 1.00 / 3.82 s: %.3f / %.3f / %.3f\n",before,during,after);
+ fflush(stdout);
+ assert(before==initial);
+ assert(after<initial-4.f);
+ assert(during<initial-.4f);
+ for(int i=0;i<bridge.n;i++){
+  V p=bridge.home[i];
+  if(p.x<-13&&p.y<.4f)assert(len(p-sample[i].p)<.001f);
+ }
+ world.stop();
+}
