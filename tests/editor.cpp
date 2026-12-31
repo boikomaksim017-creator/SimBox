@@ -1,0 +1,62 @@
+#ifdef NDEBUG
+#undef NDEBUG
+#endif
+#include "../src/map_file.hpp"
+#include <cassert>
+static MapEditor m;
+static Scene s,loaded;
+static MapFile file;
+static Options opt;
+static bool draw(int tool,Cell a,Cell b){
+ m.cancel();m.tool=tool;m.preview(s,a,b);return m.apply(s);
+}
+int main(){
+ m.defaults();opt.defaults();
+ for(int preset=0;preset<3;preset++){
+  s.make(preset);s.demo();m.reset(s);assert(file.encode(s,opt));
+  file.unpack(loaded,opt);
+  for(int i=0;i<s.n;i++){
+   assert(m.at(gridCell(s.home[i],s.phase))==i);
+   assert(len(loaded.home[i]-s.home[i])<.00001f);
+  }
+ }
+ s.make(3);m.reset(s);m.normal=1;m.height=3;
+ assert(draw(FRAME,{-3,0,-3},{3,0,3}));assert(s.n==72);
+ m.height=1;assert(draw(BOX,{-3,3,-3},{3,3,3}));assert(s.n==121);
+ m.brush=palette[2].paint;
+ assert(draw(LINE,{-2,4,0},{2,4,0}));assert(s.n==126);
+ m.brush=palette[4].paint;m.brush.surface.bond=.22f;
+ assert(draw(FILL,{},{0,4,0}));assert(m.amount==5);
+ assert(s.surface[m.at({0,3,0})].kind==1);
+ m.select({-2,4,0},{2,4,0});m.fullHeight=false;m.select({-2,4,0},{2,4,0});
+ assert(m.copy(s)&&m.copied==5);m.turns=1;
+ assert(draw(STAMP,{},{10,0,0}));assert(s.n==131);
+ assert(s.surface[m.at({10,0,-2})].bond==.22f);
+ assert(m.editSelected(s,true)&&s.n==126);
+ assert(m.undo(s,false,opt)&&s.n==131);assert(m.undo(s,true,opt)&&s.n==126);
+ m.mirrorX=true;m.radius=1;
+ assert(draw(BRUSH,{7,0,7},{7,0,7}));assert(s.n==136);
+ assert(!draw(BRUSH,{39,0,0},{39,0,0})&&m.overflow&&s.n==136);
+ assert(draw(ERASE,{7,0,7},{7,0,7})&&s.n==126);
+ assert(!m.undo(s,true,opt));
+ opt.gravity=3.7f;opt.iterations=4;
+ s.events[s.count++]={{2,2,2},{},12,2,.75f,0,0,0};
+ file.quick(99);assert(file.encode(s,opt)&&file.write());
+ Options playback;playback.defaults();playback.threads=3;
+ assert(file.read());file.unpack(loaded,playback);
+ assert(loaded.n==s.n&&loaded.count==1&&loaded.events[0].delay==.75f);
+ assert(playback.gravity==3.7f&&playback.iterations==4&&playback.threads==3);
+ for(int i=0;i<s.n;i++)assert(samePaint(loaded.paint(i),s.paint(i)));
+ assert(!file.verify(file.size()-1));
+ file.data.blocks[0].cell.y=-1;file.data.checksum=file.checksum();
+ assert(!file.verify(file.size()));
+ assert(file.read());file.data.blocks[0].cell=file.data.blocks[1].cell;
+ file.data.checksum=file.checksum();assert(!file.verify(file.size()));
+ assert(file.read());file.data.blocks[1].paint.kg=300;assert(!file.verify(file.size()));
+ assert(file.read());file.data.blocks[1].paint.surface.kind=100;
+ file.data.checksum=file.checksum();assert(!file.verify(file.size()));
+ s.make(3);m.reset(s);m.mirrorX=false;m.radius=0;m.height=2;
+ assert(draw(BOX,{-32,0,-32},{31,0,31}));assert(s.n==MAX_N);
+ assert(!draw(BRUSH,{0,8,0},{0,8,0}));assert(s.n==MAX_N&&m.overflow);
+ printf("Map editor: brush, box, fill, stamp, undo, .sbx round trip, invalid data, %d block limit PASS\n",s.n);
+}

@@ -1,0 +1,210 @@
+#pragma once
+#include "base.hpp"
+
+// Maps use integer cells. Preserve the half-cell offsets of legacy presets.
+struct Cell {int x,y,z;};
+inline Cell lower(Cell a,Cell b){return {minv(a.x,b.x),minv(a.y,b.y),minv(a.z,b.z)};}
+inline Cell upper(Cell a,Cell b){return {maxv(a.x,b.x),maxv(a.y,b.y),maxv(a.z,b.z)};}
+inline bool equal(Cell a,Cell b){return a.x==b.x&&a.y==b.y&&a.z==b.z;}
+inline int rounded(float v){return fl(v+.5f);}
+constexpr int mapWidth=80,mapHeight=64,mapVolume=mapWidth*mapWidth*mapHeight;
+inline bool inside(Cell c){return c.x>=-40&&c.x<40&&c.y>=0&&c.y<mapHeight&&c.z>=-40&&c.z<40;}
+inline int address(Cell c){return (c.y*80+c.z+40)*80+c.x+40;}
+inline V lattice(int phase){return {phase&1?.5f:0,.5f,phase&2?.5f:0};}
+inline V position(Cell c,int phase){return (V{float(c.x),float(c.y),float(c.z)}+lattice(phase))*pitch;}
+inline Cell gridCell(V p,int phase){
+ V v=p*(1.f/pitch)-lattice(phase);return {rounded(v.x),rounded(v.y),rounded(v.z)};
+}
+struct Region {
+ Cell a,b;bool active;
+ void set(Cell p,Cell q){a=lower(p,q);b=upper(p,q);active=true;}
+ bool has(Cell c)const{return active&&c.x>=a.x&&c.x<=b.x&&c.y>=a.y&&c.y<=b.y&&c.z>=a.z&&c.z<=b.z;}
+};
+struct ClipboardBlock {Cell offset;Paint ink;};
+struct MapHistory {
+ static constexpr int limit=32;
+ struct Snapshot {Scene data;Options physics;bool withSettings;};
+ Snapshot stack[limit];Scene temp;
+ int first,cursor,length;
+ void clear(){first=cursor=length=0;}
+ void mark(const Scene& scene,const Options* settings=nullptr){
+  if(cursor==limit){first=(first+1)%limit;--cursor;}
+  auto& v=stack[(first+cursor)%limit];
+  v.data=scene;v.withSettings=settings!=nullptr;if(settings)v.physics=*settings;
+  length=++cursor;
+ }
+ bool swap(Scene& scene,bool redo,Options& options){
+  if(redo?cursor>=length:cursor<=0)return false;
+  auto& s=stack[(first+(redo?cursor++:--cursor))%limit];
+  temp=scene;scene=s.data;s.data=temp;
+  if(s.withSettings){Options o=options;options=s.physics;s.physics=o;}
+  return true;
+ }
+};
+enum MapTool {BRUSH,LINE,BOX,FRAME,COAT,ERASE,FILL,PICK,SELECT,STAMP};
+struct MapEditor {
+ MapHistory history;
+ int grid[mapVolume];byte planned[mapVolume];
+ Cell plan[MAX_N];Paint inks[MAX_N];
+ ClipboardBlock clipboard[MAX_N];
+ int amount,copied,turns,tool,level,radius,height,slot;
+ bool round,mirrorX,mirrorZ,onSurface,slice,fullHeight,replace;
+ bool dragging,strokeChanged,overflow,dirty;
+ int normal;bool negative;Cell anchor,tip,last;
+ Paint brush;
+ Region selection;
+ void defaults(){
+  brush=palette[1].paint;tool=BRUSH;radius=0;height=1;slot=1;
+  round=true;onSurface=true;fullHeight=true;
+ }
+ void clearPlan(){
+  for(int i=0;i<amount;i++)planned[address(plan[i])]=0;
+  amount=0;overflow=false;
+ }
+ void cancel(){dragging=false;strokeChanged=false;clearPlan();}
+ void reset(const Scene& s){
+  cancel();selection.active=false;level=0;slice=false;
+  memset(grid,0,sizeof(grid));
+  for(int i=0;i<s.n;i++){
+   Cell c=gridCell(s.home[i],s.phase);
+   if(inside(c))grid[address(c)]=i+1;
+  }
+ }
+ int at(Cell c)const{return inside(c)?grid[address(c)]-1:-1;}
+ void erase(Scene& s,int i){
+  grid[address(gridCell(s.home[i],s.phase))]=0;
+  s.erase(i);
+  if(i<s.n)grid[address(gridCell(s.home[i],s.phase))]=i+1;
+ }
+ void put(Scene& s,Cell c,Paint ink){
+  int i=at(c);
+  if(i<0){i=s.n++;s.home[i]=position(c,s.phase);grid[address(c)]=i+1;}
+  s.set(i,ink);
+ }
+ bool undo(Scene& s,bool redo,Options& options){
+  if(!history.swap(s,redo,options))return false;
+  reset(s);dirty=true;return true;
+ }
+ void add(Cell c,Paint ink){
+  if(!inside(c)){overflow=true;return;}
+  if(planned[address(c)])return;
+  if(amount>=MAX_N){overflow=true;return;}
+  planned[address(c)]=1;plan[amount]=c;inks[amount++]=ink;
+ }
+ void mirrored(Cell c,int phase){
+  add(c,brush);
+  Cell other={-c.x-(phase&1),c.y,-c.z-((phase&2)>>1)};
+  if(mirrorX)add({other.x,c.y,c.z},brush);
+  if(mirrorZ)add({c.x,c.y,other.z},brush);
+  if(mirrorX&&mirrorZ)add(other,brush);
+ }
+ void stamp(Cell c,int phase){
+  for(int u=-radius;u<=radius;u++)for(int v=-radius;v<=radius;v++){
+   if(round&&u*u+v*v>radius*radius+radius/2)continue;
+   for(int h=0;h<height;h++){
+    int step=negative?-h:h;
+    Cell b=normal==0?Cell{c.x+step,c.y+u,c.z+v}:
+           normal==2?Cell{c.x+u,c.y+v,c.z+step}:Cell{c.x+u,c.y+step,c.z+v};
+    mirrored(b,phase);
+   }
+  }
+ }
+ void path(Cell a,Cell b,int phase){
+  int steps=int(maxv(ab(float(b.x-a.x)),maxv(ab(float(b.y-a.y)),ab(float(b.z-a.z)))));
+  for(int i=0;i<=steps&&!overflow;i++){
+   float t=i/float(maxv(1,steps));
+   stamp({rounded(a.x+(b.x-a.x)*t),rounded(a.y+(b.y-a.y)*t),rounded(a.z+(b.z-a.z)*t)},phase);
+  }
+ }
+ void bounds(Cell a,Cell b,Cell& lo,Cell& hi)const{
+  lo=lower(a,b);hi=upper(a,b);
+  Cell& end=negative?lo:hi;int step=negative?1-height:height-1;
+  if(normal==0)end.x+=step;else if(normal==2)end.z+=step;else end.y+=step;
+ }
+ void rectangle(Cell a,Cell b,int phase){
+  Cell lo,hi;bounds(a,b,lo,hi);
+  if(!inside(lo)||!inside(hi)){overflow=true;return;}
+  for(int y=lo.y;y<=hi.y&&!overflow;y++)for(int x=lo.x;x<=hi.x;x++)for(int z=lo.z;z<=hi.z;z++){
+   bool X=x==lo.x||x==hi.x,Y=y==lo.y||y==hi.y,Z=z==lo.z||z==hi.z;
+   if(tool==FRAME&&!(normal==1?(X||Z):normal==0?(Y||Z):(X||Y)))continue;
+   mirrored({x,y,z},phase);
+  }
+ }
+ void fill(const Scene& s,Cell c){
+  int id=at(c);if(id<0)return;
+  Paint target=s.paint(id);add(c,brush);
+  constexpr Cell offsets[]={{1,0,0},{-1,0,0},{0,1,0},{0,-1,0},{0,0,1},{0,0,-1}};
+  for(int k=0;k<amount;k++)for(Cell d:offsets){
+   Cell p={plan[k].x+d.x,plan[k].y+d.y,plan[k].z+d.z};int i=at(p);
+   if(i>=0&&(!slice||p.y<=level)&&samePaint(target,s.paint(i)))add(p,brush);
+  }
+ }
+ void preview(const Scene& s,Cell a,Cell b){
+  clearPlan();
+  if(tool==STAMP){
+   for(int i=0;i<copied;i++){
+    Cell p=clipboard[i].offset;
+    for(int r=0;r<turns;r++)p={-p.z,p.y,p.x};
+    add({b.x+p.x,b.y+p.y,b.z+p.z},clipboard[i].ink);
+   }
+  }else if(tool==BOX||tool==FRAME)rectangle(a,b,s.phase);
+  else if(tool==FILL)fill(s,b);
+  else if(tool!=PICK&&tool!=SELECT)path(a,b,s.phase);
+ }
+ bool action(const Scene& s,int k)const{
+  int i=at(plan[k]);
+  if(tool==ERASE)return i>=0;
+  if(tool==COAT||tool==FILL)return i>=0&&!samePaint(s.paint(i),inks[k]);
+  return i<0||(replace&&!samePaint(s.paint(i),inks[k]));
+ }
+ int changes(const Scene& s){
+  int edits=0,extra=0;
+  for(int k=0;k<amount;k++)if(action(s,k)){edits++;if(at(plan[k])<0)extra++;}
+  if(s.n+extra>MAX_N)overflow=true;
+  return edits;
+ }
+ bool apply(Scene& s){
+  int edits=changes(s);
+  if(overflow||!edits)return false;
+  if(!strokeChanged)history.mark(s);
+  strokeChanged=dirty=true;s.preset=3;
+  for(int k=0;k<amount;k++)if(action(s,k)){
+   if(tool==ERASE)erase(s,at(plan[k]));else put(s,plan[k],inks[k]);
+  }
+  return true;
+ }
+ void select(Cell a,Cell b){
+  Cell lo,hi;bounds(a,b,lo,hi);
+  if(fullHeight){lo.y=0;hi.y=slice?level:mapHeight-1;}
+  lo=upper(lo,{-40,0,-40});selection.set(lo,upper(lo,lower(hi,{39,mapHeight-1,39})));
+ }
+ int selectionCount(const Scene& s)const{
+  int n=0;if(selection.active)for(int i=0;i<s.n;i++)n+=selection.has(gridCell(s.home[i],s.phase));
+  return n;
+ }
+ bool editSelected(Scene& s,bool remove){
+  if(!selection.active)return false;
+  bool changed=false;
+  for(int i=s.n-1;i>=0;i--)if(selection.has(gridCell(s.home[i],s.phase))&&(remove||!samePaint(s.paint(i),brush))){
+   if(!changed)history.mark(s);
+   if(remove)erase(s,i);else s.set(i,brush);
+   dirty=changed=true;s.preset=3;
+  }
+  if(remove)selection.active=false;
+  return changed;
+ }
+ bool copy(const Scene& s){
+  if(!selection.active||!selectionCount(s))return false;
+  Cell origin={39,63,39},end={-40,0,-40};
+  copied=turns=0;
+  for(int i=0;i<s.n;i++){
+   Cell c=gridCell(s.home[i],s.phase);if(!selection.has(c))continue;
+   origin=lower(origin,c);end=upper(end,c);clipboard[copied++]={c,s.paint(i)};
+  }
+  origin.x+=(end.x-origin.x)/2;origin.z+=(end.z-origin.z)/2;
+  for(int j=0;j<copied;j++){
+   Cell& c=clipboard[j].offset;c={c.x-origin.x,c.y-origin.y,c.z-origin.z};
+  }
+  return true;
+ }
+};

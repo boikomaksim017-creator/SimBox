@@ -1,0 +1,145 @@
+#pragma once
+#include "editor.hpp"
+
+#ifdef _WIN32
+using PathChar=wchar_t;
+extern "C" {
+ void* CreateFileW(const wchar_t*,u32,u32,void*,u32,u32,void*);
+ int MoveFileExW(const wchar_t*,const wchar_t*,u32);int DeleteFileW(const wchar_t*);
+ int FreeLibrary(void*);
+}
+#else
+using PathChar=char;
+#endif
+
+// SBX1, little endian. Persist the experiment, never process state, device
+// identifiers, hidden cells, temporary files, or stale data beyond the counts.
+struct MapFile {
+ struct Record {Cell cell;Paint paint;};
+ struct Data {
+  u32 magic,version,checksum;
+  int n,count,phase,preset;
+  int duration,hz,rate,sub,iterations;
+  float gravity,drag,friction,restitution,strength;
+  Event events[MAX_SHOTS];
+  Record blocks[MAX_N];
+ } data;
+ static_assert(sizeof(Record)==36&&sizeof(Event)==48&&sizeof(Data)==68+48*MAX_SHOTS+36*MAX_N);
+ byte used[mapVolume];
+ PathChar path[1024],temporary[1032];
+ static bool range(float v,float low,float high){return v>=low&&v<=high;}
+ static bool valid(V v){return range(v.x,-1.e6f,1.e6f)&&range(v.y,-1.e6f,1.e6f)&&range(v.z,-1.e6f,1.e6f);}
+ static bool valid(Paint p){
+  Surface s=p.surface;
+  return s.kind>=0&&s.kind<materialCount&&range(p.kg,.1f,1000)&&range(s.bond,0,10)
+   &&range(s.hardness,.05f,10)&&range(s.friction,0,2)&&range(s.restitution,0,1);
+ }
+ u32 size()const{return u32(sizeof(Data)-sizeof(Record)*(MAX_N-data.n));}
+ u32 checksum()const{
+  const byte* bytes=(const byte*)&data;
+  u32 value=2166136261u;
+  for(u32 i=12;i<size();++i)value=(value^bytes[i])*16777619u;
+  return value;
+ }
+ bool verify(u32 length){
+  const Data& d=data;
+  if(length<sizeof(Data)-sizeof(d.blocks)||d.magic!=0x31584253u||d.version!=1||
+    d.n<0||d.n>MAX_N||d.count<0||d.count>MAX_SHOTS||d.phase<0||d.phase>3||
+    d.preset<0||d.preset>3||length!=size()||checksum()!=d.checksum)return false;
+  if(d.duration<1||d.duration>60||d.hz<10||d.hz>1000||d.rate<1||d.rate>d.hz||
+    d.sub<1||d.sub>8||d.iterations<1||d.iterations>8||!range(d.gravity,0,50)||
+    !range(d.drag,0,3)||!range(d.friction,0,1)||!range(d.restitution,0,1)||!range(d.strength,.1f,5))return false;
+  memset(used,0,sizeof(used));
+  for(int i=0;i<d.n;i++){
+   auto& b=d.blocks[i];
+   if(!inside(b.cell)||!valid(b.paint)||used[address(b.cell)])return false;
+   used[address(b.cell)]=1;
+  }
+  for(int i=0;i<d.count;i++){
+   Event e=d.events[i];
+   if(!valid(e.p)||!valid(e.dir)||!range(e.delay,0,5)||!range(e.power,0,80)||
+      !range(e.radius,0,12)||!range(e.mass,0,100)||!range(e.speed,0,300))return false;
+   if(e.projectile==1){
+    if(ab(dot(e.dir,e.dir)-1)>.001f||e.mass<1||e.speed<5)return false;
+   }else if(e.projectile!=0||e.radius<.5f||e.power<1)return false;
+  }
+  return true;
+ }
+ bool encode(const Scene& scene,const Options& settings){
+  if(scene.n<0||scene.n>MAX_N||scene.count<0||scene.count>MAX_SHOTS)return false;
+  memset(&data,0,sizeof(data));Data& d=data;
+  d.magic=0x31584253u;d.version=1;d.n=scene.n;d.count=scene.count;d.phase=scene.phase;d.preset=scene.preset;
+  d.duration=settings.duration;d.hz=settings.hz;d.rate=settings.rate;d.sub=settings.sub;d.iterations=settings.iterations;
+  d.gravity=settings.gravity;d.drag=settings.drag;d.friction=settings.friction;d.restitution=settings.restitution;d.strength=settings.strength;
+  for(int i=0;i<d.count;i++)d.events[i]=scene.events[i];
+  for(int i=0;i<d.n;i++)d.blocks[i]={gridCell(scene.home[i],scene.phase),scene.paint(i)};
+  d.checksum=checksum();return verify(size());
+ }
+ void unpack(Scene& scene,Options& o){
+  const Data& d=data;
+  scene.n=d.n;scene.count=d.count;scene.phase=d.phase;scene.preset=d.preset;
+  for(int i=0;i<scene.count;i++)scene.events[i]=d.events[i];
+  for(int i=0;i<scene.n;i++){scene.home[i]=position(d.blocks[i].cell,d.phase);scene.set(i,d.blocks[i].paint);}
+  o.duration=d.duration;o.hz=d.hz;o.rate=d.rate;o.sub=d.sub;o.iterations=d.iterations;
+  o.gravity=d.gravity;o.drag=d.drag;o.friction=d.friction;o.restitution=d.restitution;o.strength=d.strength;
+ }
+ void quick(int slot){
+  char name[64];formatText(name,"SimBox-Map-%02d.sbx",slot);
+  int i=0;do{path[i]=PathChar(name[i]);}while(name[i++]);
+ }
+#ifdef _WIN32
+ // Win64 OPENFILENAMEW. Keep the existing header-free Win32 host ABI.
+ struct Dialog {
+  u32 size;void *owner,*instance;const wchar_t* filter;wchar_t* custom;
+  u32 customSize,index;wchar_t* file;u32 maxFile;wchar_t* fileTitle;u32 maxTitle;
+  const wchar_t *dir,*title;u32 flags;unsigned short offset,ext;
+  const wchar_t* defaultExt;void *user,*hook;const wchar_t* templateName;
+  void* reserved;u32 reservedWord,other;
+ };
+ bool choose(bool save,void *owner,int slot){
+  static_assert(sizeof(Dialog)==152);
+  void* dll=lib("comdlg32.dll");if(!dll)return false;
+  auto dialog=(int(*)(Dialog*))sym(dll,save?"GetSaveFileNameW":"GetOpenFileNameW");
+  if(save)quick(slot);else path[0]=0;
+  Dialog d={};d.size=sizeof(d);d.owner=owner;d.file=path;d.maxFile=1024;d.index=1;
+  d.filter=L"SimBox (*.sbx)\0*.sbx\0";d.defaultExt=L"sbx";
+  d.flags=0x80000|0x800|8|4|(save?2:0x1000);
+  bool ok=dialog&&dialog(&d);FreeLibrary(dll);return ok;
+ }
+#endif
+ bool write(){
+  int n=0;while(n<1023&&path[n]){temporary[n]=path[n];++n;}
+  if(n==0||path[n])return false;
+  const char suffix[]=".tmp";
+  for(int i=0;i<5;i++)temporary[n+i]=PathChar(suffix[i]);
+  u32 bytes=size();
+#ifdef _WIN32
+  void* f=CreateFileW(temporary,0x40000000,0,nullptr,1,0x80,nullptr);
+  if(f==(void*)-1)return false;
+  u32 done=0;bool ok=WriteFile(f,&data,bytes,&done,nullptr)&&done==bytes;
+  ok=CloseHandle(f)&&ok;
+  if(ok&&MoveFileExW(temporary,path,9))return true;
+  DeleteFileW(temporary);
+#else
+  FILE* f=fopen(temporary,"wbx");if(!f)return false;
+  bool ok=fwrite(&data,1,bytes,f)==bytes;
+  ok=fclose(f)==0&&ok;
+  if(ok&&!rename(temporary,path))return true;
+  remove(temporary);
+#endif
+  return false;
+ }
+ bool read(){
+  u32 bytes=0;byte extra;
+#ifdef _WIN32
+  void* f=CreateFileW(path,0x80000000,1,nullptr,3,0x80,nullptr);if(f==(void*)-1)return false;
+  u32 tail=0;bool ok=ReadFile(f,&data,sizeof(data),&bytes,nullptr)&&ReadFile(f,&extra,1,&tail,nullptr)&&!tail;
+  CloseHandle(f);
+#else
+  FILE* f=fopen(path,"rb");if(!f)return false;
+  bytes=u32(fread(&data,1,sizeof(data),f));
+  bool ok=fread(&extra,1,1,f)==0&&!ferror(f);fclose(f);
+#endif
+  return ok&&verify(bytes);
+ }
+};
