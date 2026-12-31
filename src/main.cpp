@@ -4,8 +4,41 @@
 #include <imgui_impl_glfw.h>
 #include <imgui_impl_opengl3.h>
 #include <cstdio>
+#include <string_view>
 
-int main() {
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
+namespace {
+// Exercise the shipped executable on machines without a display or OpenGL driver.
+int smokeTest() {
+    IMGUI_CHECKVERSION();
+    ImGui::CreateContext();
+    auto& io = ImGui::GetIO();
+    io.IniFilename = nullptr;
+    io.DisplaySize = {1000, 640};
+    io.DeltaTime = 1.f / 60;
+    unsigned char* pixels = nullptr;
+    int width, height;
+    io.Fonts->GetTexDataAsRGBA32(&pixels, &width, &height);
+    simbox::Sandbox app;
+    const auto& balls = app.world().balls();
+    const float x = balls.empty() ? 0.f : balls.front().position.x;
+    ImGui::NewFrame();
+    app.frame();
+    ImGui::Render();
+    const bool ok = balls.size() == 6 && balls.front().position.x != x &&
+                    ImGui::GetDrawData()->TotalVtxCount > 0;
+    ImGui::DestroyContext();
+    return ok ? 0 : 1;
+}
+
+int run() {
     glfwSetErrorCallback([](int, const char* message) { std::fprintf(stderr, "%s\n", message); });
     if (!glfwInit()) return 1;
     glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
@@ -55,3 +88,21 @@ int main() {
     glfwTerminate();
     return renderer ? 0 : 1;
 }
+} // namespace
+
+#ifdef _WIN32
+int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR args, int) {
+    if (std::string_view(args) == "--smoke-test") return smokeTest();
+    const int status = run();
+    if (status != 0) {
+        MessageBoxW(nullptr, L"Could not start SimBox. Check your graphics driver and OpenGL 3.2 support.",
+                    L"SimBox", MB_OK | MB_ICONERROR);
+    }
+    return status;
+}
+#else
+int main(int argc, char** argv) {
+    if (argc == 2 && std::string_view(argv[1]) == "--smoke-test") return smokeTest();
+    return run();
+}
+#endif
