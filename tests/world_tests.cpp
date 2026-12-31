@@ -211,9 +211,59 @@ static void localImpact(){
  world.stop();
  printf("Nodes++: independent space/time, weak contact, mass, budget and seek PASS\n");
 }
+// Reach the old key limit close to the end of a ten-second run without
+// depending on the exact order of thousands of fragment collisions.
+static void longReplay(){
+ Options o;o.defaults();o.nodes=true;o.impact={1,1,3840,0};o.detail.depth=0;
+ o.gravity=o.drag=0;o.disk=true;
+ bridge.make(3);bridge.add(0,0,0);bridge.count=1;
+ bridge.events[0]={{0,4,0},{1,0,0},0,0,.65f,0,300,1,2,4};
+ assert(world.begin(bridge,o));
+ while(world.tick<584)assert(world.step());
+ auto& f=world.flights[0];assert(f.count==1);
+ auto point=f.keys[0];
+ for(int i=1;i<=12001;i++){
+  point.time=1.+i*.0007;point.p.x=i*.01f;point.depth=i*.001f;
+  assert(f.record(point));
+ }
+ assert(f.count==12002&&world.step());
+ FlightTrial trial;
+ trial.begin(world.flights,world.fired,1,world.lattice.debris);
+ for(int i=0;i<2048;i++)assert(f.record(point,true));
+ assert(f.ground==12002);
+ trial.restore(world.flights,world.fired,1,world.lattice);
+ assert(f.ground==-1&&f.first==1&&f.count==12002);
+ for(int i=12002;i<100000;i++){
+  point.time=9.74+(i-12002)*1.e-7;point.p.x=i*.01f;point.depth=i*.001f;
+  assert(f.record(point));
+ }
+ while(world.busy)assert(world.step());
+ assert(!world.partial&&world.cache.frames==601&&world.recordedTime()==10);
+ assert(f.count==100000&&f.sample(10,world.opt).v.x>0&&!f.keys[99999].resting);
+ for(int i:{99999,12002,1023,1024,12001,0}){
+  assert(f.indexAt(f.keys[i].time)==i);
+  assert(world.local.distance(0,f,f.keys[i].time)==f.keys[i].depth);
+ }
+ assert(world.cache.sample(10,o.rate,sample)&&world.cache.sample(0,o.rate,sample));
+ f.trim(f.keys[12001].time);assert(f.count==12002&&f.first==1);
+ world.stop();assert(!f.keys.data&&!f.keys.pages&&!f.count);
+ // One provisional debris frame and a future launch must not leak into
+ // a partial replay. Initialization and survey errors offer no replay.
+ o.disk=false;o.detail.depth=2;o.detail.scan=0;
+ assert(world.begin(bridge,o));
+ for(int i=0;i<15;i++)assert(world.step());
+ assert(world.lattice.debris.track.write(1));
+ assert(f.record(launch(bridge.events[0])));
+ assert(!world.fail("test")&&world.partial&&world.cache.frames==16);
+ assert(world.lattice.debris.track.frames==16&&!f.count&&world.recordedTime()==.25);
+ assert(world.cache.sample(.25,o.rate,sample)&&world.lattice.debris.sample(.25,o.rate));
+ o.detail.scan=1;assert(world.begin(bridge,o)&&world.scanning);
+ assert(!world.fail("test")&&!world.partial&&!world.cache.frames);
+ world.stop();puts("Long replay: 100000 synthetic keys, adaptive rewind, disk seek and partial RAM replay PASS");
+}
 int main(){
  contacts();
- world.detect();localImpact();atmosphere();Options opt;opt.defaults();opt.duration=4;
+ world.detect();longReplay();localImpact();atmosphere();Options opt;opt.defaults();opt.duration=4;
  bridge.make(2);run(opt);
  assert(world.moving==0);
  float initial=eastHeight(0);

@@ -4,38 +4,76 @@
 // Free flight has a closed form under gravity and linear drag. Record the
 // changes of velocity at contact, independently of the scene snapshot rate.
 struct FlightPoint {
- V p,v;double time;bool resting;
+ V p,v;double time;bool resting;float depth;
  // An inward-moving contact must wait for the other body to advance.
  // The next sweep resumes with the velocity from impulse exchange.
  double resume;
  FlightPoint at(double t,const Options& settings)const{
   double start=maxv(time,resume);
-  if(resting||t<=start)return {p,v,t,resting,resume};
+  if(resting||t<=start)return {p,v,t,resting,depth,resume};
   double h=t-start,k=settings.airDrag();
   double decay=k*h>.00001?exp(-k*h):1.-k*h+.5*k*k*h*h;
   double length=k*h>.00001?(1.-decay)/k:h*(1.-.5*k*h);
   double fall=k*h>.00001?(h-length)/k:.5*h*h;
   V g={0,-settings.gravity,0};
-  return {p+v*float(length)+g*float(fall),v*float(decay)+g*float(length),t,false,0};
+  return {p+v*float(length)+g*float(fall),v*float(decay)+g*float(length),t,false,depth,0};
+ }
+};
+// Keep exact impulse times independently of recording Hz. Grow the
+// pointer table, never copy a long trajectory on a late allocation.
+// Rollback can rewind count and re-use pages without losing earlier keys.
+struct FlightPages {
+ static constexpr int pageSize=1024;
+ FlightPoint** data=nullptr;
+ int pages=0,capacity=0;
+ FlightPages()=default;
+ FlightPages(const FlightPages&)=delete;
+ FlightPages& operator=(const FlightPages&)=delete;
+ bool put(int index,FlightPoint p){
+  if(index/pageSize==pages){
+   if(pages==capacity){
+    int next=capacity?capacity*2:8;
+    auto table=(FlightPoint**)malloc(sizeof(FlightPoint*)*next);
+    if(!table)return false;
+    if(data){memcpy(table,data,pages*sizeof(FlightPoint*));free(data);}
+    data=table;capacity=next;
+   }
+   auto page=(FlightPoint*)malloc(pageSize*sizeof(FlightPoint));
+   if(!page)return false;
+   data[pages++]=page;
+  }
+  data[index/pageSize][index%pageSize]=p;return true;
+ }
+ const FlightPoint& operator[](int i)const{return data[i/pageSize][i%pageSize];}
+ void clear(){
+  while(pages)free(data[--pages]);
+  if(data)free(data);
+  data=nullptr;capacity=0;
  }
 };
 struct Flight {
- // Only impulse times need keys. Impacts at 0.01x can still be inspected
- // between two cache frames. A bounded tape guards pathological contact.
- static constexpr int limit=12002;
- FlightPoint keys[limit];
+ FlightPages keys;
  int count,first,ground;V contact;
- void reset(){count=0;first=ground=-1;contact={};}
- void record(FlightPoint point,bool floor=false){
-  if(count==limit-1){point.resting=true;point.v={};}
+ void reset(){keys.clear();count=0;first=ground=-1;contact={};}
+ bool record(FlightPoint point,bool floor=false){
+  if(!keys.put(count,point))return false;
   if(count>0&&!floor&&first<0)first=count;
   if(floor&&ground<0)ground=count;
-  keys[count++]=point;
+  ++count;return true;
+ }
+ int indexAt(double t)const{
+  int a=-1,b=count;
+  while(a+1<b){int mid=(a+b)/2;if(keys[mid].time>t)b=mid;else a=mid;}
+  return a;
+ }
+ void trim(double end){
+  count=indexAt(end)+1;
+  if(first>=count){first=-1;contact={};}
+  if(ground>=count)ground=-1;
  }
  FlightPoint sample(double t,const Options& options)const{
-  int a=0,b=count;
-  while(a+1<b){int mid=(a+b)/2;if(keys[mid].time>t)b=mid;else a=mid;}
-  return keys[a].at(t,options);
+  if(!count)return {};
+  return keys[maxv(0,indexAt(t))].at(t,options);
  }
  int impactKey()const{return first>=0?first:ground;}
 };

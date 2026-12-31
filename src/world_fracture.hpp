@@ -12,36 +12,52 @@ struct ShardTrack {
  int frames,loaded[2],visible;
  u64 freeBytes,bytes,diskBytes;
  ShardSample buffer[2][maxLeaves],view[maxLeaves];
+ int readFault;
+ void truncate(int keep){
+  while(frames>keep){
+   auto& p=pages[--frames];u64 size=u64(p.count)*sizeof(ShardSample);
+   if(p.ram){free(p.ram);freeBytes+=size;}else diskBytes-=size;
+   bytes-=size;
+  }
+  visible=0;loaded[0]=loaded[1]=-1;
+ }
  void clear(){
-  for(int i=0;i<frames;i++)if(pages[i].ram)free(pages[i].ram);
-  frames=visible=0;loaded[0]=loaded[1]=-1;
-  bytes=diskBytes=0;disk.close();
+  truncate(0);bytes=diskBytes=0;disk.close();
  }
  bool write(int count){
   if(frames>=60001||count>maxLeaves)return false;
-  auto& page=pages[frames++];page={nullptr,diskBytes,count};
-  if(!count)return true;
-  u32 size=count*sizeof(ShardSample);bytes+=size;
-  if(size<=freeBytes)page.ram=(ShardSample*)malloc(size);
+  auto& page=pages[frames];page={nullptr,diskBytes,count};
+  u32 size=count*sizeof(ShardSample);
+  if(size&&size<=freeBytes)page.ram=(ShardSample*)malloc(size);
   if(page.ram){
-   memcpy(page.ram,buffer[0],size);freeBytes-=size;return true;
+   memcpy(page.ram,buffer[0],size);freeBytes-=size;
+  }else if(size){
+   if(!disk.f&&!disk.open())return false;
+   if(!disk.put(buffer[0],size))return false;
+   diskBytes+=size;
   }
-  if(!disk.f&&!disk.open())return false;
-  diskBytes+=size;return disk.put(buffer[0],size);
+  bytes+=size;++frames;return true;
  }
  ShardSample* at(int frame){
   auto& p=pages[frame];if(p.ram)return p.ram;
   int i=frame&1;
   if(p.count&&loaded[i]!=frame){
-   if(!disk.get(p.offset,buffer[i],p.count*sizeof(ShardSample)))return nullptr;
+   loaded[i]=-1;
+   if(!disk.get(p.offset,buffer[i],p.count*sizeof(ShardSample))){readFault=frame;return nullptr;}
    loaded[i]=frame;
   }
   return buffer[i];
  }
  bool sample(double time,int hz){
-  visible=0;if(!frames)return true;
+  readFault=-1;visible=0;if(!frames)return true;
   double frame=clamp(time*hz,0.,double(frames-1));int a=int(frame),b=minv(a+1,frames-1);
-  auto x=at(a),y=at(b);if(!x||!y)return false;
+  auto x=at(a);if(!x)return false;
+  if(frame==a){
+   visible=pages[a].count;
+   if(visible)memcpy(view,x,visible*sizeof(ShardSample));
+   return true;
+  }
+  auto y=at(b);if(!y)return false;
   // Do not blend different generations across a topology change.
   for(int k=0,j=0;k<pages[a].count;k++){
    view[k]=x[k];while(j<pages[b].count&&y[j].id<x[k].id)j++;

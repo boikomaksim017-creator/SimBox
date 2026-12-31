@@ -32,7 +32,7 @@ struct Cache {
  }
  static constexpr int limit=MAX_N*(sizeof(Pose)+sizeof(NodeShape));
  alignas(Pose) byte pair[2][limit];
- Compute* video;byte* ram;bool nodes;Temp file;int n,frames,loaded[2];u32 stride;
+ Compute* video;byte* ram;bool nodes;Temp file;int n,frames,loaded[2],readFault;u32 stride;
  void clear(){if(massFrames)free(massFrames);massFrames=nullptr;if(ram)free(ram);ram=nullptr;video=nullptr;file.close();frames=0;loaded[0]=loaded[1]=-1;}
  bool init(Options o,int count,Compute* machine){
   clear();n=count;nodes=o.nodes;
@@ -63,13 +63,20 @@ struct Cache {
   if(f<0||f>=frames)return nullptr;
   if(ram)return (Pose*)(ram+usize(f)*stride);
   int i=f&1;
-  if(loaded[i]!=f){if(video?!video->videoRead(usize(f)*stride,(Pose*)pair[i],stride):!file.get(u64(f)*stride,pair[i],stride))return nullptr;loaded[i]=f;}
+  if(loaded[i]!=f){
+   loaded[i]=-1;
+   if(video?!video->videoRead(usize(f)*stride,(Pose*)pair[i],stride):!file.get(u64(f)*stride,pair[i],stride)){
+    readFault=f;return nullptr;
+   }
+   loaded[i]=f;
+  }
   return (Pose*)pair[i];
  }
  bool sample(double time,int hz,Pose* dest,NodeShape* cells=nullptr){
-  if(!frames)return false;
+  readFault=-1;if(!frames)return false;
   double frame=clamp(time*hz,0.,double(frames-1));int a=int(frame);
-  Pose* x=at(a);Pose* y=at(minv(frames-1,a+1));if(!x||!y)return false;
+  Pose* x=at(a);if(!x)return false;
+  Pose* y=frame==a?x:at(minv(frames-1,a+1));if(!y)return false;
   for(int i=0;i<n;++i){
    dest[i]=blend(x[i],y[i],float(frame-a));
    if(!cells||!nodes)continue;
@@ -178,8 +185,25 @@ struct Simulation {
   }
  }
  void detect(){compute.detect();}
- void stop(){compute.stop();busy=false;cache.clear();lattice.debris.track.clear();}
- bool fail(const char* msg){stop();error=msg;return false;}
+ static constexpr const char* flightError="Не хватило памяти для записи траектории снаряда";
+ bool partial;
+ void stop(){
+  compute.stop();busy=partial=false;cache.clear();lattice.debris.track.clear();
+  for(auto& path:flights)path.reset();
+ }
+ double recordedTime()const{return maxv(0,cache.frames-1)/double(opt.rate);}
+ bool fail(const char* msg){
+  error=msg;
+  // Only fully written, synchronized snapshots can be offered for replay.
+  // A refinement survey, benchmark or device-only cache has no CPU replay.
+  if(!busy||scanning||trial||opt.video||cache.frames<2){stop();return false;}
+  busy=false;partial=true;elapsed=seconds()-startTime;
+  compute.stop();
+  if(opt.fine())lattice.debris.track.truncate(cache.frames);
+  if(opt.local())local.count=minv(local.count,cache.frames);
+  for(auto& path:flights)path.trim(recordedTime());
+  return false;
+ }
  void hash(const Particle* b){
   memset(grid,255,BUCKETS*sizeof(int));
   for(int i=0;i<n;++i){int k=bucket(cellcoord(b[i].x),cellcoord(b[i].y),cellcoord(b[i].z));
@@ -593,13 +617,13 @@ struct Simulation {
   }
   if(opt.nodes&&approach>1.f)shards.event(id,hit.point,nrm,approach*.04f,mat.kind==3?SPARK:STRIKE);
  }
- void fly(int slice,int slices,int frequency,FlightTrial* journal=nullptr){
+ bool fly(int slice,int slices,int frequency,FlightTrial* journal=nullptr){
   double beginTime=(double(tick)+double(slice)/slices)/frequency;
   double endTime=(double(tick)+double(slice+1)/slices)/frequency;
   for(int k=0;k<scene.count;k++){
    auto& e=scene.events[k];if(!e.projectile||endTime<e.delay)continue;
    auto& track=flights[k];
-   if(!track.count){track.record(launch(e));fired[k]=true;}
+   if(!track.count){if(!track.record(launch(e)))return false;fired[k]=true;}
    double time=maxv(beginTime,double(e.delay));
    constexpr int manifold=48;
    int resolved[manifold],contacts=0;
@@ -612,7 +636,7 @@ struct Simulation {
     time+=(endTime-time)*hit.fraction;
     auto point=key.at(time,opt);
     if(journal)journal->touch(lattice,hit,point.v);
-    if(opt.local()&&!scanning)local.contact(k,track,hit,scene,opt.unitScale);
+    if(opt.local()&&!scanning)local.contact(point,k,track,hit,scene,opt.unitScale);
     ballResponse(e,point,hit);
     // Remaining flight into the contact plane is not free space.
     // Wait for the lattice/rigid solver to move the obstruction. The
@@ -632,10 +656,11 @@ struct Simulation {
     bool hold=retry+1==attempts||closing<-.00001f;
     if(hold)point.resume=endTime;
     if(hit.id>=0&&track.first<0)track.contact=hit.point;
-    track.record(point,hit.id<0);
-    if(hold||point.resting||track.keys[track.count-1].resting)break;
+    if(!track.record(point,hit.id<0))return false;
+    if(hold||point.resting)break;
    }
   }
+  return true;
  }
  void solveJoints(float h){
   auto& v=structure.velocity;
@@ -775,8 +800,9 @@ struct Simulation {
    if(sampleOffset>0&&sampleOffset<units*opt.rate)
     local.snapshot(double(cache.frames)/opt.rate,flights,lattice,structure);
    d.substep+=units;d.time=float(d.substep)/opt.clockHz();
-   fly(offset/units,slices,frequency);
+   bool ok=fly(offset/units,slices,frequency);
    d.substep-=units;d.time=float(d.substep)/opt.clockHz();
+   if(!ok)return 0;
    d.energy.steps++;d.energy.peakHz=maxv(d.energy.peakHz,rate);
    return units;
   }
@@ -784,7 +810,7 @@ struct Simulation {
    int slices=ticks/units,rate=frequency*slices;
    FlightTrial journal;
    if(units>1)journal.begin(flights,fired,scene.count,d);
-   fly(offset/units,slices,frequency,units>1?&journal:nullptr);
+   if(!fly(offset/units,slices,frequency,units>1?&journal:nullptr))return 0;
    if(units>1&&(journal.rate>rate||(journal.count&&lattice.requiredHz()>rate))){
     journal.restore(flights,fired,scene.count,lattice);
     d.energy.retries++;units/=2;continue;
@@ -840,10 +866,9 @@ struct Simulation {
     if(opt.adaptive()){
      units=adaptiveFlight(s,span,ticks,frequency,offset);
      if(local.invalid)return fail("Ошибка баланса при контакте");
-     for(int k=0;k<scene.count;k++)if(flights[k].count==Flight::limit)
-      return fail("Запись снаряда заполнена. Сократите длительность или частоту");
+     if(!units)return fail(flightError);
     }
-    else fly(s,ticks,frequency);
+    else if(!fly(s,ticks,frequency))return fail(flightError);
     int interval=units*opt.rate;
     bool record=offset>0&&offset<=interval;
     if(record&&offset<interval&&!preserve){
@@ -868,7 +893,7 @@ struct Simulation {
    if(recheck)supports();
    int slices=opt.slices();
    for(int s=0;s<slices;s++){
-    fly(s,slices,frequency);
+    if(!fly(s,slices,frequency))return fail(flightError);
     if(!awake)continue;
     if(!integrate(dt/slices,s+1==slices?opt.iterations:1))
      return fail("Ошибка вычислителя. Расчёт прерван");

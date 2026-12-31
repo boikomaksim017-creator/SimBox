@@ -738,6 +738,35 @@ static int smokeTest(){
  app.t=1.;click(1358,102);frame();click(1358,102);frame();
  if(app.showTrace||!app.showEnergy)return 223;
  shot("local-energy");
+ // Simulate a late recorder failure, wait longer than a normal notice
+ // and open the available interval. Force a real short read by swapping
+ // in an empty temporary file, then restore the original handle and retry.
+ {
+  key(27);app.load(0);lab.make(3);lab.add(0,0,0);
+  app.options.defaults();app.options.nodes=true;app.options.impact.enabled=1;
+  app.options.disk=true;app.options.detail.scan=0;app.edit();
+  key(32);app.work();if(!app.sim.busy)return 224;
+  while(app.sim.tick<584)if(!app.sim.step())return 225;
+  app.sim.fail("Ошибка записи осколков. Проверьте диск");app.failedBake();
+  frame();app.clock+=10;frame();shot("partial-replay");
+  if(app.issue!=Application::BAKE_ISSUE||!app.sim.partial||app.sim.busy)return 226;
+  key(13);frame();app.t=app.sim.recordedTime();key(39);
+  auto& cache=app.sim.cache;
+  if(app.mode!=PLAYBACK||app.playing||app.issue!=Application::NO_ISSUE||
+     cache.frames!=585||app.t!=584./60||app.options.duration!=10)return 227;
+  key(27);if(app.sim.partial||cache.frames)return 228;
+  key(32);while(app.mode==BAKE)app.work();
+  if(app.mode!=PLAYBACK||cache.frames!=601)return 229;
+  app.playing=false;app.t=1.;
+  auto original=cache.file;Temp empty={};if(!empty.open())return 230;
+  cache.file=empty;cache.loaded[0]=cache.loaded[1]=-1;
+  frame();app.clock+=10;frame();shot("read-retry");
+  if(app.issue!=Application::READ_ISSUE||app.failedFrame!=60||cache.frames!=601)return 231;
+  cache.file=original;empty.close();key(13);frame();
+  if(app.mode!=PLAYBACK||app.issue!=Application::NO_ISSUE||app.t!=1.||app.playing)return 232;
+  key(27);
+  printf("Persistent error, 584/600 partial replay and disk retry after 100%% PASS\n");
+ }
  printf("Panel house, density brush, material authoring, map limits, custom ball and undo PASS\n");
  printf("Rendering, input, edit, cancel, playback, event tools, Nodes+ and energy: PASS\n");
  return 0;

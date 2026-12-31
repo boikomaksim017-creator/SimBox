@@ -9,7 +9,6 @@ struct LocalTrace {
   int cuts,blocked;
   float edgeMM;
  } frames[60001];
- float depth[MAX_SHOTS][Flight::limit];
  V axis[MAX_SHOTS];
  int cuts,hits,loose,checks,count;
  double maxDeltaP,maxDeltaE;
@@ -17,11 +16,8 @@ struct LocalTrace {
  bool invalid;
  void reset(){
   hits=loose=cuts=checks=count=0;maxDeltaP=maxDeltaE=0;smallest=0;invalid=false;
-  for(auto& d:depth)d[0]=0;
  }
- void contact(int shot,const Flight& tape,const BallHit& hit,const Scene& scene,float unitScale){
-  int k=tape.count;
-  auto& row=depth[shot];row[k]=row[k-1];
+ void contact(FlightPoint& point,int shot,const Flight& tape,const BallHit& hit,const Scene& scene,float unitScale){
   if(hit.id<0)return;
   hits++;if(hit.fragment>=0)loose++;
   if(tape.first<0){axis[shot]=hit.normal*(-1);return;}
@@ -30,12 +26,10 @@ struct LocalTrace {
   V dir=axis[shot];
   float back=dot(scene.home[hit.id]-tape.contact,dir)+.5f*blockSide*(ab(dir.x)+ab(dir.y)+ab(dir.z));
   float reach=minv(back,dot(hit.point-tape.contact,dir));
-  row[k]=maxv(row[k-1],reach*unitScale);
+  point.depth=maxv(point.depth,reach*unitScale);
  }
- float distance(int shot,const Flight& tape,double t)const{
-  int a=0,b=tape.count;
-  while(a+1<b){int m=(a+b)/2;if(tape.keys[m].time<=t)a=m;else b=m;}
-  return depth[shot][a];
+ float distance(int,const Flight& tape,double t)const{
+  int i=tape.indexAt(t);return i<0?0:tape.keys[i].depth;
  }
  // Compare measured momentum and kinetic work at each exchange. Fixed
  // corners carry the missing reaction. SI conversion is done here once.

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.18)
-project(SimBox VERSION 0.8.0 LANGUAGES CXX)
+project(SimBox VERSION 0.8.1 LANGUAGES CXX)
 if(NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
   message(FATAL_ERROR "SimBox requires a 64-bit target")
 endif()
