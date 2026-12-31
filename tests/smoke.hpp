@@ -145,19 +145,48 @@ static int smokeTest(){
  app.map.cancel();app.mapFocus(true);app.cam.p=V{0,.3f,0}-app.cam.d*12.f;
  click(120,340); // fill tool
  if(app.map.tool!=FILL)return 71;
- click(191,532);click(1178,140);app.mouseX=687;app.mouseY=420;frame();
+ click(191,532);click(1178,140);
+ key('1');click(540,93);if(!app.map.onSurface)return 76;
+ key('7');click(540,93);if(app.map.onSurface)return 77;
+ app.mouseX=687;app.mouseY=420;frame();
  if(app.map.fillMode!=EMPTY_FILL||app.map.amount!=99)return 72;
  shot("fill-preview");click(687,420);
  if(app.scene.n!=143)return 73;
  key('Z');if(app.scene.n!=44)return 74;
  key(27);app.load(1);
- app.scene.events[0]={{1.8f,12.15f,2.7f},{},23.f,5.35f,.25f,0,0,0};
- app.options.defaults();key(32);while(app.mode==BAKE)app.work();
+ // Round-trip the two packaged examples before simulating them. Only
+ // the packaging job writes files, and it never overwrites existing maps.
+ auto example=[](const char* name,float power){
+  app.scene.events[0]={{1.8f,12.15f,2.7f},{},power,5.35f,.25f,0,0,0};
+  app.options.defaults();
+  if(!app.file.encode(app.scene,app.options))return false;
+  if(getenv("SIMBOX_PACKAGE_EXAMPLES")){
+   int i=0;do{app.file.path[i]=PathChar(name[i]);}while(name[i++]);
+   if(app.file.exists()||!app.file.write()||!app.file.read())return false;
+  }
+  app.file.unpack(app.scene,app.options);
+  return app.scene.n==1500&&app.scene.count==1&&app.scene.events[0].power==power;
+ };
+ if(!example("Tower-Sway.sbx",1.6f))return 78;
+ key(32);while(app.mode==BAKE)app.work();
+ if(app.mode!=PLAYBACK||app.sim.moving)return 79;
+ float maxTilt=0;int frameIndex=0;
+ for(int k=0;k<app.sim.cache.frames;k++){
+  float tilt=app.sim.cache.massFrames[k].angle;
+  if(tilt>maxTilt){maxTilt=tilt;frameIndex=k;}
+ }
+ printf("Flex sample: peak %.4f deg at frame %d, final %.4f deg\n",maxTilt*57.29578,frameIndex,app.sim.cache.massAt(10,60).angle*57.29578);fflush(stdout);
+ if(maxTilt<.0005f||app.sim.cache.massAt(10,60).angle>.5f*maxTilt)return 80;
+ app.playing=false;app.showMass=true;app.t=frameIndex/60.;frame();shot("flex-sway");
+ key(27);app.load(1);
+ if(!example("Tower-Side.sbx",23.f))return 81;
+ key(32);while(app.mode==BAKE)app.work();
  if(app.mode!=PLAYBACK)return 75;
  app.playing=false;app.showMass=true;
  app.t=.55;frame();shot("flex-impact");
- app.t=2.85;frame();shot("flex-tilt");
+ app.t=5.75;frame();shot("flex-tilt");
  app.t=10;frame();shot("flex-end");
+ if(app.poses[app.scene.n-1].p.y>12.f)return 82;
  printf("Rendering, input, edit, cancel, playback, scrubbing, event tools: PASS\n");
  return 0;
 }

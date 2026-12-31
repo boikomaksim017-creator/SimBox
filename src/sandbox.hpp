@@ -33,6 +33,7 @@ inline void Application::mapChanged(bool focus){
 inline void Application::changeTool(int next){
  if(next==STAMP&&!map.copied){notify("Сначала выделите область и скопируйте её");return;}
  map.cancel();map.tool=next;notice=nullptr;
+ if(next==FILL&&map.fillMode==EMPTY_FILL)map.onSurface=false;
  if(next!=SELECT&&next!=STAMP)map.selection.active=false;
 }
 inline void Application::fileCommand(bool save,bool quick){
@@ -361,7 +362,8 @@ inline void Application::studioUI(){
  if(ctrl&&key['X']&&m.copy(scene)){m.editSelected(scene,true);changeTool(STAMP);mapChanged();}
  x=W*.5f-222;y=75;
  box(x,y,398,41,panel,7);
- if(btn(x+5,y+5,98,31,"По грани",m.onSurface,13))m.onSurface=true;
+ if(m.tool==FILL&&m.fillMode==EMPTY_FILL)label(x+54,y+20,"Контур",13,muted,1);
+ else if(btn(x+5,y+5,98,31,"По грани",m.onSurface,13))m.onSurface=true;
  if(btn(x+108,y+5,75,31,"Слой",!m.onSurface,13))m.onSurface=false;
  int prev=m.level;
  integer(x+186,y+6,127,"",m.level,0,63);

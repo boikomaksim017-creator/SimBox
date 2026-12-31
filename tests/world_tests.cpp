@@ -60,19 +60,21 @@ static float freeResponse(int sub,int side){
  assert(world.cache.at(24)[roof].p.x*side<0);
  return maxv(high,-low);
 }
-static void overload(float joint,bool fail){
+enum class Response { Stable, Fracture, Tip };
+static void overload(float joint,float load,Response outcome){
  // The centre is still inside the footing, but bending puts the far edge
  // in tension. Reducing the lower joint alone must change the outcome.
  bridge.make(3);
- bridge.add(0,0,0);bridge.add(-1,1,0);bridge.add(0,1,0);bridge.add(1,1,0,3.25f*blockKg);
+ bridge.add(0,0,0);bridge.add(-1,1,0);bridge.add(0,1,0);bridge.add(1,1,0,load*blockKg);
  bridge.surface[0].bond=joint;
  bridge.events[bridge.count++]={{.9f,.9f,0},{},.1f,.5f,.05f,0,0,0};
  Options o;o.defaults();o.duration=3;
  assert(world.begin(bridge,o));
  int lost=0;
  while(world.busy){assert(world.step());if(world.moving&&!lost)lost=world.tick;}
- printf("Flex overload: bond %.2f, first release tick %d, damage %.3f\n",joint,lost,world.fatigue[2]);fflush(stdout);
- if(fail)assert(lost>2&&world.fatigue[2]>=1);
+ printf("Flex overload: mass %.2f, bond %.2f, first release tick %d, damage %.3f\n",load,joint,lost,world.fatigue[2]);fflush(stdout);
+ if(outcome==Response::Fracture)assert(lost>2&&world.fatigue[2]>=1);
+ else if(outcome==Response::Tip)assert(lost>2&&world.fatigue[2]<1&&world.pieceCount&&world.pieces[1].toppling);
  else assert(!lost&&world.fatigue[2]<1);
 }
 int main(){
@@ -117,7 +119,7 @@ int main(){
  int ruptures=0;
  for(int i=0;i<bridge.n;i++)ruptures+=world.fatigue[i]>=1;
  printf("Flex weakened tower: failed joints %d, final roof Y %.3f m\n",ruptures,world.cache.at(world.cache.frames-1)[roof].p.y);fflush(stdout);
- assert(peak>.005f&&ruptures>0&&world.cache.at(world.cache.frames-1)[roof].p.y<12.f);
+ assert(peak>.005f&&peak<20.f&&ruptures>0&&world.cache.at(world.cache.frames-1)[roof].p.y<12.f);
  for(int i=0;i<6;i++){
   V p=world.cache.at(i*opt.rate)[roof].p-bridge.home[roof];
   auto m=world.cache.massAt(i,opt.rate);
@@ -125,6 +127,10 @@ int main(){
  }
  float amplitude=freeResponse(1,1);
  assert(ab(freeResponse(4,1)-amplitude)<.06f*amplitude);
- freeResponse(1,-1);overload(1,false);overload(.3f,true);
+ freeResponse(1,-1);
+ // The higher mass can move the centre outside the joint before
+ // fracture. Check both limit states and their intact controls.
+ overload(1,3.25f,Response::Stable);overload(.3f,3.25f,Response::Tip);
+ overload(1,2.9f,Response::Stable);overload(.3f,2.9f,Response::Fracture);
  world.stop();
 }

@@ -24,7 +24,7 @@ jobs:
       - name: Capture the regression scene
         run: |
           cd build
-          for image in bridge-before bridge-fall bridge-after tower-start tower-tilt tower-after map-editor map-selection map-brush fill-preview flex-impact flex-tilt flex-end; do
+          for image in bridge-before bridge-fall bridge-after tower-start tower-tilt tower-after map-editor map-selection map-brush fill-preview flex-sway flex-impact flex-tilt flex-end; do
             convert "$image.ppm" "$image.png"
           done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -59,6 +59,7 @@ jobs:
           Copy-Item (Join-Path $driver.Directory.FullName '*.dll') -Destination build/Release
       - name: Run physics, boot the Windows executable and replay a baked scene
         env:
+          SIMBOX_PACKAGE_EXAMPLES: "1"
           GALLIUM_DRIVER: llvmpipe
           LIBGL_ALWAYS_SOFTWARE: "1"
         run: ctest --test-dir build -C Release --output-on-failure --no-tests=error -V
@@ -66,7 +67,7 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Path dist | Out-Null
-          Copy-Item build/Release/SimBox.exe, README.md, assets/LICENSE-OpenSans.txt, assets/OpenSans-NOTICE.txt dist/
+          Copy-Item build/Release/SimBox.exe, build/Tower-Sway.sbx, build/Tower-Side.sbx, README.md, assets/LICENSE-OpenSans.txt, assets/OpenSans-NOTICE.txt dist/
           Rename-Item dist/SimBox.exe SimBox-0.2.1.exe
           $sha = (Get-FileHash dist/SimBox-0.2.1.exe -Algorithm SHA256).Hash.ToLowerInvariant()
           "$sha  SimBox-0.2.1.exe" | Set-Content dist/SHA256SUMS.txt -Encoding ascii
