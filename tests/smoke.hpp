@@ -423,6 +423,28 @@ static int smokeTest(){
   }
   if(fclose(pcm))return 120;
  }
+ // A glancing view of the shaded face at the end of the bake. Centre
+ // the broad impact on a four-way joint and inspect it with K at L0.
+ key(27);app.edit();app.scene.count=1;
+ app.scene.events[0]={{.3f,7.26f,-24},{0,0,1},0,0,.65f,50,200,1,2.f};
+ if(!app.file.encode(app.scene,app.options))return 154;
+ if(getenv("SIMBOX_PACKAGE_EXAMPLES")){
+  const char* name="Crater-50kg.sbx";int i=0;do{app.file.path[i]=PathChar(name[i]);}while(name[i++]);
+  if(app.file.exists()||!app.file.write()||!app.file.read())return 155;
+ }
+ app.file.unpack(app.scene,app.options);
+ key(32);while(app.mode==BAKE)app.work();
+ if(app.mode!=PLAYBACK||app.options.fine()||app.sim.flights[0].first<0)return 156;
+ app.playing=false;app.t=5.;key('K');
+ if(app.t!=5.||app.playing||!app.renderer.rimCount||app.renderer.wedges<8)return 157;
+ V target=app.sim.flights[0].contact;
+ if(len(target-V{.3f,7.2f,-2.1f})>.08f||dot(unit(target-app.cam.p),app.cam.d)<.999f)return 158;
+ shot("crater-playback");app.hidden=true;frame();shot("crater-close");
+ int visible=app.renderer.wedges;
+ app.t=.5;frame();if(app.renderer.wedges||app.renderer.rimCount)return 159;
+ app.t=5.;frame();if(app.renderer.wedges!=visible)return 160;
+ printf("Crater L0: %d blocks, %d broken links, %d wedges, %d torn meshes, K focus and rewind PASS\n",
+  app.scene.n,app.sim.lattice.fractures,visible,app.renderer.rimCount);
  // A thick 3350-block wall under a broad radial impulse exercises a
  // different failure mode from the isolated shot. Keep the seams visible.
  if(getenv("SIMBOX_CAPTURE_FRACTURE")){

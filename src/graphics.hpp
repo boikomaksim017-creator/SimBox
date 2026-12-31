@@ -99,9 +99,10 @@ vec3 rimPoint(vec3 p){
   q[i]+=ramp*clamp(profile-sign(p[i])*loss,-.425,.425);
   depth=max(depth,opened*max(0.,abs(p[i])*4.-3.)*(crushed?1.:.77));
  }
- // Bevel only the exposed lip. Do not erode the opposite side.
- vec3 cut=(1.-step(vec3(.001),abs(q-p)))*p*p*p;
- q+=depth*(jitter-cut*(.015+.092*grain));
+ // At a cut the transverse edges meet across the original 8 mm
+ // block seam. Avoid contracting them into bright ribs inside a crater.
+ vec3 join=(1.-step(vec3(.001),abs(q-p)))*p*p*p;
+ q+=depth*(jitter+join*(detail.z>.5?0.:.014));
  chipped=depth;
  vec3 t=q*.5+.5;
  return mix(mix(mix(nodes[0],nodes[1],t.x),mix(nodes[2],nodes[3],t.x),t.y),
@@ -117,8 +118,21 @@ vec3 shardPoint(vec3 p){
  float tip=max(0.,dot(p,dir));
  float scale=nodes[2].x;
  vec3 v=p+(1.-face)*(random-.5)*.88;
- vec3 cut=(.025+.088*(degree-1.)+.445*tip)*(.28+random*.87);
- v*=1.-min(vec3(.79),scale*cut);
+ if(nodes[2].z>0.){
+  // Brittle cleavage. Intersect the block envelope with two different
+  // oblique planes. A layer has a preferred grain but each wedge has
+  // its own slope, thickness, chipped corners and thin end.
+  vec3 plane=nodes[3];
+  float bevel=max(0.,abs(p.x)+abs(p.z)-1.);
+  v.xz*=1.-(.05+.18*bevel+.13*tip)*(.36+.83*random.xz);
+  float thick=nodes[2].z*(1.+dot(v.xz,nodes[4].xy));
+  float mid=dot(plane.xz,v.xz)+plane.y;
+  v.y=clamp(mid+v.y*thick,-1.,1.);
+  v*=1.-.085*random*max(0.,degree-1.);
+ }else{
+  vec3 cut=(.025+.088*(degree-1.)+.445*tip)*(.28+random*.87);
+  v*=1.-min(vec3(.79),scale*cut);
+ }
  int corner=(p.x>0.?1:0)+(p.y>0.?2:0)+(p.z>0.?4:0);
  if(degree==3.&&(int(nodes[2].y)&(1<<corner))!=0)v*=.48;
  return position+rot(v*nodes[0]);
@@ -143,6 +157,7 @@ void main(){
  vec3 p=n+x*a+y*b;
  meta=stone;
  fractureData=vec4((int(detail.y)&(64<<face))!=0?detail.x:0.,float((int(detail.y)>>face)&1),detail.zw);
+ if((int(detail.y)&(262144<<face))!=0)fractureData.y=2.;
  particleTint=nodes[1];
  if(stone.w< -2.5){
   vec3 r=rightAxis.xyz,u=upAxis.xyz;
@@ -232,7 +247,7 @@ vec3 sbCrack(vec3 c,vec2 uv,float seed,float damage,float aa,int mat){
  float line=cover*(1.-smoothstep(max(0.,width-aa),width+aa,abs(path)));
  float rim=cover*(1.-smoothstep(0.,aa+width,abs(path-width*1.64)));
  float cavity=cover*(1.-smoothstep(0.,aa+width*3.1,abs(path)));
- return c*(1.-.66*line-.22*cavity)+vec3(.17,.155,.14)*rim;
+ return c*(1.-.54*line-.20*cavity)+vec3(.15,.13,.11)*rim;
 }
 float shade(){
  vec3 st=lightpos*.5+.5;
@@ -299,7 +314,7 @@ void main(){
   vec3 p=abs(localPos);
   float e=min(max(p.x,p.y),min(max(p.x,p.z),max(p.y,p.z)));
   float edge=smoothstep(.87,.99,e);
-  if(fractureData.z>.5)edge=0.;
+  if(fractureData.z>.5||fractureData.y>.5)edge=0.;
   float grain=(sbStoneHash(floor(localPos*40.5))-.5)*.043+(sbStoneHash(floor(localPos*5.7))-.5)*.023;
   c=mix(vec3(.395,.407,.46),vec3(1.,.90,.765),lighting);
   c+=vec3(.065,.065,.09)*n.y;
@@ -320,7 +335,7 @@ void main(){
    c+=.25*pow(1.-clamp(dot(viewDir,n),0.,1.),3.)+.5*pow(max(0.,dot(n,normalize(sun+viewDir))),24.);
   }
   c+=.038*max(dot(n,vec3(-1.,0.,0.)),0.);
-  if(fractureData.z<.5)c*=1.-.27*smoothstep(.89,1.,e);
+  if(fractureData.z<.5&&fractureData.y<.5)c*=1.-.27*smoothstep(.89,1.,e);
   float aa=clamp(.48*length(fwidth(localPos)),.001,.3);
   float nearGrain=1.-smoothstep(.023,.102,aa);
   if(fractureData.y>.5||chipped>.005){
@@ -328,10 +343,16 @@ void main(){
    float aggregate=sbStoneHash(floor(anchor*16.+.8*sbStoneHash(floor(anchor*39.))));
    float bite=smoothstep(.24,.80,chipped+.42*(aggregate-.5)*nearGrain);
    float mineral=(.19*(aggregate-.5)+.12*(sbStoneHash(floor(anchor*54.))-.5))*nearGrain;
-   float fresh=max(bite,fractureData.y);
+   float fresh=max(bite,min(1.,fractureData.y));
    c+=fresh*((c*mineral)+vec3(.042,.036,.027));
    c*=1.-.16*bite;
-   if(meta.x< -1.5&&fractureData.y>.5)c*=.74+.11*max(0.,n.y)+.08*lighting;
+   if(fractureData.y>1.5)c*=.56+.12*aggregate;
+   else if(meta.x< -1.5&&fractureData.y>.5)c*=.71+.14*max(0.,n.y)+.10*lighting;
+   if(meta.x== -1.25){
+    float crevice=smoothstep(.70,1.05,e);
+    c*=.81+.16*n.y+.09*lighting-.085*crevice;
+    c+=vec3(.09,.082,.068)*smoothstep(.76,1.,localPos.y)*max(0.,n.y);
+   }
   }
   if((fractureData.x>0.||meta.x< -1.5)&&fractureData.y<.5){
    vec2 xy=surfaceAxis==2?localPos.xy:surfaceAxis==0?localPos.yz:localPos.zx;
@@ -454,7 +475,7 @@ static void label(float x,float cy,const char*s,float size=15,u32 color=0xf2f5fa
 }
 struct Renderer {
  u32 sky,main,shadow,flat,vao,buffer,depth,fb,ui,vertices,font;
- Instance all[maxLeaves+MAX_N+10002],rims[MAX_N];int rimCount;
+ Instance all[maxLeaves+MAX_N+10002],rims[MAX_N];int rimCount,wedges;
  bool init(){
 #define LOAD(ret,name,...) if(!(gl##name=(decltype(gl##name))glAddress("gl"#name))){report("OpenGL 3.3 required: gl"#name);return false;}
   FUNCTIONS(LOAD)
@@ -573,7 +594,7 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
            const Flight* flights=nullptr,const Options* settings=nullptr,const Masonry* graph=nullptr){
   bool joined=hideGrid&&cells&&d&&graph;
   if(joined)stitch(*graph,cells,d->log,time,scene.n);
-  Instance balls[MAX_SHOTS];int shots=0;rimCount=0;
+  Instance balls[MAX_SHOTS];int shots=0;rimCount=wedges=0;
   if(settings)for(int k=0;k<scene.count;k++){
    const auto& e=scene.events[k];if(!e.projectile)continue;
    if(flights&&(!flights[k].count||time<e.delay))continue;
@@ -595,6 +616,10 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
    }else{
     all[n]={pose[i],cells?-1.f:.5f*blockSide,shade,highlight,tone};
     int mask=d?(d->log.exposed(i,time)|(d->log.marks[i].crackFaces<<6)):0;
+    // Faces behind chipped lips are still inside the joined wall.
+    // Avoid bright strips of exterior paint in a deep cavity.
+    if(graph&&d)for(int side=0;side<6;side++)
+     if(graph->link[i][side]>=0&&!(mask&(1<<side)))mask|=1<<(18+side);
     all[n].detail={d?d->log.crack(i,time):0.f,float(mask),hideGrid?1.f:0.f,rnd(87*i+19)};
     if(hideGrid){all[n].shade=1;all[n].mode=float(scene.surface[i].kind);if(!cells)all[n].half=.3f;}
     if(cells)for(int j=0;j<8;j++){
@@ -637,6 +662,14 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
    obj.nodes[0]=half;
    obj.nodes[1]=unit({rnd(seed+2)-.5f,rnd(seed+3)-.5f,rnd(seed+4)-.5f});
    obj.nodes[2]={minv(1.25f,laws[kind].roughness*3.2f),float(missing),0};
+   if(kind==0||kind==1||kind==6||kind==7){
+    wedges++;
+    float slope=rnd(113*owner+37)>.5f?.32f:-.32f;
+    float flip=rnd(seed+5)<.2f?-1.f:1.f;
+    obj.nodes[2].z=.44f+.355f*rnd(seed+6);
+    obj.nodes[3]={slope*flip*(.54f+1.06f*rnd(seed+7)),.18f*(rnd(seed+8)-.5f),.61f*(rnd(seed+9)-.5f)};
+    obj.nodes[4]={.81f*(rnd(seed+10)-.5f),.66f*(rnd(seed+11)-.5f),0};
+   }
   };
   if(d&&d->enabled){
    for(int k=0;k<d->track.visible;k++){

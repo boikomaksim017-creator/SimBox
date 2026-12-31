@@ -610,6 +610,29 @@ struct Application {
    if(a&&b){formatText(s,"Скорость    %.2f м/с",double(len(a[selected].p-b[selected].p)*options.rate));label(x+17,y+243,s,14,muted);}
   }
  }
+ // Inspect the actual first contact. Preserve the time chosen by
+ // the player so the lip can be compared before and after the strike.
+ int craterShot()const{
+  int best=-1;
+  for(int i=0;i<scene.count;i++){
+   const auto& f=sim.flights[i];
+   if(!scene.events[i].projectile||!f.count||f.first<0||f.keys[f.first].time>t)continue;
+   if(i==focusFlight)return i;
+   if(best<0||f.keys[f.first].time>sim.flights[best].keys[sim.flights[best].first].time)best=i;
+  }
+  return best;
+ }
+ void inspectCrater(){
+  int i=craterShot();if(i<0){notify("Сначала дождитесь попадания в конструкцию");return;}
+  const auto& f=sim.flights[i];
+  V dir=unit(f.contact-f.keys[f.first].p);
+  V flatDir=unit({dir.x,0,dir.z});
+  cam.yaw=(dir.x<0?-1.f:1.f)*float(acos(clamp(-flatDir.z,-1.f,1.f)))+.26f;
+  cam.tilt=clamp(1.57079633f-float(acos(clamp(dir.y,-1.f,1.f)))-.14f,-1.51f,1.51f);
+  cam.basis();cam.p=f.contact-cam.d*maxv(1.95f,1.27f*scene.events[i].diameter);
+  cam.p.y=maxv(.18f,cam.p.y);
+  playing=scrub=false;selected=-1;
+ }
  void jumpToShot(){
   for(int j=1;j<=scene.count;j++){
    int k=(focusFlight+j)%scene.count;
@@ -742,6 +765,7 @@ struct Application {
     if(p[32])start(false);
    }else{
     if(p['J'])jumpToShot();
+    if(p['K'])inspectCrater();
     if(p['G'])options.detail.grid=!options.detail.grid;
     if(p['M'])showMass=!showMass;
     if(p['N']&&options.nodes)wires=!wires;
@@ -770,7 +794,9 @@ struct Application {
    }else if(mode==PLAYBACK){timeline();}
    if(mode!=BAKE){
     float y=Ht-(mode==EDIT?147:187);
-    const char* s="ПКМ    Обзор      WASD    Полёт      Q / E    Высота      F    К сцене      Tab    Панели";
+    const char* s=mode==PLAYBACK&&craterShot()>=0?
+     "ПКМ    Обзор     WASD    Полёт     Q / E    Высота     K    Кратер     F    К сцене     Tab    Панели":
+     "ПКМ    Обзор      WASD    Полёт      Q / E    Высота      F    К сцене      Tab    Панели";
     float w=width(s,13)+36;box(W*.5f-w*.5f-42,y,w,34,0xd8141b23);label(W*.5f-42,y+17,s,13,white,1);
    }
   }

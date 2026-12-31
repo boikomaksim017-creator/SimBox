@@ -458,6 +458,7 @@ struct Simulation {
     // retry limit must never mean "integrate the rest without CCD".
     bool hold=retry==5||dot(point.v,hit.normal)<-1.e-5f;
     if(hold)point.resume=endTime;
+    if(hit.id>=0&&track.first<0)track.contact=hit.point;
     track.record(point,hit.id<0);
     if(hold||point.resting||track.keys[track.count-1].resting)break;
    }

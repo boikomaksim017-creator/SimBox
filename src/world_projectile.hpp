@@ -24,7 +24,7 @@ struct Flight {
  // between two cache frames. A bounded tape guards pathological contact.
  static constexpr int limit=12002;
  FlightPoint keys[limit];
- int count,first,ground;
+ int count,first,ground;V contact;
  void reset(){count=0;first=ground=-1;}
  void record(FlightPoint point,bool floor=false){
   if(count==limit-1){point.resting=true;point.v={};}
