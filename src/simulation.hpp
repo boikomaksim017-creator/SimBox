@@ -141,7 +141,7 @@ struct Simulation {
    Q q=bendRotation(m.tilt);V omega=bendAngular(m.rate);
    V slope=m.tilt*(sec.spring*opt.strength);
    V armCM=sec.cm-sec.pivot,shift=rotate(q,armCM)-armCM;
-   bool nearEdge=root(shift.x*shift.x+shift.z*shift.z)>sec.restMargin;
+   bool nearEdge=::root(shift.x*shift.x+shift.z*shift.z)>sec.restMargin;
    if(nearEdge)structure.bearing.reset();
    m.peak=0;
    for(int k=0;k<sec.count;k++){
