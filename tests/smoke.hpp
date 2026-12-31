@@ -562,9 +562,13 @@ static int smokeTest(){
   if(app.file.exists()||!app.file.write()||!app.file.read())return 165;
  }
  app.file.unpack(lab,app.options);
- key(32);while(app.mode==BAKE)app.work();
+ key('B');key(32);while(app.mode==BAKE)app.work();
  if(app.mode!=PLAYBACK||app.sim.flights[0].first<0)return 166;
- app.playing=false;app.t=.41;frame();shot("materials-replay");
+ app.playing=false;app.t=.41;frame();
+ click(744,97);if(!app.meter.info||app.meter.dialog)return 167;
+ auto flying=app.sim.flights[0].sample(app.t,app.sim.opt);
+ Point cursor=app.cam.project(flying.p,1440,840);
+ app.mouseX=cursor.x;app.mouseY=cursor.y;frame();shot("materials-replay");
  printf("Materials: density input, metric resize/undo, ruler, steel shot, mixed shape bake PASS\n");
  printf("Rendering, input, edit, cancel, playback, scrubbing, event tools: PASS\n");
  return 0;

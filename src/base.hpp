@@ -158,14 +158,14 @@ struct Options{
  float gravity,drag,friction,restitution,strength;
  bool disk,video;int videoMB;
  bool nodes;int quality;Detail detail;
- float unitScale=1; // metres per solver unit, supplied by the active scene
+ float unitScale; // metres per solver unit, supplied by the active scene
  int levels()const{return detail.levels(unitScale);}
  bool fine()const{return nodes&&levels()>0;}
  bool survey()const{return fine()&&detail.adaptive&&detail.scan;}
  int minHz()const{return nodes&&!quality?180:120<<quality;}
  int passes()const{return nodes&&!quality?3:2<<quality;}
  int slices()const{return (minHz()+hz*sub-1)/(hz*sub);}
- void defaults(){*this={10,60,60,1,2,1,0,256,9.81f,.12f,.58f,.24f,1.f,false,false,256,false,1,Detail::standard()};}
+ void defaults(){*this={10,60,60,1,2,1,0,256,9.81f,.12f,.58f,.24f,1.f,false,false,256,false,1,Detail::standard(),1.f};}
  int frames()const{return duration*rate+1;}
  int steps()const{return duration*hz*sub;}
  u64 bytes(int n)const{return u64(n)*frames()*(sizeof(Pose)+(nodes?sizeof(NodeShape):0));}
@@ -222,7 +222,8 @@ inline bool samePaint(Paint a,Paint b){
  return a.form==b.form&&a.kg==b.kg&&x.kind==y.kind&&x.bond==y.bond&&x.hardness==y.hardness&&x.friction==y.friction&&x.restitution==y.restitution;
 }
 struct Dimensions {
- float edge=blockSide,grid=1.f;
+ float edge,grid;
+ static Dimensions standard(){return {blockSide,1.f};}
  float unit()const{return edge/blockSide;}
  float spacing()const{return pitch*unit();}
  bool valid()const{return edge>=.10f&&edge<=2.f&&grid>=.05f&&grid<=10.f;}
@@ -243,10 +244,10 @@ struct Scene {
  int preset,n,count,phase; V home[MAX_N];float kg[MAX_N];Surface surface[MAX_N];Event events[MAX_SHOTS];
  Paint paint(int i)const{return {surface[i],kg[i],form[i]};}
  void set(int i,Paint m){form[i]=m.form;surface[i]=m.surface;kg[i]=m.kg;}
- void add(float x,float y,float z,float mass=blockKg){if(n==MAX_N)return;set(n,palette[0].paint);kg[n]=mass;home[n++]={x*pitch,(y+.5f)*pitch,z*pitch};}
+ void add(float x,float y,float z,float mass=blockKg){if(n==MAX_N)return;if(!n&&!dims.edge)dims=Dimensions::standard();set(n,palette[0].paint);kg[n]=mass;home[n++]={x*pitch,(y+.5f)*pitch,z*pitch};}
  void erase(int i){--n;home[i]=home[n];set(i,paint(n));}
  void make(int type){
-  dims={};n=count=0;preset=type;phase=type==2?1:type==0?2:0;
+  dims=Dimensions::standard();n=count=0;preset=type;phase=type==2?1:type==0?2:0;
   if(type==3)return;
   if(type==0){
    for(int x=0;x<25;++x)for(int y=0;y<10;++y)for(int z=0;z<2;++z)add(x-12,y,z-.5f);

@@ -2,7 +2,7 @@
 
 inline bool Application::overInstruments()const{
  if(hidden)return false;
- return meter.dialog||hover(W*.5f-290,building?122.f:76.f,512,41);
+ return meter.dialog||hover(W*.5f-290,mode==EDIT&&building?122.f:76.f,512,41);
 }
 inline void Application::setForm(int shape){
  Paint& ink=map.brush;
@@ -16,11 +16,12 @@ inline void Application::setMaterial(int kind){
  map.brush.kg=densities[kind]*volume(form,scene.dims.edge);
 }
 inline void Application::instruments(){
+ const bool studio=mode==EDIT&&building;
  auto& m=meter;
  char msg[168];
- float x=W*.5f-290,y=building?122.f:76.f;
- bool canvas=!overInstruments()&&!input.right&&input.y>60&&input.y<Ht-(building?71:mode==EDIT?94:134);
- if(building)canvas=canvas&&input.x>247&&input.x<W-315&&!hover(W*.5f-222,73,400,44)&&!hover(W*.5f-306,Ht-122,560,39);
+ float x=W*.5f-290,y=studio?122.f:76.f;
+ bool canvas=!overInstruments()&&!input.right&&input.y>60&&input.y<Ht-(studio?71:mode==EDIT?94:134);
+ if(studio)canvas=canvas&&input.x>247&&input.x<W-315&&!hover(W*.5f-222,73,400,44)&&!hover(W*.5f-306,Ht-122,560,39);
  else if(mode==EDIT)canvas=canvas&&input.x>236&&input.x<W-354;
  else canvas=canvas&&!hover(18,76,268,showMass?275:34)&&!(input.x>W-310&&input.y<(selected<0?282:457)+(options.fine()?100:0));
  float scale=scene.dims.unit(),depth=300;
@@ -29,8 +30,8 @@ inline void Application::instruments(){
  int id=-1,shot=-1;
  if(canvas){
   id=replay&&options.nodes?pickNodes(recorded,scene.n,cam.p,ray,options.fine()?&sim.lattice.debris:nullptr,&depth):
-   pick(poses,scene.n,cam.p,ray,&scene,&depth,building&&map.slice?map.level:-1,!building&&!options.detail.grid);
-  if(!building)for(int k=0;k<scene.count;k++){
+   pick(poses,scene.n,cam.p,ray,&scene,&depth,studio&&map.slice?map.level:-1,!studio&&!options.detail.grid);
+  if(!studio)for(int k=0;k<scene.count;k++){
    Event e=scene.inWorld(scene.events[k]);if(!e.projectile)continue;
    if(replay&&(!sim.flights[k].count||t<e.delay))continue;
    V center=replay?sim.flights[k].sample(t,sim.opt).p:launch(e).p;
@@ -38,7 +39,7 @@ inline void Application::instruments(){
    if(hit<depth){depth=hit;shot=k;id=-1;}
   }
   if(ray.y<-.00001f){
-   float h=building&&map.level>0&&(!map.onSurface||map.slice)?map.level*pitch:0;
+   float h=studio&&map.level>0&&(!map.onSurface||map.slice)?map.level*pitch:0;
    float ground=(h-cam.p.y)/ray.y;
    if(ground>0&&ground<depth){depth=ground;shot=id=-1;}
   }
@@ -68,7 +69,7 @@ inline void Application::instruments(){
    m.points==1?"ЛКМ    Конец отрезка        Esc    Выход":"ЛКМ    Новый отрезок        Esc    Выход",13,muted,1);
  }
  if(m.info&&hit&&(id>=0||shot>=0)&&!map.dragging&&!m.ruler){
-  if(building&&map.tool==BRUSH&&!input.hold)map.clearPlan();
+  if(studio&&map.tool==BRUSH&&!input.hold)map.clearPlan();
   circle(input.x,input.y,4,0x132937);circle(input.x,input.y,2,0x86e5e8);
   bool ball=shot>=0;
   bool fractured=!ball&&replay&&options.nodes&&(recorded[id].broken&NodeShape::rubble);
@@ -76,7 +77,7 @@ inline void Application::instruments(){
   int kind=ball?e.material-1:scene.surface[id].kind;
   float mass=ball?e.massKg():scene.kg[id],rho=ball?e.density():scene.density(id);
   float infoX=input.x+24,infoY=clamp(input.y+16,175.f,Ht-301);
-  if(infoX+284>W-(building?315:mode==EDIT?354:315))infoX=input.x-306;
+  if(infoX+284>W-(studio?315:mode==EDIT?354:315))infoX=input.x-306;
   box(infoX,infoY,282,149,0xfa131c25,8);
   rect(infoX,infoY+13,3,22,kind<0?orange:palette[kind].rgb);
   formatText(msg,"%s %d    /    %s",ball?"Снаряд":fractured?"Исх. блок":formTitle(scene.form[id]),(ball?shot:id)+1,kind<0?"Своя масса":palette[kind].title);
@@ -97,8 +98,8 @@ inline void Application::instruments(){
   label(infoX+14,infoY+128,msg,13,muted);
  }
  box(x,y,512,41,panel,7);
- formatText(msg,building?"Масштаб   %.4g м":"Деталь   %.4g м",double(scene.dims.edge));
- if(building){
+ formatText(msg,studio?"Масштаб   %.4g м":"Деталь   %.4g м",double(scene.dims.edge));
+ if(studio){
   if(btn(x+5,y+5,139,31,msg,m.dialog,13)){
    if(m.dialog){m.dialog=false;input.click=false;return;}
    m.draft=scene.dims;m.dialog=true;m.ruler=false;map.cancel();notice=nullptr;
@@ -127,6 +128,9 @@ inline void Application::instruments(){
  }
  if(m.dialog){
   float a=x+50,b=y+51;
+  if(notice&&clock<noticeUntil){
+   box(a,b+311,412,34,panel);label(a+206,b+328,notice,13,orange,1);
+  }
   label(x+250,y+20,"Размеры в метрах",13,muted,1);
   box(a,b,412,302,0xfe111a24,10);
   label(a+20,b+25,"Масштаб карты",18);

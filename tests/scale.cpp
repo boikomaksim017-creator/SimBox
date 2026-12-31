@@ -9,7 +9,7 @@ static Simulation world;
 static MapFile file;
 static bool closeTo(float a,float b){return ab(a-b)<.0001f*maxv(1.f,ab(b));}
 int main(){
- Options o;o.defaults();o.duration=1;o.drag=0;
+ world.detect();Options o;o.defaults();o.duration=1;o.drag=0;
  scene.make(3);scene.add(0,0,0);
  Event e={{0,3,7},{0,0,-1},0,0,0,50,20,1,.2f,4};
  assert(closeTo(e.massKg(),32.882003f)&&closeTo(e.density(),7850));

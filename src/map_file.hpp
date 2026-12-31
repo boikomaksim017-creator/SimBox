@@ -174,7 +174,7 @@ struct MapFile {
     if(stride==48)data.events[k].diameter=data.events[k].projectile?defaultDiameter:0;
     data.events[k].material=0;
    }
-   data.dims={};
+   data.dims=Dimensions::standard();
    if(data.version==1){data.nodes=0;data.quality=1;}
    if(data.version<3){
     data.detail=Detail::standard();data.detail.depth=0;data.detail.fatigue=0;

@@ -184,7 +184,10 @@ struct Application {
   float before=field.get();
   if(p['A']&&input.key[17]){field.count=0;field.changed=false;p['A']=false;return;}
   if(input.blurred||p[27]){
-   field.finish(false);p[27]=false;return;
+   bool density=field.real==&meter.rho;
+   field.finish(false);p[27]=false;
+   if(density)map.brush.kg=meter.rho*volume(map.brush.form,scene.dims.edge);
+   return;
   }
   if(input.amount){
    for(int i=0;i<input.amount;i++)field.type(input.ordered[i]);
@@ -212,7 +215,7 @@ struct Application {
  void studioFrame(int w,int h,double dt);
  void studioUI();
  struct Instruments {
-  bool ruler,info,dialog,keepDensity=true,densityInput;
+  bool ruler,info,dialog,keepDensity,densityInput;
   int points;
   V a,b;
   Dimensions draft;
@@ -246,7 +249,7 @@ struct Application {
   sim.estimate=0;tool=0;tab=0;cam.frame(k);edit();
  }
  bool init(){
-  map.defaults();setMaterial(1);options.defaults();sim.detect();threads=clamp(cpus(),1,MAX_THREADS);load(2);speedIndex=4;
+  map.defaults();meter.keepDensity=true;options.defaults();sim.detect();threads=clamp(cpus(),1,MAX_THREADS);load(2);setMaterial(1);speedIndex=4;
   return renderer.init();
  }
  float speed(){return speedIndex==0?.01f:speedIndex==1?.05f:speedIndex==2?.25f:speedIndex==3?.5f:speedIndex==4?1.f:2.f;}
