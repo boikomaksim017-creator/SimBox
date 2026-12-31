@@ -161,6 +161,7 @@ struct EnergyBalance {
  }
 };
 struct ShardWorld {
+ float normalImpulse[MAX_N];
  EnergyBalance energy;
  struct Fragment {
   Pose pose,birthPose;int born,died;V v,spin,axis[3],half;
@@ -212,6 +213,7 @@ struct ShardWorld {
  Options opt;const Scene* scene;
  ShardTrack track;FractureLog log;
  void init(const Scene& src,Options settings,bool scan,bool retain=false){
+  memset(normalImpulse,0,src.n*sizeof(float));
   energy={};scene=&src;opt=settings;time=0;substep=0;scanning=scan;enabled=settings.fine()&&!scan;
   used=live=hot=splits=secondary=chips=refined=blocked=deepest=wearBreaks=0;
   track.clear();log.reset(src.n);
@@ -444,7 +446,7 @@ struct ShardWorld {
  // Impulse at the contact patch. The opposite impulse is applied to
  // another fragment, a weighted set of live nodes, or the immovable floor.
  template<class Target>
- void resolve(Fragment& a,V n,float depth,V ra,V vb,float wb,Surface mb,Target& target){
+ void resolve(Fragment& a,V n,float depth,V ra,V vb,float wb,Surface mb,Target& target,int other=-1){
   Surface ma=scene->surface[a.owner];
   float wa=1/a.mass;
   V relative=a.v+cross(a.spin,ra)-vb;
@@ -482,6 +484,10 @@ struct ShardWorld {
      impulse=impulse*scale;j*=scale;work=scale*(linear+scale*quad);
     }
     energy.contacts-=work;
+   }
+   if(a.owner!=other){
+    normalImpulse[a.owner]+=j;
+    if(other>=0)normalImpulse[other]+=j;
    }
    a.kick(ra,impulse);
    a.peak=maxv(a.peak,j*wa);
@@ -524,7 +530,7 @@ struct ShardWorld {
     b.pose.p+=fix*(1/b.mass);b.kick(r,j);b.peak=maxv(b.peak,len(j)/b.mass);
    }
   } target{b,rb};
-  resolve(a,normal,overlap,ra,b.v+cross(b.spin,rb),1/b.mass,scene->surface[b.owner],target);
+  resolve(a,normal,overlap,ra,b.v+cross(b.spin,rb),1/b.mass,scene->surface[b.owner],target,b.owner);
  }
  template<class Lattice,class Hull>
  void touch(Fragment& a,Lattice& world,const Hull& box){
@@ -554,7 +560,7 @@ struct ShardWorld {
    }
   } target{world,box.i,f};
   V before=a.v;
-  resolve(a,normal,best,a.arm(normal*(-1)),f.velocity,f.inv,scene->surface[box.i],target);
+  resolve(a,normal,best,a.arm(normal*(-1)),f.velocity,f.inv,scene->surface[box.i],target,box.i);
   float load=len(a.v-before)*a.mass/scene->kg[box.i];observe(box.i,load,0);
  }
  void impulse(V center,V dir,float radius,float power,bool shot){

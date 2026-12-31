@@ -8,6 +8,8 @@ struct FlightPoint {
  // An inward-moving contact must wait for the other body to advance.
  // The next sweep resumes with the velocity from impulse exchange.
  double resume;
+ // Only a recorded contact carries impulse. at() samples free flight.
+ float normalImpulse;int target;
  FlightPoint at(double t,const Options& settings)const{
   double start=maxv(time,resume);
   if(resting||t<=start)return {p,v,t,resting,depth,resume};
@@ -73,6 +75,16 @@ struct Flight {
  FlightPoint sample(double t,const Options& options)const{
   if(!count)return {};
   return keys[maxv(0,indexAt(t))].at(t,options);
+ }
+ float pressure(double t,const Options& settings,float diameter,float mass)const{
+  if(!count||t<keys[0].time)return 0;
+  // Trajectory keys resolve even a contact shorter than one replay frame.
+  int last=indexAt(t);double start=t-1./settings.rate;
+  double j=0;
+  for(int i=last;i>0&&keys[i].time>start;i--)j+=keys[i].normalImpulse;
+  if(last>=0&&keys[last].resting)
+   j+=mass*settings.gravity*minv(t-keys[last].time,1./settings.rate);
+  return float(j*settings.unitScale*settings.rate/(.7853981634*diameter*diameter));
  }
  int impactKey()const{return first>=0?first:ground;}
 };

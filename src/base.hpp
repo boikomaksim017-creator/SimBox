@@ -186,6 +186,8 @@ struct ImpactConfig {
   return profile==4?customHz:hz[profile];
  }
 };
+struct Probe {float joules,pascals;};
+static_assert(sizeof(Probe)==8);
 struct Options{
  int duration,hz,rate,sub,iterations,threads,device,ramMB;
  float gravity,drag,friction,restitution,strength;
@@ -223,7 +225,7 @@ struct Options{
  void defaults(){*this={10,60,60,1,2,1,0,256,9.81f,.12f,.58f,.24f,1.f,false,false,256,false,1,Detail::standard(),1.f,Atmosphere::standard(),ImpactConfig::standard(),40};}
  int frames()const{return duration*rate+1;}
  int steps()const{return duration*hz*sub;}
- u64 bytes(int n)const{return u64(n)*frames()*(sizeof(Pose)+(nodes?sizeof(NodeShape):0));}
+ u64 bytes(int n)const{return u64(n)*frames()*(sizeof(Pose)+sizeof(Probe)+(nodes?sizeof(NodeShape):0));}
 };
 constexpr float defaultDiameter=.36f;
 // Reference densities in kg/m³. Legacy block masses are deliberately

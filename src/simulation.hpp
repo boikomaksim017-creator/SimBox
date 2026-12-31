@@ -2,6 +2,7 @@
 #include "compute.hpp"
 #include "world_nodes.hpp"
 #include "world_local.hpp"
+#include "world_probe.hpp"
 // Playback tracks only the heaviest coherent assembly. Cache the measured
 // centres with the poses so scrubbing never consults the final physics state.
 struct MassFrame {
@@ -30,14 +31,14 @@ struct Cache {
   double frame=replayFrame(time,hz,frames);int i=int(frame);
   return MassFrame::blendAt(massFrames[i],massFrames[minv(i+1,frames-1)],float(frame-i));
  }
- static constexpr int limit=MAX_N*(sizeof(Pose)+sizeof(NodeShape));
+ static constexpr int limit=MAX_N*(sizeof(Pose)+sizeof(NodeShape)+sizeof(Probe));
  alignas(Pose) byte pair[2][limit];
  Compute* video;byte* ram;bool nodes;Temp file;int n,frames,loaded[2],readFault;u32 stride;
  void clear(){if(massFrames)free(massFrames);massFrames=nullptr;if(ram)free(ram);ram=nullptr;video=nullptr;file.close();frames=0;loaded[0]=loaded[1]=-1;}
  bool init(Options o,int count,Compute* machine){
   clear();n=count;nodes=o.nodes;
   if(nodes)for(int i=0;i<n;i++)release[i].time=-1;
-  stride=n*(sizeof(Pose)+(nodes?sizeof(NodeShape):0));
+  stride=n*(sizeof(Pose)+sizeof(Probe)+(nodes?sizeof(NodeShape):0));
   massFrames=(MassFrame*)malloc(o.frames()*sizeof(MassFrame));if(!massFrames)return false;
   if(o.video){
    if(!machine||o.bytes(n)>u64(o.videoMB)*1048576||!machine->videoInit(o.bytes(n)))return false;
@@ -47,12 +48,17 @@ struct Cache {
   u64 bytes=o.bytes(n);if(bytes>u64(o.ramMB)*1048576)return false;
   ram=(byte*)malloc(bytes);return ram!=nullptr;
  }
- bool put(const Pose* poses,MassFrame measured,const NodeShape* cells=nullptr){
+ Probe* readings(Pose* frame)const{
+  return (Probe*)((byte*)frame+stride-n*sizeof(Probe));
+ }
+ bool put(const Pose* poses,MassFrame measured,const NodeShape* cells=nullptr,const Probe* info=nullptr){
   if(nodes&&!cells)return false;
   massFrames[frames]=measured;
   byte* out=ram?ram+usize(frames)*stride:pair[0];
   memcpy(out,poses,n*sizeof(Pose));
   if(nodes)memcpy(out+n*sizeof(Pose),cells,n*sizeof(NodeShape));
+  auto data=readings((Pose*)out);
+  if(info)memcpy(data,info,n*sizeof(Probe));else memset(data,0,n*sizeof(Probe));
   if(!ram){
    loaded[0]=-1;
    if(video?!video->videoWrite(usize(frames)*stride,(Pose*)out,stride):!file.put(out,stride))return false;
@@ -72,10 +78,11 @@ struct Cache {
   }
   return (Pose*)pair[i];
  }
- bool sample(double time,int hz,Pose* dest,NodeShape* cells=nullptr){
+ bool sample(double time,int hz,Pose* dest,NodeShape* cells=nullptr,Probe* probes=nullptr){
   readFault=-1;if(!frames)return false;
   double frame=replayFrame(time,hz,frames);int a=int(frame);
   Pose* x=at(a);if(!x)return false;
+  if(probes)memcpy(probes,readings(x),n*sizeof(Probe));
   Pose* y=frame==a?x:at(minv(frames-1,a+1));if(!y)return false;
   for(int i=0;i<n;++i){
    dest[i]=blend(x[i],y[i],float(frame-a));
@@ -95,7 +102,7 @@ inline V pos(Particle a){return {a.x,a.y,a.z};}
 inline V vel(Particle a){return {a.vx,a.vy,a.vz};}
 inline V vector3(Axis a){return {a.x,a.y,a.z};}
 inline Axis axis3(V a){return {a.x,a.y,a.z};}
-static_assert(sizeof(Particle)==112);
+static_assert(sizeof(Particle)==116);
 inline void orient(Particle& a,Q q){
  a.axis[0]=axis3(rotate(q,{1,0,0}));
  a.axis[1]=axis3(rotate(q,{0,1,0}));
@@ -140,6 +147,7 @@ struct Piece {
 };
 struct Simulation {
  Flight flights[MAX_SHOTS];
+ ProbeTrack probe;
  LocalTrace local;
  Options opt;Scene scene;Compute compute;Cache cache;
  int n,tick,moving,grid[BUCKETS+MAX_N],pieceCount;
@@ -263,7 +271,9 @@ struct Simulation {
    if(f.demand>1)awake=true;
   }
   previous=heaviest();
-  if(!scanning&&((opt.fine()&&!lattice.debris.save())||!cache.put(now,previous,opt.nodes?lattice.shape:nullptr)))return fail("Ошибка записи кэша");
+  probe.reset(n);memset(lattice.debris.normalImpulse,0,n*sizeof(float));
+  if(!scanning&&!trial)probe.forces(scene,opt,structure,body,lattice,1.f/opt.rate,1,true);
+  if(!scanning&&((opt.fine()&&!lattice.debris.save())||!cache.put(now,previous,opt.nodes?lattice.shape:nullptr,probe.sample)))return fail("Ошибка записи кэша");
   if(opt.local()&&!scanning&&!trial)local.snapshot(0,flights,lattice,structure);
   busy=true;
   return true;
@@ -568,6 +578,7 @@ struct Simulation {
     ledger.contacts+=-work-irreversible;
    }else shards.energy.contacts-=work;
   }
+  ball.normalImpulse+=maxv(0.f,j);ball.target=id;
   ball.v+=impulse*(1/e.mass);
   if(id<0){
    if(ball.v.y<.09f&&len(ball.v)<.19f){ball.v={};ball.resting=true;}
@@ -708,6 +719,7 @@ struct Simulation {
    }
   }
   solveJoints(h);
+  for(int i=0;i<n;i++)body[i].normalImpulse=0;
   for(int i=0;i<n;i++){
    auto& a=body[i];if(a.pinned)continue;
    if(a.part){
@@ -731,6 +743,10 @@ struct Simulation {
   if(a!=body)memcpy(body,a,n*sizeof(Particle));
   for(int i=0;i<n;i++){
    auto& p=body[i];now[i].p=pos(p);
+   lattice.debris.normalImpulse[i]+=p.normalImpulse;
+   // A pinned support does not run its own Jacobi solve.
+   if(p.struck>=0&&body[p.struck].pinned)
+    lattice.debris.normalImpulse[p.struck]+=p.strike*p.kg;
    if(p.part&&p.hit>8.f&&p.struck<0)dropGuide(p.part);
   }
   return true;
@@ -848,6 +864,7 @@ struct Simulation {
   int frequency=opt.hz*opt.sub;float dt=1.f/frequency;
   bool save=!trial&&!scanning&&(tick+1)*opt.rate>=cache.frames*frequency;
   if(save)memcpy(last,now,n*sizeof(Pose));
+  memset(lattice.debris.normalImpulse,0,n*sizeof(float));
   // Align the variable population and the source lattice to the same clock.
   triggers(float(tick)/frequency);
   if(opt.nodes){
@@ -902,11 +919,13 @@ struct Simulation {
    if(awake)projectContacts();
   }
   MassFrame measured=heaviest();
+  float f=save?float(cache.frames*frequency-tick*opt.rate)/opt.rate:1;
+  if(!scanning&&!trial)probe.forces(scene,opt,structure,body,lattice,dt,f,save);
   if(save){
-   float f=float(cache.frames*frequency-tick*opt.rate)/opt.rate;
+   probe.capture(scene,opt,body,lattice,flights,cache.frames);
    for(int i=0;i<n;++i)snap[i]=blend(last[i],now[i],f);
    if(opt.nodes)for(int i=0;i<n;i++)snap[i].p=lattice.snap[i].center();
-   if(!cache.put(snap,MassFrame::blendAt(previous,measured,f),opt.nodes?lattice.snap:nullptr))return fail("Ошибка записи. Проверьте место на диске");
+   if(!cache.put(snap,MassFrame::blendAt(previous,measured,f),opt.nodes?lattice.snap:nullptr,probe.sample))return fail("Ошибка записи. Проверьте место на диске");
   }
   previous=measured;
   ++tick;elapsed=seconds()-startTime;

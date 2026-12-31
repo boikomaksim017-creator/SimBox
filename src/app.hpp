@@ -310,7 +310,7 @@ struct Application {
  void fileCommand(bool save,bool quick);
  void enterStudio();
  ImpactAudio audio;
- Renderer renderer;Simulation sim;Scene scene;Options options;Pose poses[MAX_N];NodeShape recorded[MAX_N];bool wires;
+ Renderer renderer;Simulation sim;Scene scene;Options options;Pose poses[MAX_N];NodeShape recorded[MAX_N];Probe readings[MAX_N];bool wires;
  Camera cam;Mode mode;int tool,selected,eventIndex,tab,speedIndex,focusFlight,dragItem,item,threads;
  bool showMass,playing,scrub,hidden,quit,measure,started,modified;double t,clock,noticeUntil;
  const char* notice;float dragX,startValue;Event brush;
@@ -347,7 +347,7 @@ struct Application {
   issue=BAKE_ISSUE;reason=sim.error;mode=EDIT;playing=scrub=false;notice=nullptr;
  }
  bool readFrame(){
-  bool bodies=sim.cache.sample(t,options.rate,poses,recorded);
+  bool bodies=sim.cache.sample(t,options.rate,poses,recorded,readings);
   if(bodies&&(!options.fine()||sim.lattice.debris.sample(t,options.rate)))return true;
   issue=READ_ISSUE;playing=scrub=false;notice=nullptr;
   reason=bodies?"Не удалось прочитать осколки из кэша":"Не удалось прочитать положение блоков из кэша";
@@ -788,13 +788,25 @@ struct Application {
    auto p=points[i];circle(p.x,p.y,5,0xff121920);circle(p.x,p.y,3,orange);
   }
  }
+ void showProbe(float x,float y,float w,Probe value,bool computed){
+  char msg[72];
+  for(int j=0;j<2;j++){
+   float next=y+j*24;
+   label(x,next,j?"Давление (оценка)":"Кинетическая энергия",13,muted);
+   double number=j?value.pascals:value.joules;
+   const char* scale=number>=1.e9?"Г":number>=1.e6?"М":number>=1000?"к":"";
+   if(j&&!computed)formatText(msg,"После расчёта");
+   else formatText(msg,"%.4g %s%s",number/(number>=1.e9?1.e9:number>=1.e6?1.e6:number>=1000?1000.:1.),scale,j?"Па":"Дж");
+   label(x+w,next,msg,minv(14.f,14.f*106/maxv(1.f,width(msg,14))),j?orange:0x86e5e8,2);
+  }
+ }
  void inspector(){
   float x=W-300,y=76;char s[128];
   if(options.local()&&showTrace){tracePanel(x,y);return;}
   if(options.adaptive()&&showEnergy){energyPanel(x,y);return;}
   auto& pieces=sim.lattice.debris;
   if(options.fine()){
-   float top=y+(selected<0?212:384);
+   float top=y+(selected<0?212:435);
    box(x,top,282,90,panel,9);
    formatText(s,"Осколки    %d / %d",pieces.track.visible,options.detail.limit);
    label(x+17,top+19,s,14,orange);
@@ -803,7 +815,7 @@ struct Application {
    formatText(s,"За весь расчёт    /    Сколов   %d",pieces.chips);
    label(x+17,top+68,pieces.blocked?"Лимит достигнут за время записи":s,13,pieces.blocked?orange:muted);
   }
-  box(x,y,282,selected<0?(options.nodes?206:162):(options.nodes?378:269),panel,9);
+  box(x,y,282,selected<0?(options.nodes?206:162):(options.nodes?429:319),panel,9);
   label(x+17,y+25,sim.partial?"Часть записи":"Запись",18);
   if(!sim.partial&&options.local()){
    if(btn(x+100,y+11,71,28,"Удар",1,14))showTrace=true;
@@ -823,18 +835,19 @@ struct Application {
    rect(x+15,y+155,250,1,border);formatText(s,"№ %d    %s    %.1f кг",selected+1,scene.title(selected),double(scene.bakeMass(selected,options)));label(x+17,y+182,s,16);
    V p=poses[selected].p*scene.dims.unit();formatText(s,"X  %.1f    Y  %.1f    Z  %.1f",double(p.x),double(p.y),double(p.z));label(x+17,y+213,s,14,muted);
    int f=clamp(int(t*options.rate),0,sim.cache.frames-2);
+   showProbe(x+17,y+269,248,readings[selected],true);
    if(options.nodes){
     if(options.fine()&&(recorded[selected].broken&NodeShape::rubble)){
      int count=0;for(int j=0;j<pieces.track.visible;j++)count+=pieces.parts[pieces.track.view[j].id].owner==selected;
-     formatText(s,"Распад блока    /    %d частей",count);label(x+17,y+284,s,15,orange);
-     label(x+17,y+318,"Выделены все его осколки",14,muted);
-     label(x+17,y+346,"Координаты центра масс",13,muted);
+     formatText(s,"Распад блока    /    %d частей",count);label(x+17,y+335,s,15,orange);
+     label(x+17,y+369,"Выделены все его осколки",14,muted);
+     label(x+17,y+397,"Координаты центра масс",13,muted);
     }else{
     int lost=0;for(int k=0;k<28;k++)lost+=int((recorded[selected].broken>>k)&1);
-    formatText(s,"8 узлов    /    %d из 28 связей",28-lost);label(x+17,y+275,s,14,white);
-    if(btn(x+14,y+292,254,32,"N     Каркас блока",wires,14))wires=!wires;
-    circle(x+22,y+348,4,0xffff7142);label(x+33,y+348,"Растяжение",13,muted);
-    circle(x+156,y+348,4,0xff47ceff);label(x+167,y+348,"Сжатие",13,muted);
+    formatText(s,"8 узлов    /    %d из 28 связей",28-lost);label(x+17,y+326,s,14,white);
+    if(btn(x+14,y+343,254,32,"N     Каркас блока",wires,14))wires=!wires;
+    circle(x+22,y+399,4,0xffff7142);label(x+33,y+399,"Растяжение",13,muted);
+    circle(x+156,y+399,4,0xff47ceff);label(x+167,y+399,"Сжатие",13,muted);
    }
    }
    Pose* a=sim.cache.at(f);Pose* b=sim.cache.at(f+1);
@@ -960,7 +973,7 @@ struct Application {
   if(!hidden&&mode==EDIT&&((input.x<236&&input.y<645)||(input.x>=W-354&&input.y<653)))return;
   if(!hidden&&mode==PLAYBACK&&hover(18,76,268,showMass?275:34))return;
   if(!hidden&&mode==PLAYBACK&&options.adaptive()&&hover(W-310,76,310,484)&&(showEnergy||showTrace))return;
-  if(!hidden&&mode==PLAYBACK&&input.x>W-310&&input.y<(selected<0?(options.nodes?282:245):(options.nodes?457:352))+(options.fine()?100:0))return;
+  if(!hidden&&mode==PLAYBACK&&input.x>W-310&&input.y<(selected<0?(options.nodes?282:245):(options.nodes?508:400))+(options.fine()?100:0))return;
   V dir=cam.ray(input.x,input.y,W,Ht);
   float entry=0;
   int index=mode==PLAYBACK&&options.nodes?pickNodes(recorded,scene.n,cam.p,dir,options.fine()?&sim.lattice.debris:nullptr):pick(poses,scene.n,cam.p,dir,&scene,&entry,-1,!options.detail.grid);

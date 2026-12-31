@@ -25,7 +25,7 @@ typedef struct {
  int live,part,pinned;
  Axis axis[3],omega;
  int struck,form;
- float strike,kg,mu,bounce;
+ float strike,kg,mu,bounce,normalImpulse;
 } Particle;
 #define BUCKETS 16384
 FUNC int cellcoord(float x){float v=x*.96f;return (int)v-(v<(int)v);}
@@ -175,7 +175,7 @@ FUNC void contact(int i,MEM const Particle* state,MEM Particle* out,MEM const in
  if(a.pinned){out[i]=a;return;}
  int ix=cellcoord(a.x),iy=cellcoord(a.y),iz=cellcoord(a.z);
  Axis dp=ax(0,0,0),dv=dp,dw=dp,v=ax(a.vx,a.vy,a.vz);
- int touches=0;
+ float normalSum=0;int touches=0;
  for(int x=ix-1;x<=ix+1;x++)for(int y=iy-1;y<=iy+1;y++)for(int z=iz-1;z<=iz+1;z++){
   for(int j=grid[bucket(x,y,z)];j!=-1;j=grid[BUCKETS+j]){
    if(j==i)continue;
@@ -206,6 +206,7 @@ FUNC void contact(int i,MEM const Particle* state,MEM Particle* out,MEM const in
     float pairBounce=lesser(1.f,bounce*((a.bounce+b.bounce)/.48f));
     float pairFriction=friction*((a.mu+b.mu)/1.16f);
     float jn=-vn*(1.f+(vn<-.85f?pairBounce:0.f))/effective;
+    normalSum+=jn;
     Axis tangent=minus3(rel,mul3(n,vn));
     float jt=lesser(.24f*share,pairFriction*jn*invlen(product(tangent,tangent)+1.e-10f));
     Axis impulse=minus3(mul3(n,jn),mul3(tangent,jt));
@@ -217,6 +218,7 @@ FUNC void contact(int i,MEM const Particle* state,MEM Particle* out,MEM const in
   }
  }
  float relax=touches>1?1.45f/touches:1.f;
+ a.normalImpulse+=normalSum*relax*a.kg;
  a.x+=dp.x*relax;a.y+=dp.y*relax;a.z+=dp.z*relax;
  v=plus3(v,mul3(dv,relax));a.omega=plus3(a.omega,mul3(dw,relax));
  // A tilted block touches the ground with a corner or an edge.
@@ -230,6 +232,7 @@ FUNC void contact(int i,MEM const Particle* state,MEM Particle* out,MEM const in
   if(pointVelocity.y<0){
    float closing=-pointVelocity.y;
    float amount=closing*(1.f+(closing>.9f?bounce:0.f))/(1.f+spinMass(&a,cross3(r,up)));
+   a.normalImpulse+=amount*a.kg;
    Axis slide=ax(pointVelocity.x,0,pointVelocity.z);
    float drag=lesser(.27f,amount*friction*invlen(product(slide,slide)+1.e-10f));
    Axis impulse=minus3(mul3(up,amount),mul3(slide,drag));

@@ -23,7 +23,7 @@ static void run(){
 static void drop(int quality,bool disk){
  o.defaults();o.nodes=true;o.duration=2;o.quality=quality;o.disk=disk;
  s.make(3);for(int i=0;i<8;i++){s.add(i*2-7,8,0);s.set(i,palette[i].paint);}
- assert(o.bytes(8)==128ull*8*121);
+ assert(o.bytes(8)==(128ull+sizeof(Probe))*8*121);
  run();sample(1.5);
  printf("Node drop quality %d: rubber %.4f, brick %.4f, glass %x, disk %d\n",quality,poses[5].p.y,poses[1].p.y,cells[4].broken,int(disk));
  fflush(stdout);

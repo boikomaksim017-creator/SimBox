@@ -24,7 +24,7 @@ inline void Application::instruments(){
  bool canvas=!overInstruments()&&!input.right&&input.y>60&&input.y<Ht-(studio?71:mode==EDIT?94:134);
  if(studio)canvas=canvas&&input.x>247&&input.x<W-315&&!hover(W*.5f-222,73,400,44)&&!hover(W*.5f-306,Ht-122,560,39);
  else if(mode==EDIT)canvas=canvas&&input.x>236&&input.x<W-354;
- else canvas=canvas&&!(showEnergy&&hover(W-310,76,310,484))&&!hover(18,76,268,showMass?275:34)&&!(input.x>W-310&&input.y<(selected<0?282:457)+(options.fine()?100:0));
+ else canvas=canvas&&!(showEnergy&&hover(W-310,76,310,484))&&!hover(18,76,268,showMass?275:34)&&!(input.x>W-310&&input.y<(selected<0?282:508)+(options.fine()?100:0));
  float scale=scene.dims.unit(),depth=300;
  bool replay=mode==PLAYBACK;
  V ray=cam.ray(input.x,input.y,W,Ht);
@@ -78,19 +78,22 @@ inline void Application::instruments(){
   int kind=ball?e.material-1:scene.surface[id].kind;
   float mass=ball?e.massKg():studio?scene.kg[id]:scene.bakeMass(id,options);
   float rho=ball?e.density():mass/partVolume(scene.form[id],scene.dims.edge,scene.part[id]);
-  float infoX=input.x+24,infoY=clamp(input.y+16,175.f,Ht-301);
+  float infoX=input.x+24,infoY=clamp(input.y+16,169.f,Ht-353);
   if(infoX+284>W-(studio?315:mode==EDIT?354:315))infoX=input.x-306;
-  box(infoX,infoY,282,149,0xfa131c25,8);
+  box(infoX,infoY,282,202,0xfa131c25,8);
   int slot=ball?e.ball.recipe:scene.recipe[id];
   rect(infoX,infoY+13,3,22,scene.recipes.has(slot)?scene.recipes.get(slot).color:kind<0?orange:palette[kind].rgb);
   formatText(msg,"%s %d    /    %s",ball?"Снаряд":fractured?"Исх. блок":formTitle(scene.form[id]),(ball?shot:id)+1,ball?scene.ballTitle(e):scene.title(id));
   label(infoX+14,infoY+23,msg,minv(15.f,15.f*251/maxv(1.f,width(msg,15))),white);
-  formatText(msg,"%s   %.4g м      /      %.5g кг",ball||scene.form[id]==SPHERE?"Диаметр":scene.form[id]?"Габарит":"Ребро",double(ball?e.diameter:scene.dims.edge),double(mass));
+  formatText(msg,"%s   %.4g м      /      %.5g кг",ball||scene.form[id]==SPHERE?"Диаметр":scene.form[id]?"Габарит":"Ребро",double(ball?2*e.ballRadius():scene.dims.edge),double(mass));
   label(infoX+14,infoY+51,msg,14,white);
   formatText(msg,"Плотность      %.6g кг/м³",double(rho));label(infoX+14,infoY+77,msg,14,0x86e5e8);
+  Probe stats=ball||!replay?Probe{}:readings[id];
   if(ball){
    float speed=replay?len(sim.flights[shot].sample(t,sim.opt).v)*scale:e.speed;
-   formatText(msg,"%.4g м/с      /      %.5g кДж",double(speed),.0005*mass*speed*speed);
+   stats.joules=.5f*mass*speed*speed;
+   if(replay)stats.pascals=sim.flights[shot].pressure(t,sim.opt,2*e.ballRadius(),mass);
+   formatText(msg,"Скорость      %.4g м/с",double(speed));
   }else{
    auto mat=scene.surface[id];
    formatText(msg,"Трение  %.2f     Отскок  %.2f",double(mat.friction),double(mat.restitution));
@@ -99,6 +102,8 @@ inline void Application::instruments(){
   V a=point*scale;
   formatText(msg,"X %.2f    Y %.2f    Z %.2f м",double(a.x),double(a.y),double(a.z));
   label(infoX+14,infoY+128,msg,13,muted);
+  rect(infoX+14,infoY+144,254,1,border);
+  showProbe(infoX+14,infoY+162,254,stats,replay);
  }
  box(x,y,512,41,panel,7);
  formatText(msg,studio?"Масштаб   %.4g м":"Деталь   %.4g м",double(scene.dims.edge));

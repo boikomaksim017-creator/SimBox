@@ -63,6 +63,18 @@ static int studioSmoke(){
  while(app.mode==BAKE)app.work();
  if(app.mode!=PLAYBACK||app.recovery.pending)return 244;
  app.cam.yaw=-.48f;app.cam.tilt=-.305f;app.cam.basis();app.cam.p=V{-.32f,1.8f,0}-app.cam.d*11.4f;
+ app.playing=false;app.t=.3;frame();
+ auto& flight=app.sim.flights[0];
+ if(flight.first<=0)return 253;
+ auto& hitKey=flight.keys[flight.first];int target=hitKey.target;
+ if(target<0||target>=s.n||hitKey.normalImpulse<=0)return 254;
+ app.t=double(int(hitKey.time*app.options.rate)+1)/app.options.rate;frame();
+ if(!(app.readings[target].pascals>0))return 255;
+ app.selected=target;app.meter.info=true;
+ Point aim=app.cam.project(app.poses[target].p,1440,840);
+ app.mouseX=aim.x;app.mouseY=aim.y;
+ frame();shot("inspector");
+ app.meter.info=false;app.selected=-1;
  app.playing=false;app.t=.17;frame();key('V');shot("video-settings");
  if(app.exporting!=Application::SETUP)return 245;
  click(501,366);click(506,449);key(13);

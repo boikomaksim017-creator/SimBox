@@ -19,7 +19,7 @@ static u32 snapshot(){
   }
  }
  auto& t=sim.flights[0];
- for(int i=0;i<t.count;i++){auto pt=t.keys[i];hash(&pt.p,sizeof(V));hash(&pt.v,sizeof(V));hash(&pt.time,sizeof(double));}
+ for(int i=0;i<t.count;i++){auto pt=t.keys[i];hash(&pt.p,sizeof(V));hash(&pt.v,sizeof(V));hash(&pt.time,sizeof(double));hash(&pt.normalImpulse,sizeof(float));hash(&pt.target,sizeof(int));}
  return h;
 }
 // These cases run in separate processes so no solver buffers survive.

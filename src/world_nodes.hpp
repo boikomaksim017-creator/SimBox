@@ -553,6 +553,10 @@ struct NodeLattice {
   }
   float depth=minv(best,.08f);
   if(approach<-.85f)depth=maxv(depth,minv(.08f,-bounce*approach*dt-dot(norm,rel)));
+  // XPBD displacement divided by inverse mass and dt gives N·s
+  // in solver coordinates. Do not include the tangential correction.
+  float j=depth/(mobility*dt);
+  debris.normalImpulse[a.i]+=j;debris.normalImpulse[b.i]+=j;
   V push=norm*depth-slide*minv(1.f,friction*depth/maxv(len(slide),1.e-7f));
   correct(a.i,x.mask,push*(x.share/mobility));correct(b.i,y.mask,push*(-y.share/mobility));
  }
@@ -575,6 +579,7 @@ struct NodeLattice {
    V d=p-b.old[k];d.y=0;
    float bounce=clamp(options.restitution*surface.restitution/.24f,0.f,1.f);
    float lift=h-p.y;
+   debris.normalImpulse[i]+=lift/(b.inv[k]*dt);
    debris.observe(i,maxv(0.f,-b.v[k].y),len(d)/dt);
    if(b.v[k].y<-.85f){b.impact[k]=-b.v[k].y;b.floorSpeed[k]=-bounce*b.v[k].y;}
    float slide=minv(1.f,options.friction*surface.friction/.58f*lift/maxv(len(d),1.e-7f));

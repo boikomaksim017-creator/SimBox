@@ -39,7 +39,7 @@ struct Recovery {
  const char* framesPath()const{return testing?"Test-Frames.sbd":"SimBox-Frames.sbd";}
  const char* scratchPath()const{return testing?"Test-Resume.tmp":"SimBox-Resume.tmp";}
  bool testing;
- static constexpr u32 magic=0x52425853,version=901;
+ static constexpr u32 magic=0x52425853,version=902;
  static constexpr u32 layout=sizeof(Particle)*127+sizeof(Options)*13+sizeof(ShardWorld::Fragment)*31+sizeof(Scene);
  bool inspect(bool test=false){
   testing=test;enabled=true;pending=warning=false;last={};savedAt=seconds();
@@ -66,7 +66,7 @@ struct Recovery {
    stream.one(m);
    auto p=stream.reading?(Pose*)cache.pair[1]:cache.at(k);
    if(!p||!stream.data(p,cache.stride))return false;
-   if(stream.reading&&!cache.put(p,m,s.opt.nodes?(const NodeShape*)(p+s.n):nullptr))return false;
+   if(stream.reading&&!cache.put(p,m,s.opt.nodes?(const NodeShape*)(p+s.n):nullptr,cache.readings(p)))return false;
    if(s.opt.fine()){
     int count=stream.reading?0:track.pages[k].count;stream.one(count);
     if(!stream.ok||count<0||count>maxLeaves)return false;
@@ -82,7 +82,7 @@ struct Recovery {
  }
  bool physics(Simulation& s,TapeIO& f){
   int n=s.n;auto& g=s.structure;
-  f.one(s.moving);f.one(s.pieceCount);
+  f.many(s.probe.integrated,n);f.one(s.moving);f.one(s.pieceCount);
   if(!f.ok||s.pieceCount<0||s.pieceCount>n)return false;
   f.many(s.pieces,s.pieceCount+1);f.many(s.owner,n);f.one(s.largest);f.one(s.linksLost);
   f.many(s.grounded,n);f.one(s.awake);f.one(s.previous);f.one(s.fired);f.one(s.recheck);
