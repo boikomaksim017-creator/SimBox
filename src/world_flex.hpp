@@ -46,28 +46,52 @@ struct ElasticSection {
  }
 };
 
+// A damaged support can move the critical joint to a different course.
+// The new joint accounts for its own relative rotation only. Store the
+// part of each block's motion outside that mode, including the motion
+// below the new joint. This state belongs to the solver, never the player.
+struct FlexRemainder {
+ V shift,velocity,tilt,rate;
+ float frequency;
+ bool moving()const{
+  return dot(shift,shift)+dot(velocity,velocity)+dot(tilt,tilt)+dot(rate,rate)>1.e-14f;
+ }
+ // Exact unforced solution of x'' + 2 w x' + w^2 x = 0. Unloading the
+ // previous joint dissipates energy at its own natural time scale. It
+ // cannot supply another kick each time the contact graph is rebuilt.
+ void advance(float dt){
+  float decay=float(exp(-frequency*dt));
+  auto relax=[&](V& x,V& v){
+   V drift=(v+x*frequency)*dt;
+   x=(x+drift)*decay;
+   v=(v-drift*frequency)*decay;
+  };
+  relax(shift,velocity);relax(tilt,rate);
+  if(!moving())*this={};
+ }
+};
+
 struct Bending {
  ElasticSection section;
  V tilt,rate,kick;
- float peak;
- int base;
+ float peak,frequency;
  bool active;
- void bind(const ElasticSection& s,bool excited,int root){
-  if(base!=root||section.level!=s.level||!active){
-   tilt=rate=kick={};
-  }
-  base=root;section=s;active=excited||s.load>1||dot(tilt,tilt)>0||dot(rate,rate)>0;
+ void bind(const ElasticSection& s,bool excited,V angle,V speed,float strength){
+  section=s;tilt=angle;rate=speed;kick={};
+  active=excited||s.load>1||dot(tilt,tilt)>0||dot(rate,rate)>0;
   peak=s.load;
+  double det=s.inertia.xx*s.inertia.zz-s.inertia.xz*s.inertia.xz;
+  double trace=s.inertia.xx*s.faces.zz+s.inertia.zz*s.faces.xx-2*s.inertia.xz*s.faces.xz;
+  frequency=root(float(ElasticSection::spring*strength*trace/det));
  }
- void advance(float dt,const Options& opt){
+ void advance(float dt,const Options& opt,V residualCM){
   const auto& s=section;
   if(dot(kick,kick)>0){rate+=s.inertia.solve(kick);kick={};active=true;}
   if(!active)return;
   float k=ElasticSection::spring*opt.strength;
   // Bound the integration step using trace(I^-1 K), an upper bound on
   // both natural frequencies. A small joint can be much stiffer than a tower.
-  double det=s.inertia.xx*s.inertia.zz-s.inertia.xz*s.inertia.xz;
-  float freq=root(float(k*(s.inertia.xx*s.faces.zz+s.inertia.zz*s.faces.xx-2*s.inertia.xz*s.faces.xz)/det));
+  float freq=frequency;
   int steps=clamp(int(freq*dt*3)+1,1,64);
   float h=dt/steps;
   // Implicit midpoint for the spring and viscous terms. This remains
@@ -76,7 +100,7 @@ struct Bending {
   PlaneMatrix system={drag*s.inertia.xx+c*s.faces.xx,drag*s.inertia.xz+c*s.faces.xz,
                       drag*s.inertia.zz+c*s.faces.zz};
   for(int j=0;j<steps;j++){
-   V arm=rotate(bendRotation(tilt),s.cm-s.pivot);
+   V arm=rotate(bendRotation(tilt),s.cm-s.pivot)+residualCM;
    V moment=bendMoment(arm,{0,-s.mass*opt.gravity,0});
    V middle=system.solve(s.inertia.times(rate)+(moment-s.faces.times(tilt)*k)*(.5f*h));
    tilt+=middle*h;rate=middle*2-rate;

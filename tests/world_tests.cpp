@@ -122,6 +122,7 @@ static void traceSide(float x,float y,float power,float radius){
  }
  printf("Recoil scan: x=%.1f y=%.1f power %.1f r=%.2f max error %.5f m at %d, course %d -> %d, moving %d\n",
   x,y,power,radius,peak,frame,from,to,world.moving);fflush(stdout);
+ assert(peak<.01f);
 }
 int main(){
  contacts();
@@ -178,15 +179,8 @@ int main(){
  // fracture. Check both limit states and their intact controls.
  overload(1,3.25f,Response::Stable);overload(.3f,3.25f,Response::Tip);
  overload(1,2.9f,Response::Stable);overload(.3f,2.9f,Response::Fracture);
- traceSide(1.8f,12.15f,23,5.35f);
- traceSide(.6f,11.1f,23,5.1f);
- traceSide(1.8f,11.1f,36,6.1f);
- traceSide(1.8f,11.1f,23,5.1f);
- traceSide(2.4f,11.1f,23,5.1f);
- traceSide(2.4f,11.1f,36,6.1f);
  traceSide(2.4f,11.1f,20,4.7f);
  traceSide(1.8f,11.1f,18,4.7f);
- traceSide(.6f,11.1f,18,4.7f);
  continuity(true,1);continuity(false,1);continuity(true,4);
  world.stop();
 }

@@ -113,20 +113,57 @@ struct Simulation {
  Bending modes[MAX_N];
  int owner[MAX_N],members[MAX_N],starts[MAX_N],modeRoots[MAX_N],modeCount,memberCount;
  V impulses[MAX_N];float fatigue[MAX_N];
+ FlexRemainder remainder[MAX_N];
+ V lean[MAX_N];
+ int fixedIds[MAX_N],fixedCount;
+ static V rateOf(const Particle& p){return {-p.omega.z,0,p.omega.x};}
  void bindFlex(int root,int count){
   auto& sec=structure.best;
   if(!sec.count)return;
   bool excited=false;
   for(int k=0;k<count;k++){
    int i=structure.queue[k];
-   if(damage[i]>0||fatigue[i]>0||dot(impulses[i],impulses[i])>0){excited=true;break;}
+   if(damage[i]>0||fatigue[i]>0||dot(impulses[i],impulses[i])>0||
+      dot(lean[i],lean[i])>0||remainder[i].moving()){excited=true;break;}
    for(int j:structure.neighbor[i])if(j>=0&&body[j].live){excited=true;break;}
   }
+  // Recover the strain across surviving contacts, independent of the
+  // component's first block. A rigidly moving pair has no relative strain.
+  MassProperties angles={},rates={};
   modeRoots[modeCount++]=root;starts[root]=memberCount;
-  modes[root].bind(sec,excited,root);
   for(int k=0;k<sec.count;k++){
    int i=structure.flexIds[k];members[memberCount++]=i;owner[i]=root;
+   int b=structure.neighbor[i][3];
+   if(structure.cell[i][1]!=sec.level||b<0||body[b].live)continue;
+   float w=structure.capacity(scene,i,b);
+   angles.add(lean[i]-lean[b],w);
+   rates.add(rateOf(body[i])-rateOf(body[b]),w);
   }
+  modes[root].bind(sec,excited,angles.center(),rates.center(),opt.strength);
+ }
+ // Rebase once after the last split, before applying this step's impulses.
+ // At dt=0, new mode + remainder equals the old position, velocity and spin.
+ void transferMotion(){
+  for(int i=0;i<n;i++)if(!body[i].live){
+   auto& f=remainder[i];
+   V p=scene.home[i],v={},angle={},rate={};
+   if(owner[i]>=0){
+    const auto& m=modes[owner[i]];
+    angle=m.tilt;rate=m.rate;
+    V pivot=m.section.pivot;
+    V offset=rotate(bendRotation(angle),p-pivot);
+    p=pivot+offset;v=cross(bendAngular(rate),offset);
+   }
+   f.shift=pos(body[i])-p;f.velocity=vel(body[i])-v;
+   f.tilt=lean[i]-angle;f.rate=rateOf(body[i])-rate;
+   if(!f.moving()||f.frequency<=0)f={};
+  }
+ }
+ void setMotion(int i,V p,V v,V angle,V rate){
+  Particle& a=body[i];lean[i]=angle;
+  now[i]={p,bendRotation(angle)};
+  a.x=p.x;a.y=p.y;a.z=p.z;a.vx=v.x;a.vy=v.y;a.vz=v.z;
+  orient(a,now[i].q);a.omega=axis3(bendAngular(rate));
  }
  void transmit(int i,V impulse){
   int root=owner[i];
@@ -135,22 +172,38 @@ struct Simulation {
   m.kick+=bendMoment(pos(body[i])-m.section.pivot,impulse);
  }
  void flexStep(float dt){
+  for(int i=0;i<n;i++){
+   // Queue collision reactions by block so a new root cannot lose them.
+   if(dot(impulses[i],impulses[i])>0){transmit(i,impulses[i]);impulses[i]={};}
+   auto& f=remainder[i];
+   if(!body[i].live&&owner[i]<0&&f.moving()){
+    f.advance(dt);setMotion(i,scene.home[i]+f.shift,f.velocity,f.tilt,f.rate);
+   }
+  }
   for(int j=0;j<modeCount;j++){
    int root=modeRoots[j];Bending& m=modes[root];const auto& sec=m.section;
-   m.advance(dt,opt);if(!m.active)continue;
+   MassProperties residual={};
+   for(int k=0;k<sec.count;k++){
+    int i=members[starts[root]+k];auto& f=remainder[i];
+    if(f.moving()){
+     f.advance(dt);residual.add(f.shift,scene.kg[i]);m.active=true;
+    }
+   }
+   V extra=residual.center()*(float(residual.kg)/sec.mass);
+   m.advance(dt,opt,extra);if(!m.active)continue;
    Q q=bendRotation(m.tilt);V omega=bendAngular(m.rate);
    V slope=m.tilt*(sec.spring*opt.strength);
-   V armCM=sec.cm-sec.pivot,shift=rotate(q,armCM)-armCM;
+   V armCM=sec.cm-sec.pivot,shift=rotate(q,armCM)-armCM+extra;
    bool nearEdge=::root(shift.x*shift.x+shift.z*shift.z)>sec.restMargin;
    if(nearEdge)structure.bearing.reset();
    m.peak=0;
    for(int k=0;k<sec.count;k++){
-    int i=members[starts[root]+k];Particle& a=body[i];if(a.live)continue;
+    int i=members[starts[root]+k];if(body[i].live)continue;
+    auto& f=remainder[i];
+    // RMS natural angular frequency of the two bending coordinates.
+    if(!f.moving())f.frequency=.70710678f*m.frequency;
     V arm=scene.home[i]-sec.pivot,offset=rotate(q,arm);
-    V p=sec.pivot+offset,v=cross(omega,offset);
-    now[i]={p,q};
-    a.x=p.x;a.y=p.y;a.z=p.z;a.vx=v.x;a.vy=v.y;a.vz=v.z;
-    orient(a,q);a.omega=axis3(omega);
+    setMotion(i,sec.pivot+offset+f.shift,cross(omega,offset)+f.velocity,m.tilt+f.tilt,m.rate+f.rate);
     int below=structure.neighbor[i][3];
     if(structure.cell[i][1]!=sec.level||below<0||body[below].live)continue;
     if(nearEdge)structure.bearing.support(structure.cell[i][0],scene.home[i]);
@@ -172,30 +225,26 @@ struct Simulation {
    }
   }
  }
- void restoreStatic(){
-  for(int i=0;i<n;++i)if(!body[i].live){
-   V p=scene.home[i];Particle& a=body[i];a.x=p.x;a.y=p.y;a.z=p.z;
-   a.vx=a.vy=a.vz=0;a.omega={};now[i]={p,{0,0,0,1}};orient(a,now[i].q);
-  }
-  for(int i=0;i<n;i++)if(dot(impulses[i],impulses[i])>0){
-   transmit(i,impulses[i]);impulses[i]={};
-  }
- }
  void considerFixed(int count){
   if(count<2)return;
   auto m=MassProperties::of(scene,structure.queue,count);
-  if(m.kg>fixed.kg)fixed={m.center(),{},float(m.kg),-1-structure.queue[0],false};
+  if(m.kg>fixed.kg){
+   fixed={m.center(),{},float(m.kg),-1-structure.queue[0],false};
+   fixedCount=count;memcpy(fixedIds,structure.queue,count*sizeof(int));
+  }
  }
  MassFrame heaviest()const{
   MassFrame m=fixed;
   if(m.id<0){
    int r=-1-m.id;
-   const Bending& b=modes[r];
-   if(b.active&&b.section.count&&owner[members[starts[r]]]==r){
-    V arm=b.section.cm-b.section.pivot;
-    m.center+=(rotate(bendRotation(b.tilt),arm)-arm)*(b.section.mass/m.kg);
-    m.angle=len(b.tilt);m.demand=b.peak;
+   MassProperties measured={};float angle=0;
+   for(int k=0;k<fixedCount;k++){
+    int i=fixedIds[k];measured.add(pos(body[i]),scene.kg[i]);
+    angle=maxv(angle,dot(lean[i],lean[i]));
    }
+   m.center=measured.center();m.angle=root(angle);
+   const Bending& b=modes[r];
+   if(b.active&&b.section.count&&owner[members[starts[r]]]==r)m.demand=b.peak;
   }
   for(int j=1;j<=pieceCount;j++){
    const Piece& p=pieces[j];
@@ -231,6 +280,7 @@ struct Simulation {
   if(!cache.init(budget,n,&compute))return fail("Не удалось создать кэш. Проверьте лимит");
   moving=tick=0;memset(fired,0,sizeof(fired));memset(damage,0,sizeof(damage));
   pieceCount=modeCount=memberCount=0;recheck=true;
+  memset(lean,0,sizeof(lean));memset(remainder,0,sizeof(remainder));
   memset(modes,0,sizeof(modes));memset(impulses,0,sizeof(impulses));memset(fatigue,0,sizeof(fatigue));
   memset(owner,255,n*sizeof(int));
   for(int i=0;i<n;i++){V p=scene.home[i];body[i]={};body[i].kg=scene.kg[i];
@@ -391,7 +441,7 @@ struct Simulation {
   bool save=!trial&&(tick+1)*opt.rate>=cache.frames*frequency;
   if(save)memcpy(last,now,n*sizeof(Pose));
   triggers(float(tick)/frequency,dt);
-  if(recheck){supports();checkPivots();restoreStatic();}
+  if(recheck){supports();checkPivots();transferMotion();}
   flexStep(dt);
   if(moving){
    float damp=1.f/(1+opt.drag*dt);
@@ -444,7 +494,7 @@ struct Simulation {
     // Damage the actual struck neighbour only.
     int j=p.struck;
     if(j>=0&&!body[j].live&&p.strike>.25f)
-     transmit(j,unit(pos(body[j])-pos(p))*(p.strike*p.kg));
+     impulses[j]+=unit(pos(body[j])-pos(p))*(p.strike*p.kg);
     if(j>=0&&!body[j].live&&p.strike>7*opt.strength*scene.surface[j].hardness){
      damage[j]+=p.strike*.30f;
      if(damage[j]>opt.strength*(2*scene.surface[j].hardness+.48f*structure.degree[j])){

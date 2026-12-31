@@ -29,7 +29,7 @@ jobs:
           done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: SimBox-0.2.1-frames
+          name: SimBox-0.2.2-frames
           path: build/*.png
           if-no-files-found: error
           retention-days: 10
@@ -68,14 +68,14 @@ jobs:
         run: |
           New-Item -ItemType Directory -Path dist | Out-Null
           Copy-Item build/Release/SimBox.exe, build/Tower-Sway.sbx, build/Tower-Side.sbx, README.md, assets/LICENSE-OpenSans.txt, assets/OpenSans-NOTICE.txt dist/
-          Rename-Item dist/SimBox.exe SimBox-0.2.1.exe
-          $sha = (Get-FileHash dist/SimBox-0.2.1.exe -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$sha  SimBox-0.2.1.exe" | Set-Content dist/SHA256SUMS.txt -Encoding ascii
+          Rename-Item dist/SimBox.exe SimBox-0.2.2.exe
+          $sha = (Get-FileHash dist/SimBox-0.2.2.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$sha  SimBox-0.2.2.exe" | Set-Content dist/SHA256SUMS.txt -Encoding ascii
           "Commit $env:GITHUB_SHA" | Set-Content dist/BUILD.txt -Encoding ascii
           Write-Host "SimBox.exe SHA256 $sha"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: SimBox-0.2.1-windows-x64
+          name: SimBox-0.2.2-windows-x64
           path: dist/
           if-no-files-found: error
           retention-days: 30

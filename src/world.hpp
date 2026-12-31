@@ -40,6 +40,9 @@ struct Masonry {
  static float cohesion(const Scene& scene,int i,int j){
   return minv(scene.surface[i].bond,scene.surface[j].bond);
  }
+ static float capacity(const Scene& scene,int i,int j){
+  return cohesion(scene,i,j)*minv(scene.surface[i].hardness,scene.surface[j].hardness);
+ }
  void build(const Scene& scene){
   memset(neighbor,255,sizeof(neighbor));
   memset(degree,0,sizeof(degree));
@@ -81,13 +84,10 @@ struct Masonry {
   auto supports=[&](int i){
    int b=neighbor[i][3];return cell[i][1]==level&&b>=0&&!body[b].live;
   };
-  auto capacity=[&](int i){
-   int b=neighbor[i][3];
-   return cohesion(scene,i,b)*minv(scene.surface[i].hardness,scene.surface[b].hardness);
-  };
+  auto weightOf=[&](int i){return capacity(scene,i,neighbor[i][3]);};
   MassProperties contact={};
   for(int j=0;j<size;j++){
-   int i=upper[j];if(supports(i))contact.add(scene.home[i],capacity(i));
+   int i=upper[j];if(supports(i))contact.add(scene.home[i],weightOf(i));
   }
   if(contact.kg<=0)return;
   section.level=level;section.count=size;section.area=float(contact.kg);
@@ -96,7 +96,7 @@ struct Masonry {
   section.restMargin=bearing.evaluate(mass,level).margin;
   for(int j=0;j<size;j++){
    int i=upper[j];V d=scene.home[i]-section.pivot;
-   if(supports(i))section.faces.add(capacity(i),d,section.localArea);
+   if(supports(i))section.faces.add(weightOf(i),d,section.localArea);
    section.inertia.add(scene.kg[i],d,d.y*d.y+2*section.localArea);
   }
   float weight=section.mass*opt.gravity;
@@ -163,8 +163,8 @@ struct Masonry {
     if(cell[i][1]==0)rows[c].feet++;
     int j=neighbor[i][2*a];
     if(j>=0&&!body[j].live){
-     float capacity=cohesion(scene,i,j)*minv(scene.surface[i].hardness,scene.surface[j].hardness);
-     rows[c].addFace(float(cell[i][1]),(scene.home[i]+scene.home[j])*.5f,capacity);
+     float joint=capacity(scene,i,j);
+     rows[c].addFace(float(cell[i][1]),(scene.home[i]+scene.home[j])*.5f,joint);
     }
    }
    auto assess=[&](int section,float moment,float shear){
