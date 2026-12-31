@@ -6,7 +6,8 @@
 struct Work {
  const Particle* in; Particle* out; const int* grid;
  int n;float bounce,friction,dt;
- void run(int a,int b){for(int i=a;i<b;++i)contact(i,in,out,grid,bounce,friction,dt);}
+ void* context;void (*batch)(void*,int,int);
+ void run(int a,int b){if(batch){batch(context,a,b);return;}for(int i=a;i<b;++i)contact(i,in,out,grid,bounce,friction,dt);}
 };
 struct Pool {
  int n;Work job;
@@ -21,7 +22,7 @@ struct Pool {
 #endif
    Worker& s=*(Worker*)p;Pool& pool=*s.owner;
    for(;;){
-    s.go.wait();Work& j=pool.job;if(!j.in)break;
+    s.go.wait();Work& j=pool.job;if(!j.in&&!j.batch)break;
     j.run(j.n*s.id/pool.n,j.n*(s.id+1)/pool.n);s.done.send();
    }return 0;
   }
@@ -44,7 +45,7 @@ struct Pool {
   job.run(0,job.n/n);for(int i=1;i<n;i++)w[i].done.wait();
  }
  void stop(){
-  job.in=nullptr;
+  job={};
   for(int i=1;i<n;i++){
    Worker& s=w[i];s.go.send();
 #ifdef _WIN32

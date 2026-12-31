@@ -1,6 +1,6 @@
 #pragma once
 #include "compute.hpp"
-#include "world.hpp"
+#include "world_nodes.hpp"
 // Playback tracks only the heaviest coherent assembly. Cache the measured
 // centres with the poses so scrubbing never consults the final physics state.
 struct MassFrame {
@@ -9,7 +9,7 @@ struct MassFrame {
  int id; // grounded component < 0, detached piece > 0, no assembly = 0
  bool bearing;
  float angle,demand;
- int total,failed;
+ int total,failed,struts;
  static MassFrame blendAt(MassFrame a,MassFrame b,float f){
   if(f>=1)return b;
   if(a.id==b.id&&a.kg==b.kg){
@@ -25,10 +25,12 @@ struct Cache {
   double frame=clamp(time*hz,0.,double(frames-1));int i=int(frame);
   return MassFrame::blendAt(massFrames[i],massFrames[minv(i+1,frames-1)],float(frame-i));
  }
- Compute* video;Pose *ram, pair[2][MAX_N];Temp file;int n,frames,loaded[2];u32 stride;
+ static constexpr int limit=MAX_N*(sizeof(Pose)+sizeof(NodeShape));
+ alignas(Pose) byte pair[2][limit];
+ Compute* video;byte* ram;bool nodes;Temp file;int n,frames,loaded[2];u32 stride;
  void clear(){if(massFrames)free(massFrames);massFrames=nullptr;if(ram)free(ram);ram=nullptr;video=nullptr;file.close();frames=0;loaded[0]=loaded[1]=-1;}
  bool init(Options o,int count,Compute* machine){
-  clear();n=count;stride=n*sizeof(Pose);
+  clear();n=count;nodes=o.nodes;stride=n*(sizeof(Pose)+(nodes?sizeof(NodeShape):0));
   massFrames=(MassFrame*)malloc(o.frames()*sizeof(MassFrame));if(!massFrames)return false;
   if(o.video){
    if(!machine||o.bytes(n)>u64(o.videoMB)*1048576||!machine->videoInit(o.bytes(n)))return false;
@@ -36,24 +38,32 @@ struct Cache {
   }
   if(o.disk)return file.open();
   u64 bytes=o.bytes(n);if(bytes>u64(o.ramMB)*1048576)return false;
-  ram=(Pose*)malloc(bytes);return ram!=nullptr;
+  ram=(byte*)malloc(bytes);return ram!=nullptr;
  }
- bool put(const Pose* poses,MassFrame measured){
+ bool put(const Pose* poses,MassFrame measured,const NodeShape* cells=nullptr){
+  if(nodes&&!cells)return false;
   massFrames[frames]=measured;
-  if(ram)memcpy(ram+usize(frames)*n,poses,stride);
-  else if(video?!video->videoWrite(usize(frames)*stride,poses,stride):!file.put(poses,stride))return false;
+  byte* out=ram?ram+usize(frames)*stride:pair[0];
+  memcpy(out,poses,n*sizeof(Pose));
+  if(nodes)memcpy(out+n*sizeof(Pose),cells,n*sizeof(NodeShape));
+  if(!ram){
+   loaded[0]=-1;
+   if(video?!video->videoWrite(usize(frames)*stride,(Pose*)out,stride):!file.put(out,stride))return false;
+  }
   ++frames;return true;
  }
  Pose* at(int f){
   if(f<0||f>=frames)return nullptr;
-  if(ram)return ram+usize(f)*n;
+  if(ram)return (Pose*)(ram+usize(f)*stride);
   int i=f&1;
-  if(loaded[i]!=f){if(video?!video->videoRead(usize(f)*stride,pair[i],stride):!file.get(u64(f)*stride,pair[i],stride))return nullptr;loaded[i]=f;}
-  return pair[i];
+  if(loaded[i]!=f){if(video?!video->videoRead(usize(f)*stride,(Pose*)pair[i],stride):!file.get(u64(f)*stride,pair[i],stride))return nullptr;loaded[i]=f;}
+  return (Pose*)pair[i];
  }
- bool sample(double time,int hz,Pose* dest){
+ bool sample(double time,int hz,Pose* dest,NodeShape* cells=nullptr){
+  if(!frames)return false;
   double frame=clamp(time*hz,0.,double(frames-1));int a=int(frame);
   Pose* x=at(a);Pose* y=at(minv(frames-1,a+1));if(!x||!y)return false;
+  if(cells&&nodes)for(int i=0;i<n;i++)cells[i]=interpolate(((NodeShape*)(x+n))[i],((NodeShape*)(y+n))[i],float(frame-a));
   for(int i=0;i<n;++i)dest[i]=blend(x[i],y[i],float(frame-a));
   return true;
  }
@@ -108,7 +118,7 @@ struct Piece {
 struct Simulation {
  Options opt;Scene scene;Compute compute;Cache cache;
  int n,tick,moving,grid[BUCKETS+MAX_N],pieceCount;
- Masonry structure;
+ Masonry structure;NodeLattice lattice;
  Piece pieces[MAX_N+1];
  int owner[MAX_N],largest,linksLost;
  bool grounded[MAX_N],awake;
@@ -119,11 +129,11 @@ struct Simulation {
  double startTime,elapsed,estimate;int endTick;
  const char* error;
  MassFrame heaviest()const{
-  if(largest<0){MassFrame m={};m.total=structure.count;m.failed=structure.broken;return m;}
+  if(largest<0){MassFrame m={};m.struts=opt.nodes?lattice.fractures:0;m.total=structure.count;m.failed=structure.broken;return m;}
   MassProperties measured={};float angle=0,peak=0;int guided=0;
   for(int i=0;i<n;++i)if(owner[i]==largest){
    measured.add(pos(body[i]),scene.kg[i]);if(body[i].part)guided=body[i].part;
-   Q q=now[i].q;angle=maxv(angle,q.x*q.x+q.z*q.z);
+   Q q=now[i].q;angle=maxv(angle,opt.nodes?(1.f-body[i].axis[1].y)*.5f:q.x*q.x+q.z*q.z);
   }
   for(int j=0;j<structure.count;j++){
    const Joint& e=structure.joints[j];
@@ -131,7 +141,7 @@ struct Simulation {
   }
   MassFrame m={measured.center(),{},float(measured.kg),grounded[largest]?-1-largest:1+largest,false};
   m.angle=float(acos(clamp(1.-2.*angle,-1.,1.)));m.demand=peak;
-  m.total=structure.count;m.failed=structure.broken;
+  m.total=structure.count;m.failed=structure.broken;m.struts=opt.nodes?lattice.fractures:0;
   if(guided&&pieces[guided].hinged){m.pivot=pieces[guided].pivot;m.bearing=true;}
   return m;
  }
@@ -159,10 +169,12 @@ struct Simulation {
  }
  bool begin(const Scene& src,Options opts,bool test=false){
   stop();scene=src;opt=opts;n=scene.n;trial=test;error=nullptr;
+  if(opt.nodes&&(opt.device||opt.video))return fail("Для узлов выберите CPU и RAM или диск");
+  if(opt.quality<0||opt.quality>2)return fail("Проверьте точность");
   if(n<=0||n>MAX_N||opt.hz<1||opt.hz>1000||opt.rate<1||opt.rate>opt.hz||
    opt.duration<1||opt.duration>60||opt.sub<1||opt.sub>8||opt.iterations<1||opt.iterations>8||
    opt.threads<1||opt.threads>MAX_THREADS)return fail("Проверьте параметры расчёта");
-  for(int i=0;i<n;++i)if(!(scene.kg[i]>0&&scene.kg[i]<1.e12f))return fail("Проверьте массу блока");
+  for(int i=0;i<n;++i)if(scene.surface[i].kind<0||scene.surface[i].kind>=materialCount||!(scene.surface[i].hardness>0)||!(scene.kg[i]>0&&scene.kg[i]<1.e12f))return fail("Проверьте массу блока");
   if(!test&&!opt.disk&&!opt.video&&opt.bytes(n)>u64(opt.ramMB)*1048576)return fail("Кэш больше лимита RAM");
   Options budget=opt;
   if(test)for(int i=0;i<scene.count;i++)scene.events[i].delay=0;
@@ -177,13 +189,14 @@ struct Simulation {
    body[i].x=p.x;body[i].y=p.y;body[i].z=p.z;now[i]={p,{0,0,0,1}};orient(body[i],now[i].q);}
   structure.build(scene,opt.strength);
   labelComponents();
-  structure.preload.solve(structure.joints,structure.count,body,n,opt.gravity);
+  if(opt.nodes)lattice.init(scene,opt,structure.count);
+  else structure.preload.solve(structure.joints,structure.count,body,n,opt.gravity);
   for(int k=0;k<structure.count;k++){
    auto& f=structure.joints[k];f.measure(f.direction(),opt.strength);
    if(f.demand>1)awake=true;
   }
   previous=heaviest();
-  if(!cache.put(now,previous))return fail("Ошибка записи кэша");
+  if(!cache.put(now,previous,opt.nodes?lattice.shape:nullptr))return fail("Ошибка записи кэша");
   busy=true;elapsed=0;startTime=seconds();endTick=trial?minv(45,opt.steps()):opt.steps();
   return true;
  }
@@ -249,6 +262,10 @@ struct Simulation {
   recheck=false;
  }
  void impact(const Event& e,V center){
+  if(opt.nodes){
+   for(int i=0;i<n;i++)lattice.kick(i,center,e.dir,e.radius,e.power,e.projectile!=0,body[i]);
+   return;
+  }
   // Determine the incident impulse before cutting any joints. Results
   // must not depend on which end of an edge was enumerated first.
   float shock[MAX_N]={};V kick[MAX_N];
@@ -311,7 +328,7 @@ struct Simulation {
    Joint& j=joints[k];if(j.broken)continue;
    structure.solver[k].prepare(j,v,now,body,h);
   }
-  for(int pass=0;pass<4;pass++)for(int t=0;t<count;t++){
+  for(int pass=0;pass<opt.passes();pass++)for(int t=0;t<count;t++){
    int k=(pass&1)?count-1-t:t;
    if(!joints[k].broken)structure.solver[k].iterate(joints[k],v);
   }
@@ -426,22 +443,31 @@ struct Simulation {
   int frequency=opt.hz*opt.sub;float dt=1.f/frequency;
   bool save=!trial&&(tick+1)*opt.rate>=cache.frames*frequency;
   if(save)memcpy(last,now,n*sizeof(Pose));
+  if(save&&opt.nodes)memcpy(lattice.previous,lattice.shape,n*sizeof(NodeShape));
   triggers(float(tick)/frequency,dt);
-  if(recheck)supports();
-  if(awake){
-   int slices=(240+frequency-1)/frequency;
+  if(opt.nodes){
+   int before=structure.broken;
+   for(int s=0;s<opt.slices();s++)
+    if(!lattice.advance(structure,compute.cpu,body,now))return fail("Нестабильный шаг. Увеличьте точность");
+   linksLost+=structure.broken-before;labelComponents();
+  }else{
+   if(recheck)supports();
+   if(awake){
+   int slices=opt.slices();
    for(int s=0;s<slices;s++){
     if(!integrate(dt/slices,s+1==slices?opt.iterations:1))
      return fail("Ошибка вычислителя. Расчёт прерван");
     if(recheck)supports();
    }
    projectContacts();
+   }
   }
   MassFrame measured=heaviest();
   if(save){
    float f=float(cache.frames*frequency-tick*opt.rate)/opt.rate;
    for(int i=0;i<n;++i)snap[i]=blend(last[i],now[i],f);
-   if(!cache.put(snap,MassFrame::blendAt(previous,measured,f)))return fail("Ошибка записи. Проверьте место на диске");
+   if(opt.nodes)for(int i=0;i<n;i++)lattice.snap[i]=interpolate(lattice.previous[i],lattice.shape[i],f);
+   if(!cache.put(snap,MassFrame::blendAt(previous,measured,f),opt.nodes?lattice.snap:nullptr))return fail("Ошибка записи. Проверьте место на диске");
   }
   previous=measured;
   ++tick;elapsed=seconds()-startTime;

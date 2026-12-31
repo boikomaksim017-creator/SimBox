@@ -8,9 +8,15 @@ static const char* sceneName(int i){return i==0?"Стена":i==1?"Башня":i
 static const char* backend(int i){return i==1?"OpenCL":i==2?"CUDA":"CPU";}
 struct Input {
  float x,y,dx,dy,wheel;bool click,hold,right,key[256],press[256];
- void set(int c,bool down){if(c>0&&c<256){if(down&&!key[c])press[c]=true;key[c]=down;}}
- void reset(){click=false;dx=dy=wheel=0;memset(press,0,sizeof(press));}
- void blur(){memset(this,0,sizeof(Input));}
+ int ordered[48],amount;bool blurred;
+ void set(int c,bool down){
+  if(c>=96&&c<=105)c=c-96+'0';
+  if(c<=0||c>=256)return;
+  if(down&&!key[c])press[c]=true;key[c]=down;
+  if(down&&amount<48)ordered[amount++]=c;
+ }
+ void reset(){blurred=false;amount=0;click=false;dx=dy=wheel=0;memset(press,0,sizeof(press));}
+ void blur(){memset(this,0,sizeof(Input));blurred=true;}
 } input;
 static bool hover(float x,float y,float w,float h){return input.x>=x&&input.x<x+w&&input.y>=y&&input.y<y+h;}
 static bool clicked(float x,float y,float w,float h){return input.click&&hover(x,y,w,h);}
@@ -56,13 +62,100 @@ static int pick(Pose* ps,int n,V p,V dir){
   if(near<=far&&near<best){best=near;found=i;}
  }return found;
 }
+// Intersect the two actual triangles of each drawn face when scrubbing.
+static int pickNodes(const NodeShape* cells,int count,V eye,V ray){
+ float best=150;int found=-1;
+ for(int i=0;i<count;i++){
+  const auto& cell=cells[i];
+  if(cell.broken&NodeShape::rubble){
+   for(V c:cell.p){
+    V t=c-eye;float d=dot(t,ray);
+    if(d>0&&d<best&&len(t-ray*d)<NodeLattice::chip*1.35f){best=d;found=i;}
+   }
+   continue;
+  }
+  auto hit=[&](V a,V b,V c){
+   V e=b-a,f=c-a,p=cross(ray,f),r=eye-a;float det=dot(p,e);
+   if(ab(det)<1.e-8f)return;
+   float x=dot(p,r)/det;if(x<0||x>1)return;
+   V q=cross(r,e);float y=dot(q,ray)/det;if(y<0||x+y>1)return;
+   float t=dot(q,f)/det;if(t>0&&t<best){best=t;found=i;}
+  };
+  for(int axis=0;axis<3;axis++)for(int side=0;side<2;side++){
+   int u=1<<((axis+2)%3),v=1<<((axis+1)%3);
+   int a=side?(1<<axis):u;
+   hit(cell.p[a],cell.p[a^u],cell.p[a^u^v]);
+   hit(cell.p[a],cell.p[a^u^v],cell.p[a^v]);
+  }
+ }
+ return found;
+}
 enum Mode{EDIT,BAKE,PLAYBACK};
 struct Application {
  MapEditor map;MapFile file;void* owner;
- int field,typedCount;char typed[12];bool typing;
- void editDigits();
+ struct Numeric {
+  float* real;int* whole;float low,high,step,initial,x,y;
+  char buf[16];int count;bool changed,drag;
+  bool active()const{return real||whole;}
+  void set(float v){
+   v=clamp(v,low,high);
+   if(whole)*whole=int(v+.5f);else *real=v;
+  }
+  float get()const{return whole?float(*whole):*real;}
+  void finish(bool apply){
+   if(!active())return;
+   if(apply&&changed&&count){
+    double v=0,factor=0;
+    for(int k=0;k<count;k++){
+     if(buf[k]=='.')factor=.1;
+     else if(factor){v+=(buf[k]-'0')*factor;factor*=.1;}
+     else v=v*10+(buf[k]-'0');
+    }
+    set(float(v));
+   }
+   if(!apply&&drag)set(initial);
+   *this={};
+  }
+  void type(int c){
+   if(c==8||c==46){
+    if(!changed||c==46)count=0;
+    else if(count)count--;
+   }else if(c==190||c==188||c==110||c==191){
+    if(whole||count>=10)return;
+    for(int j=0;j<count;j++)if(buf[j]=='.')return;
+    if(!count)buf[count++]='0';
+    buf[count++]='.';
+   }else if(c>='0'&&c<='9'&&count<11)buf[count++]=char(c);
+   else return;
+   changed=true;buf[count]=0;
+  }
+ } field;
+ void editDigits(){
+  if(!field.active())return;
+  auto& p=input.press;
+  float before=field.get();
+  if(input.blurred||p[27]){
+   field.finish(false);p[27]=false;return;
+  }
+  if(input.amount){
+   for(int i=0;i<input.amount;i++)field.type(input.ordered[i]);
+  }else for(int c=1;c<256;c++)if(p[c])field.type(c);
+  if(input.hold&&!input.click&&!field.changed&&ab(input.x-dragX)>=4)field.drag=true;
+  if(field.drag)field.set(field.initial+field.step*int((input.x-dragX)*.3f)*(input.key[16]?10:1));
+  bool done=p[13]||p[9]||input.click||input.right||input.wheel||p[32]||input.key[17]||(field.drag&&!input.hold);
+  if(!input.key[17]){
+   bool bake=p[32];memset(p,0,sizeof(input.press));p[32]=bake;
+  }
+  float* real=field.real;int* whole=field.whole;
+  if(done)field.finish(true);
+  if(before!=(real?*real:float(*whole))){
+   modified=true;sim.estimate=0;
+   if(!building)map.dirty=true;
+   options.rate=minv(options.hz,options.rate);
+  }
+ }
  bool closing;
- void requestClose(){if(map.dirty){closing=true;notice=nullptr;input.blur();}else quit=true;}
+ void requestClose(){field.finish(true);if(map.dirty){closing=true;notice=nullptr;input.blur();}else quit=true;}
  void closePanel();
  bool building;int mapHover;double confirmUntil;int confirmSlot;
  void studioFrame(int w,int h,double dt);
@@ -73,7 +166,7 @@ struct Application {
  void changeTool(int tool);
  void fileCommand(bool save,bool quick);
  void enterStudio();
- Renderer renderer;Simulation sim;Scene scene;Options options;Pose poses[MAX_N];
+ Renderer renderer;Simulation sim;Scene scene;Options options;Pose poses[MAX_N];NodeShape recorded[MAX_N];bool wires;
  Camera cam;Mode mode;int tool,selected,eventIndex,tab,speedIndex,dragItem,item,threads;
  bool showMass,playing,scrub,hidden,quit,measure,started,modified;double t,clock,noticeUntil;
  const char* notice;float dragX,startValue;Event brush;
@@ -99,6 +192,7 @@ struct Application {
  }
  void start(bool trial){
   if(mode!=EDIT)return;
+  field.finish(true);
   if(!scene.n){notify("Добавьте блоки перед расчётом");return;}
   if(building)map.cancel();
   hidden=false;notice=nullptr;measure=trial;mode=BAKE;started=false;dragItem=0;
@@ -112,22 +206,33 @@ struct Application {
   while(sim.busy&&seconds()<end)if(!sim.step()){edit();notify(sim.error);return;}
   if(!sim.busy){
    if(measure){mode=EDIT;notify("Проба завершена. Оценка указана внизу");}
-   else{mode=PLAYBACK;playing=true;speedIndex=4;t=0;selected=-1;sim.cache.sample(0,options.rate,poses);}
+   else{mode=PLAYBACK;playing=true;speedIndex=4;t=0;selected=-1;sim.cache.sample(0,options.rate,poses,recorded);}
   }
  }
+ void numeric(float x,float y,float w,const char* name,float* real,int* whole,float lo,float hi,float step,const char* fmt){
+  float r=x+w-115,old=real?*real:float(*whole);
+  bool hot=hover(r,y,115,28);
+  if(input.click&&hot){
+   field={real,whole,lo,hi,step,old,r,y};dragX=input.x;
+  }
+  bool focus=field.active()&&field.real==real&&field.whole==whole;
+  float v=clamp(old+(hot?input.wheel*step*(input.key[16]?10:1):0),lo,hi);
+  if(real)*real=v;else *whole=int(v+.5f);
+  if(old!=v)modified=true;
+  label(x,y+14,name,14,muted);
+  box(r,y,115,28,focus?orange:hot?0x607588:0x34414e,5);
+  box(r+1,y+1,113,26,focus?0x30271f:0x0e151d,4);
+  char value[64];formatText(value,fmt,double(v));
+  if(focus&&field.changed)formatText(value,"%s",field.buf);
+  if(focus&&!field.changed&&!field.drag)box(r+6,y+4,103,20,0x563c28,3);
+  label(r+57,y+14,value,14,focus?orange:white,1);
+  if(focus&&!field.drag)rect(r+60+width(value,14)*.5f,y+6,1,16,orange);
+ }
  void number(float x,float y,float w,const char* name,float& v,float lo,float hi,float d,const char* fmt){
-  int id=++item;float r=x+w-126;char buf[64];formatText(buf,fmt,double(v));
-  label(x,y+15,name,14,muted);box(r,y,126,30,0x0f151c);
-  bool minus=btn(r+2,y+2,26,26,"-",0,18),plus=btn(r+98,y+2,26,26,"+",0,17);
-  bool hot=hover(r+28,y,70,30);label(r+63,y+15,buf,14,hot||id==dragItem?orange:white,1);
-  float old=v;
-  if(minus||plus||hover(r,y,126,30))v+=d*(plus-minus+input.wheel)*(input.key[16]?10:1);
-  if(input.click&&hot){dragItem=id;dragX=input.x;startValue=v;}
-  if(id==dragItem&&input.hold)v=startValue+d*int((input.x-dragX)*.3f)*(input.key[16]?10:1);
-  v=clamp(v,lo,hi);if(old!=v)modified=true;
+  numeric(x,y,w,name,&v,nullptr,lo,hi,d,fmt);
  }
  void integer(float x,float y,float w,const char* name,int& v,int lo,int hi,int d=1){
-  float f=float(v);number(x,y,w,name,f,float(lo),float(hi),float(d),"%.0f");v=int(f+.5f);
+  numeric(x,y,w,name,nullptr,&v,float(lo),float(hi),float(d),"%.0f");
  }
  void header(){
   rect(0,0,W,58,0x11171e);rect(0,57,W,1,border);
@@ -142,7 +247,7 @@ struct Application {
    if(i<2){line(x+62,24,x+67,29,2,inactive);line(x+67,29,x+62,34,2,inactive);}x+=91;
   }
   if(mode==PLAYBACK){if(btn(W-186,11,166,35,"В редактор    Esc"))edit();}
-  else{label(W-108,29,"v0.2.3",13,muted,2);if(btn(W-94,12,74,34,"Tab",0,14))hidden=true;}
+  else{label(W-108,29,"v0.3.0",13,muted,2);if(btn(W-94,12,74,34,"Tab",0,14))hidden=true;}
  }
  void sidebar(){
   float x=17,y=76,w=213;
@@ -170,23 +275,41 @@ struct Application {
   if(scene.preset==3&&btn(x+10,y+74,w-20,28,"Редактор карт    B",1,13))enterStudio();
  }
  void rightPanel(){
-  float x=W-345,y=76,w=328;box(x,y,w,532,panel,9);
+  float x=W-345,y=76,w=328;box(x,y,w,tab==0?574:532,panel,9);
   label(x+16,y+24,"Настройки",19);
+  label(x+w-16,y+24,field.active()?"Enter  OK    Esc  Отмена":"Клик по числу для ввода",12,field.active()?orange:muted,2);
   for(int i=0;i<3;++i)if(btn(x+12+i*102,y+48,99,33,i==0?"Физика":i==1?"Устройство":"События",tab==i,13.5f))tab=i;
   x+=16;w-=32;y+=98;
   if(tab==0){
-   integer(x,y,w,"Длительность, с",options.duration,1,60);y+=36;
-   integer(x,y,w,"Физика, Гц",options.hz,10,1000);y+=36;
-   integer(x,y,w,"Запись, Гц",options.rate,1,options.hz);y+=36;
-   integer(x,y,w,"Подшаги",options.sub,1,8);y+=36;
-   integer(x,y,w,"Итерации контактов",options.iterations,1,8);y+=44;
+   label(x,y+15,"Разрушение",14,muted);
+   for(int i=0;i<2;i++)if(btn(x+107+i*96,y,93,30,i?"Узлы":"Блоки",options.nodes==bool(i),14)){
+    if(options.nodes!=bool(i)){
+     options.nodes=i!=0;
+     if(i){options.device=0;options.video=false;}
+     modified=true;
+    }
+   }
+   y+=32;
+   label(x,y+11,options.nodes?"8 узлов и 28 связей на блок    /    CPU":"Жёсткие блоки со связями по граням",13,options.nodes?orange:muted);
+   y+=30;
+   for(int j=0;j<3;j++)if(btn(x+j*100,y,96,29,j==0?"Быстро":j==1?"Баланс":"Точно",options.quality==j,13.5f)){
+    options.quality=j;modified=true;
+   }
+   y+=32;
+   char precision[100];formatText(precision,"Шаг решателя    %d Гц     /     %d проходов",options.hz*options.sub*options.slices(),options.passes()+(options.nodes?options.iterations:0));
+   label(x,y+11,precision,13,muted);y+=29;
+   integer(x,y,w,"Длительность, с",options.duration,1,60);y+=31;
+   integer(x,y,w,"Физика, Гц",options.hz,10,1000);y+=31;
+   integer(x,y,w,"Запись, Гц",options.rate,1,options.hz);y+=31;
+   integer(x,y,w,"Подшаги",options.sub,1,8);y+=31;
+   integer(x,y,w,"Итерации контактов",options.iterations,1,8);y+=37;
    rect(x,y-5,w,1,border);
-   number(x,y,w,"Гравитация, м/с²",options.gravity,0,50,.1f,"%.2f");y+=36;
-   number(x,y,w,"Сопротивление",options.drag,0,3,.02f,"%.2f");y+=36;
-   number(x,y,w,"Трение",options.friction,0,1,.05f,"%.2f");y+=36;
-   number(x,y,w,"Отскок",options.restitution,0,1,.05f,"%.2f");y+=36;
-   number(x,y,w,"Прочность связей",options.strength,.1f,5,.1f,"%.1f");y+=46;
-   if(btn(x,y,w,30,"Вернуть значения физики",0,13)){
+   number(x,y,w,"Гравитация, м/с²",options.gravity,0,50,.1f,"%.2f");y+=31;
+   number(x,y,w,"Сопротивление",options.drag,0,3,.02f,"%.2f");y+=31;
+   number(x,y,w,"Трение",options.friction,0,1,.05f,"%.2f");y+=31;
+   number(x,y,w,"Отскок",options.restitution,0,1,.05f,"%.2f");y+=31;
+   number(x,y,w,"Прочность связей",options.strength,.1f,5,.1f,"%.2f");y+=35;
+   if(btn(x,y,w,28,"Сбросить настройки физики",0,13)){
     Options d=options;options.defaults();options.threads=d.threads;options.device=d.device;
     options.ramMB=d.ramMB;options.disk=d.disk;options.video=d.video;options.videoMB=d.videoMB;modified=true;
    }
@@ -194,24 +317,28 @@ struct Application {
    auto& devices=sim.compute.devices;
    label(x,y+5,"Вычислитель",14,muted);
    if(btn(x,y+24,33,35,"<")||btn(x+w-33,y+24,33,35,">")){
+    if(options.nodes)notify("Узловой расчёт работает на CPU");
+    else{
     int inc=input.x<x+40?-1:1;
     options.device=(options.device+devices.n+inc)%devices.n;modified=true;
     if(!options.device)options.video=false;
     if(devices.n==1)notify("Доступен только CPU. Проверьте драйверы GPU");
+    }
    }
    Device d=devices.list[options.device];
-   char name[140];formatText(name,"%s   %d / %d",backend(d.kind),options.device+1,devices.n);
+   char name[140];formatText(name,"%s   %d / %d",backend(d.kind),options.device+1,options.nodes?1:devices.n);
    label(x+w/2,y+41,name,16,orange,1);
    if(!options.device)formatText(name,"Логических процессоров   /   %d",cpus());
    else formatText(name,"%.34s",d.name);
    label(x+w/2,y+81,name,minv(14.f,14.f*w/maxv(1.f,width(name,14))),white,1);
    if(options.device==0)integer(x,y+104,w,"Потоки CPU",options.threads,1,threads);
    else label(x,y+120,"Контакты на GPU, связи на CPU",14,muted);
-   label(x,y+158,devices.n>1?"Переключайте устройства стрелками":"CUDA и OpenCL не обнаружены",13,muted);
+   label(x,y+158,options.nodes?"Для узлов доступны CPU, RAM и диск":devices.n>1?"Переключайте устройства стрелками":"CUDA и OpenCL не обнаружены",13,muted);
    rect(x,y+181,w,1,border);label(x,y+207,"Хранение записи",16);
    if(btn(x,y+229,92,35,"RAM",!options.disk&&!options.video)){options.disk=false;options.video=false;modified=true;}
    if(btn(x+101,y+229,94,35,"VRAM",options.video)){
-    if(!options.device)notify("Для VRAM выберите видеокарту");
+    if(options.nodes)notify("Для узлов выберите RAM или диск");
+    else if(!options.device)notify("Для VRAM выберите видеокарту");
     else{options.disk=false;options.video=true;modified=true;}
    }
    if(btn(x+204,y+229,92,35,"Диск",options.disk)){options.disk=true;options.video=false;modified=true;}
@@ -254,7 +381,7 @@ struct Application {
   if(!options.device)formatText(v,"CPU    /    %d пот.",options.threads);else formatText(v,"%s + CPU",backend(d.kind));
   label(25,y+25,"Устройство",13,muted);label(25,y+57,v,18,orange);
   if(clicked(0,y,181,94))tab=1;
-  formatText(v,"%d",options.steps());label(200,y+25,"Подшагов",13,muted);label(200,y+57,v,18);
+  formatText(v,"%d",options.steps()*options.slices());label(200,y+25,"Шагов решателя",13,muted);label(200,y+57,v,18);
   formatText(v,"%d",options.frames());label(344,y+25,"Снимков",13,muted);label(344,y+57,v,18);
   u64 bytes=options.bytes(scene.n);
   bool over=!options.disk&&bytes>u64(options.video?options.videoMB:options.ramMB)*1048576;
@@ -338,18 +465,48 @@ struct Application {
    label(x+15,y+206,msg,14,white);
   }
  }
+ void nodeOverlay(){
+  if(!options.nodes||selected<0||!wires)return;
+  auto& shape=recorded[selected];Point points[8];bool visible[8];
+  for(int k=0;k<8;k++){
+   points[k]=cam.project(shape.p[k],W,Ht);
+   auto p=points[k];visible[k]=p.x>3&&p.x<W-3&&p.y>62&&p.y<Ht-136;
+  }
+  int id=0;
+  for(int i=0;i<7;i++)for(int j=i+1;j<8;j++,id++){
+   if(!visible[i]||!visible[j]||(shape.broken&(1u<<id)))continue;
+   Point a=points[i],b=points[j];
+   float strain=len(shape.p[i]-shape.p[j])/len(NodeShape::corner(i)-NodeShape::corner(j))-1.f;
+   u32 tint=strain>.004f?0xffff7142:strain<-.004f?0xff47ceff:0xb0f2f7ff;
+   line(a.x,a.y,b.x,b.y,1.55f,tint);
+  }
+  for(int i=0;i<8;i++)if(visible[i]){
+   auto p=points[i];circle(p.x,p.y,5,0xff121920);circle(p.x,p.y,3,orange);
+  }
+ }
  void inspector(){
   float x=W-300,y=76;char s[128];
-  box(x,y,282,selected<0?162:269,panel,9);
+  box(x,y,282,selected<0?(options.nodes?206:162):(options.nodes?378:269),panel,9);
   label(x+17,y+25,"Запись",18);
   formatText(s,"%d тел     /     %d Гц",scene.n,options.rate);label(x+17,y+61,s,15,muted);
   formatText(s,"%.2f МиБ     /     %s",options.bytes(scene.n)/1048576.,options.disk?"Диск":options.video?"VRAM":"RAM");label(x+17,y+91,s,15,muted);
   formatText(s,"%s   /   %.2f с",backend(sim.compute.devices.list[options.device].kind),sim.elapsed);
   label(x+17,y+129,s,15,orange);
+  if(options.nodes&&selected<0){
+   label(x+17,y+160,"Узлы    /    Выберите блок",14,white);
+   formatText(s,"Разрывы внутри блоков    %d",sim.cache.massAt(t,options.rate).struts);label(x+17,y+184,s,13,muted);
+  }
   if(selected>=0){
    rect(x+15,y+155,250,1,border);formatText(s,"№ %d    %s    %.1f кг",selected+1,palette[scene.surface[selected].kind].title,double(scene.kg[selected]));label(x+17,y+182,s,16);
    V p=poses[selected].p;formatText(s,"X  %.1f    Y  %.1f    Z  %.1f",double(p.x),double(p.y),double(p.z));label(x+17,y+213,s,14,muted);
    int f=clamp(int(t*options.rate),0,options.frames()-2);
+   if(options.nodes){
+    int lost=0;for(int k=0;k<28;k++)lost+=int((recorded[selected].broken>>k)&1);
+    formatText(s,"8 узлов    /    %d из 28 связей",28-lost);label(x+17,y+275,s,14,white);
+    if(btn(x+14,y+292,254,32,"N     Каркас блока",wires,14))wires=!wires;
+    circle(x+22,y+348,4,0xffff7142);label(x+33,y+348,"Растяжение",13,muted);
+    circle(x+156,y+348,4,0xff47ceff);label(x+167,y+348,"Сжатие",13,muted);
+   }
    Pose* a=sim.cache.at(f);Pose* b=sim.cache.at(f+1);
    if(a&&b){formatText(s,"Скорость    %.2f м/с",double(len(a[selected].p-b[selected].p)*options.rate));label(x+17,y+243,s,14,muted);}
   }
@@ -401,13 +558,13 @@ struct Application {
   if(btn(x+25,y+183,460,40,"Отменить     Esc"))edit();
  }
  void pointer(){
-  if(!input.click||mode==BAKE||dragItem)return;
+  if(!input.click||mode==BAKE||field.active())return;
   if(!hidden&&(input.y<58||input.y>Ht-(mode==EDIT?94:134)))return;
-  if(!hidden&&mode==EDIT&&((input.x<236&&input.y<645)||(input.x>=W-354&&input.y<620)))return;
-  if(!hidden&&mode==PLAYBACK&&hover(18,76,268,showMass?213:34))return;
-  if(!hidden&&mode==PLAYBACK&&input.x>W-310&&input.y<(selected<0?245:352))return;
+  if(!hidden&&mode==EDIT&&((input.x<236&&input.y<645)||(input.x>=W-354&&input.y<653)))return;
+  if(!hidden&&mode==PLAYBACK&&hover(18,76,268,showMass?275:34))return;
+  if(!hidden&&mode==PLAYBACK&&input.x>W-310&&input.y<(selected<0?(options.nodes?282:245):(options.nodes?457:352)))return;
   V dir=cam.ray(input.x,input.y,W,Ht);
-  int index=pick(poses,scene.n,cam.p,dir);
+  int index=mode==PLAYBACK&&options.nodes?pickNodes(recorded,scene.n,cam.p,dir):pick(poses,scene.n,cam.p,dir);
   if(mode==PLAYBACK||tool==0){selected=index;return;}
   if(index<0&&tool==1){notify("Выберите поверхность блока");return;}
   if(scene.count>=MAX_SHOTS){notify("Уже установлено 12 событий");return;}
@@ -434,6 +591,7 @@ struct Application {
    closePanel();renderer.draw(cam,poses,scene,-1,winW,winH);
    renderer.overlay();input.reset();return;
   }
+  editDigits();
   if(mode==EDIT&&!building&&k[17]&&(p['S']||p['O'])){
    bool save=p['S'];enterStudio();fileCommand(save,false);p['S']=p['O']=false;
   }
@@ -451,6 +609,7 @@ struct Application {
     if(p[32])start(false);
    }else{
     if(p['M'])showMass=!showMass;
+    if(p['N']&&options.nodes)wires=!wires;
     if(p[32])play();if(p[37])stepFrame(-1);if(p[39])stepFrame(1);
     if(playing){t+=dt*speed();if(t>=options.duration){t=options.duration;playing=false;}}
    }
@@ -458,9 +617,9 @@ struct Application {
     cam.yaw+=input.dx*.004f;cam.tilt=clamp(cam.tilt-input.dy*.004f,-1.535f,1.535f);
     cam.basis();
    }
-   if(input.wheel&&(hidden||mode!=EDIT||input.x<W-345||input.y>610))
+   if(input.wheel&&(hidden||mode!=EDIT||input.x<W-345||input.y>653))
     cam.speed=clamp(cam.speed*float(pow(1.19,input.wheel)),.3f,90.f);
-   cam.p+=(cam.d*float(k['W']-k['S'])+cam.r*float(k['D']-k['A'])+V{0,float(k['E']-k['Q']),0})*
+   if(!field.active())cam.p+=(cam.d*float(k['W']-k['S'])+cam.r*float(k['D']-k['A'])+V{0,float(k['E']-k['Q']),0})*
     (float(minv(dt,.09))*cam.speed*(k[16]?3.f:1.f));
    cam.p.y=maxv(cam.p.y,.18f);
   }
@@ -481,12 +640,12 @@ struct Application {
    }
   }
   if(mode==BAKE){overlay();input.click=false;}
-  if(mode==PLAYBACK&&!sim.cache.sample(t,options.rate,poses)){edit();notify("Ошибка чтения кэша");}
-  if(!hidden&&mode==PLAYBACK){massOverlay();inspector();}
+  if(mode==PLAYBACK&&!sim.cache.sample(t,options.rate,poses,recorded)){edit();notify("Ошибка чтения кэша");}
+  if(!hidden&&mode==PLAYBACK){nodeOverlay();massOverlay();inspector();}
   pointer();
   if(modified){sim.estimate=0;map.dirty=true;}
   if(notice&&clock<noticeUntil){float w=width(notice,15)+52;box((W-w)*.5f,120,w,43,panel);label(W*.5f,141,notice,15,orange,1);}
-  renderer.draw(cam,poses,scene,selected,winW,winH);renderer.overlay();input.reset();
+  renderer.draw(cam,poses,scene,selected,winW,winH,nullptr,mode==PLAYBACK&&options.nodes?recorded:nullptr);renderer.overlay();input.reset();
  }
 };
 #include "sandbox.hpp"

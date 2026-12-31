@@ -22,7 +22,7 @@ inline void Application::mapFocus(bool top){
  cam.p=center-cam.d*maxv(scene.n?9.f:18.f,fit);
 }
 inline void Application::enterStudio(){
- field=0;typing=false;building=true;hidden=false;dragItem=0;selected=mapHover=-1;notice=nullptr;
+ field.finish(true);building=true;hidden=false;dragItem=0;selected=mapHover=-1;notice=nullptr;
  map.reset(scene);mapFocus();
 }
 inline void Application::mapChanged(bool focus){
@@ -191,43 +191,6 @@ static void swatch(float x,float y,u32 c){
  tri(t,l,o,c);tri(t,o,r,c);tri(l,a,o,dark(89));tri(a,b,o,dark(89));tri(r,o,d,dark(64));tri(d,b,o,dark(64));
 }
 
-// Clicking the value focuses the next numeric keystroke. A drag still
-// follows the regular number control until the first typed digit.
-inline void Application::editDigits(){
- if(!field)return;
- auto& p=input.press;
- if(input.key[17]||(!typing&&(p['Z']||p['Y']))){field=0;typing=false;return;}
- if(p[27]){p[27]=false;field=0;typing=false;return;}
- for(int j=0;j<10;j++)if(p[96+j]){p['0'+j]=true;p[96+j]=false;}
- for(int i=0;i<10;i++)if(p['0'+i]){
-  if(typedCount<9)typed[typedCount++]=char('0'+i);
-  typing=true;p['0'+i]=false;
- }
- if(p[190]||p[188]||p[110]){
-  bool dot=false;for(int j=0;j<typedCount;j++)if(typed[j]=='.')dot=true;
-  if(!dot&&typedCount<9){if(!typedCount)typed[typedCount++]='0';typed[typedCount++]='.';}
-  typing=true;
- }
- if(p[8]&&typedCount)--typedCount;
- typed[typedCount]=0;
- if(p[13]||input.click||input.wheel||p[32]||p[9]){
-  if(typing&&typedCount){
-   float value=0,place=0;
-   for(int j=0;j<typedCount;j++){
-    if(typed[j]=='.')place=.1f;
-    else if(place==0)value=value*10+(typed[j]-'0');
-    else{value+=(typed[j]-'0')*place;place*=.1f;}
-   }
-   auto& m=map.brush;auto& v=m.surface;
-   if(field==1)m.kg=clamp(value,.1f,1000.f);
-   if(field==2)v.bond=clamp(value,0.f,10.f);
-   if(field==3)v.hardness=clamp(value,.05f,10.f);
-   if(field==4)v.friction=clamp(value,0.f,2.f);
-   if(field==5)v.restitution=clamp(value,0.f,1.f);
-  }
-  p[13]=false;field=0;typing=false;
- }
-}
 inline void Application::studioUI(){
  MapEditor& m=map;auto& key=input.press;bool ctrl=input.key[17];
  char s[192];
@@ -325,14 +288,6 @@ inline void Application::studioUI(){
  number(x+13,y+332,262,"Прочность",props.hardness,.05f,10,.05f,"%.2f");
  number(x+13,y+369,262,"Трение",props.friction,0,2,.02f,"%.2f");
  number(x+13,y+406,262,"Отскок",props.restitution,0,1,.02f,"%.2f");
- for(int i=1;i<=5;i++){
-  float a=x+177,b=y+258+37*(i-1);
-  if(clicked(a,b,70,30)){field=i;typing=false;typedCount=0;typed[0]=0;}
-  if(field==i){
-   rect(a,b+28,70,2,orange);
-   if(typing){box(a,b,70,28,0x11171e);label(a+35,b+14,typed,12,orange,1);}
-  }
- }
  y=533;box(x,y,w,134,panel,9);
  int count=m.selectionCount(scene);
  label(x+15,y+22,"Выделение",16);
@@ -407,13 +362,12 @@ inline void Application::studioUI(){
 
 inline void Application::studioFrame(int w,int h,double dt){
  auto& k=input.key;auto& p=input.press;
- editDigits();
  if(p[9])hidden=!hidden;
  if(p[27]&&(map.dragging||hidden)){map.cancel();hidden=false;p[27]=false;}
  if(input.right){
   cam.yaw+=input.dx*.004f;cam.tilt=clamp(cam.tilt-input.dy*.004f,-1.535f,1.535f);cam.basis();
  }
- if(!k[17]){
+ if(!k[17]&&!field.active()){
   V motion=cam.d*float(k['W']-k['S'])+cam.r*float(k['D']-k['A'])+V{0,float(k['E']-k['Q']),0};
   cam.p+=motion*(float(minv(dt,.09))*cam.speed*(k[16]?3.f:1.f));
  }

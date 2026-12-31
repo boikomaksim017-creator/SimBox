@@ -42,7 +42,7 @@ static int smokeTest(){
  click(100,211);frame();shot("tower");if(app.scene.n!=1500)return 17;
  key(9);if(!app.hidden)return 18;key(9);
  click(1259,141);click(1380,417);if(!app.options.disk)return 23;
- click(1392,292);if(app.threads>1&&app.options.threads!=2)return 24;
+ click(1392,292);key('2');key(13);if(app.threads>1&&app.options.threads!=2)return 24;
  click(710,803);if(app.mode!=BAKE||!app.measure)return 25;
  while(app.mode==BAKE)app.work();
  if(app.mode!=EDIT||app.sim.estimate<=0)return 26;
@@ -227,6 +227,58 @@ static int smokeTest(){
    app.t=(30+k)/60.;frame();shot(name);
   }
  }
+ // Click-to-edit must preserve repeated/order-sensitive keys and never
+ // route numeric input into the event tools. Exercise both decimal keys.
+ key(27);app.load(0);app.options.defaults();
+ auto enter=[&](const char* str){
+  for(;*str;str++){int c=*str==','?188:*str=='.'?190:int(*str);input.set(c,true);input.set(c,false);}
+  frame();
+ };
+ click(1340,188);click(1355,249);frame();
+ if(!app.options.nodes||app.options.quality!=2)return 90;
+ click(1356,309);enter("32");key(27);if(app.options.duration!=10)return 91;
+ click(1356,309);enter("2");key(13);
+ click(1356,342);enter("120");key(13);
+ click(1356,372);enter("600");key(13);
+ if(app.options.duration!=2||app.options.hz!=120||app.options.rate!=120||app.tool!=0)return 92;
+ click(1356,470);enter("3,71");shot("numeric-input");key(13);
+ if(ab(app.options.gravity-3.71f)>.0001f)return 93;
+ click(1259,141);click(1392,292);enter("1");key(13);
+ if(app.options.threads!=1)return 94;
+ click(1357,141);click(1352,322);enter("4.25");key(13);
+ if(ab(app.scene.events[0].radius-4.25f)>.0001f)return 95;
+ click(1137,141);click(1150,248);click(1150,185);
+ if(app.options.nodes||app.options.quality!=0)return 96;
+ printf("Input: model, precision, Enter, Esc, comma, period, events, threads, rate cap PASS\n");
+ app.options.defaults();click(1350,188);click(1356,310);enter("3");key(13);
+ app.scene.make(3);
+ for(int i=0;i<8;i++){app.scene.add(i*2-7,8,0);app.scene.set(i,palette[i].paint);}
+ app.cam.yaw=.12f;app.cam.tilt=-.16f;app.cam.basis();
+ app.cam.p=V{0,2.7f,0}-app.cam.d*12.f;frame();shot("nodes-settings");
+ if(!app.file.encode(app.scene,app.options))return 97;
+ if(getenv("SIMBOX_PACKAGE_EXAMPLES")){
+  const char* name="Node-Drop.sbx";int i=0;do{app.file.path[i]=PathChar(name[i]);}while(name[i++]);
+  if(app.file.exists()||!app.file.write()||!app.file.read())return 98;
+ }
+ app.file.unpack(app.scene,app.options);
+ if(!app.options.nodes||app.options.duration!=3)return 99;
+ key(32);while(app.mode==BAKE)app.work();
+ if(app.mode!=PLAYBACK)return 100;
+ app.cam.p=V{0,2.65f,0}-app.cam.d*9.5f;
+ app.playing=false;app.showMass=false;app.t=.85;app.speedIndex=3;frame();
+ Point rubber=app.cam.project(app.poses[5].p,W,Ht);
+ click(int(rubber.x),int(rubber.y));key('N');
+ if(app.selected!=5||!app.wires)return 101;
+ app.t=1.42;frame();shot("nodes-drop");
+ if(!(app.recorded[4].broken&NodeShape::rubble)||app.poses[5].p.y<1.6f)return 102;
+ app.t=.1;frame();if(app.recorded[4].broken)return 103;
+ if(getenv("SIMBOX_CAPTURE_NODES")){
+  for(int k=0;k<150;k++){
+   char name[64];formatText(name,"nodes-%03d",k);
+   app.t=(15+k)/60.;frame();shot(name);
+  }
+ }
+ printf("Nodes: 8 materials, mesh selection, beams, deformation and rewind PASS\n");
  printf("Rendering, input, edit, cancel, playback, scrubbing, event tools: PASS\n");
  return 0;
 }

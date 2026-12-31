@@ -43,6 +43,8 @@ static const char vs3d[]=R"GL(#version 330 core
 layout(location=0) in vec3 position;
 layout(location=1) in vec4 rotation;
 layout(location=2) in vec4 stone;
+layout(location=3) in vec3 nodes[8];
+vec3 cornerAt(vec3 p){return nodes[(p.x>0.?1:0)+(p.y>0.?2:0)+(p.z>0.?4:0)];}
 uniform vec4 eye,forward,rightAxis,upAxis;
 uniform int pass;
 out vec3 localPos,world,normal,lightpos;
@@ -56,7 +58,13 @@ void main(){
  vec3 p=n+x*a+y*b;
  meta=stone;
  if(stone.w<0.){world=vec3(x*180.,position.y,y*180.);normal=vec3(0.,1.,0.);}
- else {world=position+rot(p*stone.x);normal=rot(n);}
+ else if(stone.x<0.){
+  world=cornerAt(p);
+  vec3 start=cornerAt(n-a-b),end=cornerAt(n+a+b);
+  vec3 side=k<3?cornerAt(n+a-b):cornerAt(n-a+b);
+  vec3 faceNormal=k<3?cross(side-start,end-start):cross(end-start,side-start);
+  normal=dot(faceNormal,faceNormal)>1.e-14?normalize(faceNormal):n;
+ }else {world=position+rot(p*stone.x);normal=rot(n);}
  localPos=p;
  vec3 light=normalize(vec3(-.59,1.,.8));
  vec3 lx=normalize(cross(light,vec3(0.,0.,1.))),ly=cross(lx,light);
@@ -193,7 +201,7 @@ struct Camera {
   return unit(d+r*((x-width*(.5f+.5f*xoff))/(height*focal))+u*((height*.5f-y)/(height*focal)));
  }
 };
-struct Instance {Pose pose;float half,shade,select,mode;};
+struct Instance {Pose pose;float half,shade,select,mode;V nodes[8];};
 struct Vertex {float x,y,u,v;u32 rgb;};
 struct Glyph {int x,y,w,h,dx,dy;float advance;};
 static Glyph table[12000];static byte atlas[1024*1024];
@@ -241,7 +249,7 @@ static void label(float x,float cy,const char*s,float size=15,u32 color=0xf2f5fa
 }
 struct Renderer {
  u32 sky,main,shadow,flat,vao,buffer,depth,fb,ui,vertices,font;
- Instance all[2*MAX_N+2];
+ Instance all[8*MAX_N+2];
  bool init(){
 #define LOAD(ret,name,...) if(!(gl##name=(decltype(gl##name))glAddress("gl"#name))){report("OpenGL 3.3 required: gl"#name);return false;}
   FUNCTIONS(LOAD)
@@ -263,6 +271,9 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
   glGenTextures(1,&depth);glBindTexture(3553,depth);
   glTexImage2D(3553,0,0x81a6,2048,2048,0,0x1902,0x1405,nullptr);
   glTexParameteri(3553,0x2801,0x2600);glTexParameteri(3553,0x2800,0x2600);
+  for(int k=0;k<8;k++){
+   glEnableVertexAttribArray(3+k);glVertexAttribPointer(3+k,3,0x1406,0,sizeof(Instance),44+k*sizeof(V));glVertexAttribDivisor(3+k,1);
+  }
   glGenFramebuffers(1,&fb);glBindFramebuffer(0x8d40,fb);
   glFramebufferTexture2D(0x8d40,0x8d00,3553,depth,0);glDrawBuffer(0);glReadBuffer(0);
   if(glCheckFramebufferStatus(0x8d40)!=0x8cd5){report("Depth buffer unavailable");return false;}
@@ -281,7 +292,7 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
   return true;
  }
  void vec(u32 pr,const char* name,V v,float w){glUniform4f(glGetUniformLocation(pr,name),v.x,v.y,v.z,w);}
- void draw(Camera& cam,Pose* pose,const Scene& scene,int selected,int w,int h,MapEditor* edit=nullptr){
+ void draw(Camera& cam,Pose* pose,const Scene& scene,int selected,int w,int h,MapEditor* edit=nullptr,const NodeShape* cells=nullptr){
   int n=0;
   for(int i=0;i<scene.n;i++){
    float highlight=selected==i?1.f:0.f;
@@ -291,7 +302,14 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
     if(edit->selection.has(c))highlight=2.f;
    }
    float tone=scene.surface[i].kind+((scene.home[i].y>(scene.preset==2?9.6f:scene.preset==1?17.4f:50.f)||scene.home[i].y<.56f)?.5f:0.f);
-   all[n++]={pose[i],.5f*blockSide,.94f+.12f*rnd(i*7547),highlight,tone};
+   float shade=.94f+.12f*rnd(i*7547);
+   if(cells&&(cells[i].broken&NodeShape::rubble)){
+    for(V p:cells[i].p)all[n++]={{p,{0,0,0,1}},NodeLattice::chip,shade,highlight,tone};
+   }else{
+    all[n]={pose[i],cells?-1.f:.5f*blockSide,shade,highlight,tone};
+    if(cells)memcpy(all[n].nodes,cells[i].p,8*sizeof(V));
+    n++;
+   }
   }
   all[n]={{{},{0,0,0,1}},0,1,0,-1};
   int pending=0;

@@ -125,14 +125,30 @@ static_assert(sizeof(Pose)==28);
 inline Pose blend(Pose a,Pose b,float t){if(t<=0)return a;if(t>=1)return b;return {a.p+(b.p-a.p)*t,slerp(a.q,b.q,t)};}
 constexpr int MAX_N=8192, MAX_SHOTS=12, MAX_THREADS=32;
 constexpr float pitch=.60f, blockSide=.592f, blockKg=48.f;
+// Corner bits are X=1, Y=2, Z=4. Bit k in broken refers to pair k
+// in lexicographic order (i,j), i<j. A failed lattice becomes loose pieces.
+struct NodeShape {
+ V p[8];u32 broken;
+ static constexpr u32 rubble=1u<<28;
+ V center()const{V c={};for(V x:p)c+=x;return c*.125f;}
+ static V corner(int k){return V{k&1?1.f:-1.f,k&2?1.f:-1.f,k&4?1.f:-1.f}*(blockSide*.5f);}
+};
+inline NodeShape interpolate(const NodeShape& a,const NodeShape& b,float f){
+ if(f<=0)return a;if(f>=1)return b;
+ NodeShape s=a;for(int k=0;k<8;k++)s.p[k]+=(b.p[k]-a.p[k])*f;return s;
+}
 struct Options{
  int duration,hz,rate,sub,iterations,threads,device,ramMB;
  float gravity,drag,friction,restitution,strength;
  bool disk,video;int videoMB;
- void defaults(){*this={10,60,60,1,2,1,0,256,9.81f,.12f,.58f,.24f,1.f,false,false,256};}
+ bool nodes;int quality;
+ int minHz()const{return 120<<quality;}
+ int passes()const{return 2<<quality;}
+ int slices()const{return (minHz()+hz*sub-1)/(hz*sub);}
+ void defaults(){*this={10,60,60,1,2,1,0,256,9.81f,.12f,.58f,.24f,1.f,false,false,256,false,1};}
  int frames()const{return duration*rate+1;}
  int steps()const{return duration*hz*sub;}
- u64 bytes(int n)const{return u64(n)*frames()*sizeof(Pose);}
+ u64 bytes(int n)const{return u64(n)*frames()*(sizeof(Pose)+(nodes?sizeof(NodeShape):0));}
 };
 struct Event {V p,dir;float power,radius,delay,mass,speed;int projectile;};
 // Per-block properties are copied when a brush touches the map. A preset
