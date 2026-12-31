@@ -67,6 +67,10 @@ inline void orient(Particle& a,Q q){
  a.axis[1]=axis3(rotate(q,{0,1,0}));
  a.axis[2]=axis3(rotate(q,{0,0,1}));
 }
+inline Q compose(Q a,Q b){
+ V axis=V{a.x,a.y,a.z}*b.w+V{b.x,b.y,b.z}*a.w+cross({a.x,a.y,a.z},{b.x,b.y,b.z});
+ return {axis.x,axis.y,axis.z,a.w*b.w-a.x*b.x-a.y*b.y-a.z*b.z};
+}
 struct Piece {
  V home,center,pivot,axis,velocity;
  double massKg,inertiaKgM2;
@@ -193,7 +197,7 @@ struct Simulation {
  }
  bool fired[MAX_SHOTS],busy,trial,recheck;
  float damage[MAX_N];Particle body[MAX_N],tmp[MAX_N];
- Pose now[MAX_N],last[MAX_N],snap[MAX_N];
+ Pose now[MAX_N],last[MAX_N],snap[MAX_N],released[MAX_N];
  double startTime,elapsed,estimate;int endTick;
  const char* error;
  void detect(){compute.detect();}
@@ -244,17 +248,22 @@ struct Simulation {
   int id=++pieceCount;
   Piece& piece=pieces[id];piece={};piece.active=true;
   bool touchesCut=false;
+  MassProperties mass={},momentum={},spin={};
   for(int k=0;k<count;k++){
    int i=ids[k];release(i,{});
+   released[i]=now[i];
+   mass.add(now[i].p,scene.kg[i]);momentum.add(vel(body[i]),scene.kg[i]);spin.add(vector3(body[i].omega),scene.kg[i]);
    body[i].part=id;
    if(fracture.axis>=0){
     int cell=structure.cell[i][fracture.axis];
     if(cell==fracture.section||cell==fracture.section+1)touchesCut=true;
    }
   }
-  MassProperties mass=balance?balance->mass:MassProperties::of(scene,ids,count);
+  // Inherit the deformed shape and its momentum at fracture, without
+  // snapping to the original edit pose for a frame.
   piece.massKg=mass.kg;
-  piece.center=piece.home=mass.center();
+  piece.center=piece.home=mass.center();piece.velocity=momentum.center();
+  V angular=spin.center();piece.speed=len(angular);piece.axis=unit(angular);
   if(balance){
    piece.toppling=true;piece.pivot=balance->pivot;piece.axis=balance->axis;
   }else{
@@ -262,7 +271,14 @@ struct Simulation {
    piece.pivot=fracture.pivot;
    piece.axis=fracture.axis==0?V{0,0,1}:V{1,0,0};
   }
-  piece.inertiaKgM2=MassProperties::inertia(scene,ids,count,piece.pivot,piece.axis);
+  double angularMomentum=0;
+  for(int k=0;k<count;k++){
+   int i=ids[k];V r=released[i].p-piece.pivot;
+   V radial=cross(piece.axis,r);double inertia=double(blockSide)*blockSide/6.;
+   piece.inertiaKgM2+=scene.kg[i]*(inertia+dot(radial,radial));
+   angularMomentum+=scene.kg[i]*(inertia*dot(vector3(body[i].omega),piece.axis)+dot(radial,vel(body[i])));
+  }
+  piece.speed=float(angularMomentum/piece.inertiaKgM2);
   piece.hinged=true;
  }
  void checkPivots(){
@@ -376,11 +392,11 @@ struct Simulation {
     if(a.part&&!pieces[a.part].active)a.part=0;
     if(a.part){
      Piece& p=pieces[a.part];
-     V offset=rotate(p.rotation,scene.home[i]-p.home);
+     V offset=rotate(p.rotation,released[i].p-p.home);
      V v=p.velocity+cross(p.axis*p.speed,offset),center=p.center+offset;
      a.x=center.x;a.y=center.y;a.z=center.z;
      a.vx=v.x;a.vy=v.y;a.vz=v.z;a.omega=axis3(p.axis*p.speed);
-     now[i].q=p.rotation;
+     now[i].q=compose(p.rotation,released[i].q);
     }else{
      a.vx*=damp;a.vy=(a.vy-opt.gravity*dt)*damp;a.vz*=damp;
      a.x+=a.vx*dt;a.y+=a.vy*dt;a.z+=a.vz*dt;
@@ -406,7 +422,7 @@ struct Simulation {
      if(chunk.toppling){
       // A loaded edge is already in contact. Only a new impact can
       // break the whole structure, not the resting contact at its pivot.
-      V offset=rotate(chunk.rotation,scene.home[i]-chunk.home);
+      V offset=rotate(chunk.rotation,released[i].p-chunk.home);
       V v=chunk.velocity+cross(chunk.axis*chunk.speed,offset);
       if((grounded&&v.y<-1.5f*opt.strength)||p.strike>3.5f*opt.strength)
        chunk.shattered=true;

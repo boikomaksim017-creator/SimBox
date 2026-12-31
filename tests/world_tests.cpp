@@ -39,6 +39,42 @@ static void contacts(){
  assert(!overlap3(a.axis,b.axis,ax(.75f,0,0),&normal,&depth));
  assert(extent3(b.axis,ax(0,1,0))>.41f);
 }
+static float freeResponse(int sub,int side){
+ // A sub-threshold hit excites an intact, symmetric stack. It must move
+ // through equilibrium, reverse direction and settle without losing blocks.
+ bridge.make(3);
+ for(int y=0;y<10;y++)for(int x=-1;x<=1;x++)for(int z=-1;z<=1;z++)
+  bridge.add(float(x),float(y),float(z));
+ bridge.events[bridge.count++]={{side*1.1f,5.25f,0},{},2.4f,2.1f,.25f,0,0,0};
+ Options o;o.defaults();o.duration=6;o.sub=sub;run(o);
+ float low=0,high=0,tail=0;int roof=85;
+ for(int k=0;k<world.cache.frames;k++){
+  float x=world.cache.at(k)[roof].p.x;
+  if(k<=15)assert(ab(x)<.00001f);
+  if(k>300)tail=maxv(tail,ab(x));
+  low=minv(low,x);high=maxv(high,x);
+ }
+ printf("Flex intact: side %d, sub %d, min/max %.5f/%.5f m, tail %.5f m, released %d\n",
+  side,sub,low,high,tail,world.moving);fflush(stdout);
+ assert(!world.moving&&low<-.004f&&high>.004f&&tail<.45f*maxv(-low,high));
+ assert(world.cache.at(24)[roof].p.x*side<0);
+ return maxv(high,-low);
+}
+static void overload(float joint,bool fail){
+ // The centre is still inside the footing, but bending puts the far edge
+ // in tension. Reducing the lower joint alone must change the outcome.
+ bridge.make(3);
+ bridge.add(0,0,0);bridge.add(-1,1,0);bridge.add(0,1,0);bridge.add(1,1,0,3.25f*blockKg);
+ bridge.surface[0].bond=joint;
+ bridge.events[bridge.count++]={{.9f,.9f,0},{},.1f,.5f,.05f,0,0,0};
+ Options o;o.defaults();o.duration=3;
+ assert(world.begin(bridge,o));
+ int lost=0;
+ while(world.busy){assert(world.step());if(world.moving&&!lost)lost=world.tick;}
+ printf("Flex overload: bond %.2f, first release tick %d, damage %.3f\n",joint,lost,world.fatigue[2]);fflush(stdout);
+ if(fail)assert(lost>2&&world.fatigue[2]>=1);
+ else assert(!lost&&world.fatigue[2]<1);
+}
 int main(){
  contacts();
  world.detect();Options opt;opt.defaults();opt.duration=4;
@@ -73,11 +109,17 @@ int main(){
  }
  printf("Sway side impact: roof peak %.6f m at frame %d, moving %d, pieces %d\n",peak,frame,world.moving,world.pieceCount);
  fflush(stdout);
- assert(peak>.005f);
+ int ruptures=0;
+ for(int i=0;i<bridge.n;i++)ruptures+=world.fatigue[i]>=1;
+ printf("Flex weakened tower: failed joints %d, final roof Y %.3f m\n",ruptures,world.cache.at(world.cache.frames-1)[roof].p.y);fflush(stdout);
+ assert(peak>.005f&&ruptures>0&&world.cache.at(world.cache.frames-1)[roof].p.y<12.f);
  for(int i=0;i<6;i++){
   V p=world.cache.at(i*opt.rate)[roof].p-bridge.home[roof];
   auto m=world.cache.massAt(i,opt.rate);
   printf("Flex t=%d: roof dx/z %.4f / %.4f, angle %.4f deg, demand %.2f\n",i,p.x,p.z,m.angle*57.2958,m.demand);
  }
+ float amplitude=freeResponse(1,1);
+ assert(ab(freeResponse(4,1)-amplitude)<.06f*amplitude);
+ freeResponse(1,-1);overload(1,false);overload(.3f,true);
  world.stop();
 }
