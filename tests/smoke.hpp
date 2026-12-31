@@ -59,6 +59,21 @@ static int smokeTest(){
  app.t=.20;frame();shot("bridge-before");
  app.t=.97;frame();shot("bridge-fall");
  app.t=3.82;frame();shot("bridge-after");
+ key(27);app.load(1);app.options.duration=8;
+ key(32);while(app.mode==BAKE)app.work();
+ if(app.mode!=PLAYBACK)return 31;
+ app.playing=false;
+ app.t=.5;key('M');if(!app.showMass)return 32;
+ shot("tower-start");
+ auto original=app.sim.cache.massAt(app.t,app.options.rate);
+ if(original.kg!=72000||original.bearing||len(original.center-V{0,9,0})>.001f)return 33;
+ app.t=2.90;frame();shot("tower-tilt");
+ auto moving=app.sim.cache.massAt(app.t,app.options.rate);
+ if(!moving.bearing||moving.kg>=original.kg||moving.kg<40000)return 34;
+ app.t=7.17;frame();shot("tower-after");
+ app.t=.5;frame();
+ if(app.sim.cache.massAt(app.t,app.options.rate).kg!=original.kg)return 35;
+ key('M');if(app.showMass)return 36;
  printf("Rendering, input, edit, cancel, playback, scrubbing, event tools: PASS\n");
  return 0;
 }

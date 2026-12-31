@@ -61,7 +61,7 @@ static int desktop(bool smoke=false){
  SetProcessDPIAware();H self=GetModuleHandleA(nullptr);ogl=GetModuleHandleA("opengl32.dll");
  WindowClass c={32,procedure,0,0,self,nullptr,LoadCursorA(nullptr,(const char*)32512),nullptr,nullptr,"SimBox3D"};
  if(!RegisterClassA(&c))return 1;
- H w=CreateWindowExA(0,c.name,"SimBox   /   Physics sandbox 0.1.2",smoke?0x80000000u:0xcf0000u,smoke?0:int(0x80000000u),smoke?0:int(0x80000000u),1440,smoke?840:900,nullptr,nullptr,self,nullptr);
+ H w=CreateWindowExA(0,c.name,"SimBox   /   Physics sandbox 0.1.3",smoke?0x80000000u:0xcf0000u,smoke?0:int(0x80000000u),smoke?0:int(0x80000000u),1440,smoke?840:900,nullptr,nullptr,self,nullptr);
  if(!w)return 1;
  H dc=GetDC(w);PixelFormat pf={};pf.size=40;pf.version=1;pf.flags=37;pf.colorBits=32;pf.depth=24;
  int fmt=ChoosePixelFormat(dc,&pf);
@@ -134,7 +134,7 @@ int main(int argc,char**argv){
  bool smoke=argc>1&&!strcmp(argv[1],"--smoke-test");
  if(SDL_Init(32)){report(SDL_GetError());return 1;}
  SDL_GL_SetAttribute(6,24);
- H window=SDL_CreateWindow("SimBox  /  0.1.2",0x2fff0000,0x2fff0000,1440,840,2|32|(smoke?8:4));
+ H window=SDL_CreateWindow("SimBox  /  0.1.3",0x2fff0000,0x2fff0000,1440,840,2|32|(smoke?8:4));
  if(!window){report(SDL_GetError());return 1;}
  H ctx=SDL_GL_CreateContext(window);
  if(!ctx){report(SDL_GetError());return 1;}

@@ -157,7 +157,10 @@ struct Scene {
   }
  }
  void demo(){
-  V target=preset==0?V{0,3,.6f}:preset==1?V{0,5,2.7f}:V{0,9.3f,1.5f};
+  if(preset==1){
+   events[0]={{2.1f,1.5f,2.7f},{},36.f,6.1f,.65f,0,0,0};count=1;return;
+  }
+  V target=preset==0?V{0,3,.6f}:V{0,9.3f,1.5f};
   events[0]={target,{},23,5.1f,.65f,0,0,0};count=1;
  }
 };

@@ -1,11 +1,30 @@
 #pragma once
 #include "compute.hpp"
 #include "world.hpp"
+// Playback tracks only the heaviest coherent assembly. Cache the measured
+// centres with the poses so scrubbing never consults the final physics state.
+struct MassFrame {
+ V center,pivot;
+ float kg;
+ int id; // static component < 0, detached piece > 0, no assembly = 0
+ bool bearing;
+ static MassFrame blendAt(MassFrame a,MassFrame b,float f){
+  if(f>=1)return b;
+  if(a.id==b.id&&a.kg==b.kg)a.center+=(b.center-a.center)*f;
+  return a;
+ }
+};
 struct Cache {
+ MassFrame* massFrames;
+ MassFrame massAt(double time,int hz)const{
+  double frame=clamp(time*hz,0.,double(frames-1));int i=int(frame);
+  return MassFrame::blendAt(massFrames[i],massFrames[minv(i+1,frames-1)],float(frame-i));
+ }
  Compute* video;Pose *ram, pair[2][MAX_N];Temp file;int n,frames,loaded[2];u32 stride;
- void clear(){if(ram)free(ram);ram=nullptr;video=nullptr;file.close();frames=0;loaded[0]=loaded[1]=-1;}
+ void clear(){if(massFrames)free(massFrames);massFrames=nullptr;if(ram)free(ram);ram=nullptr;video=nullptr;file.close();frames=0;loaded[0]=loaded[1]=-1;}
  bool init(Options o,int count,Compute* machine){
   clear();n=count;stride=n*sizeof(Pose);
+  massFrames=(MassFrame*)malloc(o.frames()*sizeof(MassFrame));if(!massFrames)return false;
   if(o.video){
    if(!machine||o.bytes(n)>u64(o.videoMB)*1048576||!machine->videoInit(o.bytes(n)))return false;
    video=machine;return true;
@@ -14,7 +33,8 @@ struct Cache {
   u64 bytes=o.bytes(n);if(bytes>u64(o.ramMB)*1048576)return false;
   ram=(Pose*)malloc(bytes);return ram!=nullptr;
  }
- bool put(const Pose* poses){
+ bool put(const Pose* poses,MassFrame measured){
+  massFrames[frames]=measured;
   if(ram)memcpy(ram+usize(frames)*n,poses,stride);
   else if(video?!video->videoWrite(usize(frames)*stride,poses,stride):!file.put(poses,stride))return false;
   ++frames;return true;
@@ -81,6 +101,21 @@ struct Simulation {
  int n,tick,moving,grid[BUCKETS+MAX_N],pieceCount;
  Masonry structure;
  Piece pieces[MAX_N+1];
+ MassFrame fixed,previous;
+ void considerFixed(int count){
+  if(count<2)return;
+  auto m=MassProperties::of(scene,structure.queue,count);
+  if(m.kg>fixed.kg)fixed={m.center(),{},float(m.kg),-1-structure.queue[0],false};
+ }
+ MassFrame heaviest()const{
+  MassFrame m=fixed;
+  for(int j=1;j<=pieceCount;j++){
+   const Piece& p=pieces[j];
+   if(p.active&&!p.shattered&&p.massKg>m.kg)
+    m={p.center,p.pivot,float(p.massKg),j,p.hinged&&p.toppling};
+  }
+  return m;
+ }
  bool fired[MAX_SHOTS],busy,trial,recheck;
  float damage[MAX_N];Particle body[MAX_N],tmp[MAX_N];
  Pose now[MAX_N],last[MAX_N],snap[MAX_N];
@@ -109,7 +144,12 @@ struct Simulation {
   moving=tick=0;memset(fired,0,sizeof(fired));memset(damage,0,sizeof(damage));
   pieceCount=0;recheck=true;
   for(int i=0;i<n;i++){V p=scene.home[i];body[i]={};body[i].x=p.x;body[i].y=p.y;body[i].z=p.z;now[i]={p,{0,0,0,1}};orient(body[i],now[i].q);}
-  structure.build(scene);if(!cache.put(now))return fail("Ошибка записи кэша");
+  structure.build(scene);fixed={};memset(structure.seen,0,n*sizeof(bool));
+  for(int i=0;i<n;++i)if(!structure.seen[i]){
+   int feet=0;considerFixed(structure.collect(i,body,feet));
+  }
+  previous=fixed;
+  if(!cache.put(now,previous))return fail("Ошибка записи кэша");
   busy=true;elapsed=0;startTime=seconds();endTick=trial?minv(45,opt.steps()):opt.steps();
   return true;
  }
@@ -150,7 +190,7 @@ struct Simulation {
   // Limit work per step in a heavily damaged structure.
   Masonry::Cut fracture={-1,0,1,{}};
   for(int pass=0;pass<24;pass++){
-   memset(structure.seen,0,n*sizeof(bool));bool split=false;
+   fixed={};memset(structure.seen,0,n*sizeof(bool));bool split=false;
    for(int i=0;i<n;++i)if(!body[i].live&&!structure.seen[i]){
     int feet=0;
     int count=structure.collect(i,body,feet);
@@ -164,7 +204,7 @@ struct Simulation {
       split=true;break;
      }
     }
-    if(cut.axis<0)continue;
+    if(cut.axis<0){considerFixed(count);continue;}
     structure.split(count,cut);
     fracture=cut;split=true;break;
    }
@@ -274,11 +314,13 @@ struct Simulation {
     }
    }
   }
+  MassFrame measured=heaviest();
   if(save){
    float f=float(cache.frames*frequency-tick*opt.rate)/opt.rate;
    for(int i=0;i<n;++i)snap[i]=blend(last[i],now[i],f);
-   if(!cache.put(snap))return fail("Ошибка записи. Проверьте место на диске");
+   if(!cache.put(snap,MassFrame::blendAt(previous,measured,f)))return fail("Ошибка записи. Проверьте место на диске");
   }
+  previous=measured;
   ++tick;elapsed=seconds()-startTime;
   if(tick>=endTick){if(!opt.video||trial)compute.stop();busy=false;
    if(trial){estimate=elapsed*opt.steps()/endTick;cache.clear();}

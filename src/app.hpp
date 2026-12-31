@@ -58,7 +58,7 @@ enum Mode{EDIT,BAKE,PLAYBACK};
 struct Application {
  Renderer renderer;Simulation sim;Scene scene;Options options;Pose poses[MAX_N];
  Camera cam;Mode mode;int tool,selected,eventIndex,tab,speedIndex,dragItem,item,threads;
- bool playing,scrub,hidden,quit,measure,started,modified;double t,clock,noticeUntil;
+ bool showMass,playing,scrub,hidden,quit,measure,started,modified;double t,clock,noticeUntil;
  const char* notice;float dragX,startValue;Event brush;
  float mouseX,mouseY;int widthPx,heightPx;
  void notify(const char* msg){notice=msg;noticeUntil=clock+4;}
@@ -121,7 +121,7 @@ struct Application {
    if(i<2){line(x+62,24,x+67,29,2,inactive);line(x+67,29,x+62,34,2,inactive);}x+=91;
   }
   if(mode==PLAYBACK){if(btn(W-186,11,166,35,"В редактор    Esc"))edit();}
-  else{label(W-108,29,"v0.1.2",13,muted,2);if(btn(W-94,12,74,34,"Tab",0,14))hidden=true;}
+  else{label(W-108,29,"v0.1.3",13,muted,2);if(btn(W-94,12,74,34,"Tab",0,14))hidden=true;}
  }
  void sidebar(){
   float x=17,y=76,w=213;
@@ -263,6 +263,51 @@ struct Application {
    }
   }
  }
+ void massOverlay(){
+  float x=18,y=76,w=268;
+  if(btn(x,y,w,34,"M      Центр масс",showMass?1:0,15))showMass=!showMass;
+  if(!showMass)return;
+  auto m=sim.cache.massAt(t,options.rate);
+  y+=41;
+  if(!m.id){
+   box(x,y,w,44,panel);label(x+14,y+22,"Остались отдельные блоки",14,muted);
+   return;
+  }
+  V projection={m.center.x,m.bearing?m.pivot.y:0,m.center.z};
+  Point c=cam.project(m.center,W,Ht),p=cam.project(projection,W,Ht);
+  auto visible=[](Point a){return a.x>=12&&a.x<=W-12&&a.y>=70&&a.y<=Ht-146;};
+  if(visible(c)){
+   if(visible(p)){
+    const float dx=p.x-c.x,dy=p.y-c.y;
+    float distance=root(dx*dx+dy*dy);
+    int dots=clamp(int(distance/10),1,100);
+    for(int k=0;k<dots;k++){
+     float a=float(k)/dots,b=(k+.55f)/dots;
+     line(c.x+dx*a,c.y+dy*a,c.x+dx*b,c.y+dy*b,3.8f,0xcd11171e);
+     line(c.x+dx*a,c.y+dy*a,c.x+dx*b,c.y+dy*b,1.8f,white);
+    }
+    if(m.bearing){
+     Point q=cam.project(m.pivot,W,Ht);
+     if(visible(q)){
+      line(p.x,p.y,q.x,q.y,5,0x11171e);line(p.x,p.y,q.x,q.y,2.5f,orange);
+      circle(q.x,q.y,6,0x11171e);circle(q.x,q.y,3,orange);
+     }
+    }
+    circle(p.x,p.y,5,0x11171e);circle(p.x,p.y,2.5f,white);
+   }
+   circle(c.x,c.y,11,0x11171e);circle(c.x,c.y,8,orange);circle(c.x,c.y,4,0x11171e);
+   circle(c.x,c.y,2,white);
+  }
+  char msg[100];box(x,y,w,m.bearing?144:112,panel,8);
+  label(x+15,y+22,"Самая тяжёлая часть",16,white);
+  formatText(msg,"%.2f т     /     высота %.2f м",m.kg*.001,double(m.center.y));
+  label(x+15,y+53,msg,15,muted);
+  label(x+15,y+86,m.bearing?"Опрокидывание":m.id<0?"На опоре":"В движении",15,orange);
+  if(m.bearing){
+   formatText(msg,"Плечо силы тяжести    %.2f м",double(len(projection-m.pivot)));
+   label(x+15,y+117,msg,14,white);
+  }
+ }
  void inspector(){
   float x=W-300,y=76;char s[128];
   box(x,y,282,selected<0?162:269,panel,9);
@@ -329,6 +374,7 @@ struct Application {
   if(!input.click||mode==BAKE||dragItem)return;
   if(!hidden&&(input.y<58||input.y>Ht-(mode==EDIT?94:134)))return;
   if(!hidden&&mode==EDIT&&((input.x<236&&input.y<645)||(input.x>=W-354&&input.y<620)))return;
+  if(!hidden&&mode==PLAYBACK&&hover(18,76,268,showMass?185:34))return;
   if(!hidden&&mode==PLAYBACK&&input.x>W-310&&input.y<(selected<0?245:352))return;
   V dir=cam.ray(input.x,input.y,W,Ht);
   int index=pick(poses,scene.n,cam.p,dir);
@@ -362,6 +408,7 @@ struct Application {
     for(int i=0;i<3;i++)if(p['1'+i]){tool=i;if(tool){tab=2;eventIndex=-1;}}
     if(p[32])start(false);
    }else{
+    if(p['M'])showMass=!showMass;
     if(p[32])play();if(p[37])stepFrame(-1);if(p[39])stepFrame(1);
     if(playing){t+=dt*speed();if(t>=options.duration){t=options.duration;playing=false;}}
    }
@@ -382,9 +429,9 @@ struct Application {
    if(mode==EDIT){
     markers();sidebar();rightPanel();summary();
     if(selected>=0){
-     char msg[90];formatText(msg,"Блок № %d   /   Бетон   /   48 кг",selected+1);
+     char msg[90];formatText(msg,"Блок № %d   /   Бетон   /   %.0f кг",selected+1,double(scene.kg[selected]));
      box(W*.5f-184,79,268,34,panel);label(W*.5f-50,96,msg,14,white,1);}
-   }else if(mode==PLAYBACK){timeline();inspector();}
+   }else if(mode==PLAYBACK){timeline();}
    if(mode!=BAKE){
     float y=Ht-(mode==EDIT?147:187);
     const char* s="ПКМ    Обзор      WASD    Полёт      Q / E    Высота      F    К сцене      Tab    Панели";
@@ -393,6 +440,7 @@ struct Application {
   }
   if(mode==BAKE){overlay();input.click=false;}
   if(mode==PLAYBACK&&!sim.cache.sample(t,options.rate,poses)){edit();notify("Ошибка чтения кэша");}
+  if(!hidden&&mode==PLAYBACK){massOverlay();inspector();}
   pointer();
   if(modified)sim.estimate=0;
   if(notice&&clock<noticeUntil){float w=width(notice,15)+52;box((W-w)*.5f,120,w,43,panel);label(W*.5f,141,notice,15,orange,1);}

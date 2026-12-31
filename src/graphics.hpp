@@ -141,8 +141,8 @@ struct Point{float x,y;};
 struct Camera {
  V p,r,u,d;float yaw,tilt,speed,xoff,focal;
  void frame(int id){
-  yaw=id==1?-.61f:.38f;tilt=id==1?-.22f:-.25f;speed=9;
-  basis();p=V{0,id==1?8.35f:id==2?5.10f:3.f,0}-d*(id==2?36.5f:id==1?31.f:19.f);
+  yaw=id==1?.66f:.38f;tilt=id==1?-.22f:-.25f;speed=9;
+  basis();p=V{0,id==1?8.35f:id==2?5.10f:3.f,0}-d*(id==2?36.5f:id==1?34.f:19.f);
  }
  void basis(){
   d=V{float(sin(yaw)*cos(tilt)),float(sin(tilt)),float(-cos(yaw)*cos(tilt))};
