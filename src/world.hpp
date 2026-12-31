@@ -6,7 +6,7 @@
 // shear and bending moment along the deck. No scene IDs enter the solver.
 struct Masonry {
  static constexpr int bins=96;
- int neighbor[MAX_N][6], cell[MAX_N][3], degree[MAX_N];
+ int neighbor[MAX_N][6], cell[MAX_N][3];float degree[MAX_N];
  bool seen[MAX_N];
  int queue[MAX_N];
  Footprint bearing;
@@ -19,16 +19,16 @@ struct Masonry {
   V pivot;
  };
  struct Slice {
-  float mass;int feet,links;
+  float mass,links;int feet;
   float low,high,first,second;
   V pivot;
-  void addFace(float ordinate,V center) {
+  void addFace(float ordinate,V center,float capacity) {
    if(!links)low=high=ordinate;
    low=minv(low,ordinate);high=maxv(high,ordinate);
-   first+=ordinate;
-   second+=ordinate*ordinate+1.f/12.f;
-   pivot+=center;
-   ++links;
+   first+=capacity*ordinate;
+   second+=capacity*(ordinate*ordinate+1.f/12.f);
+   pivot+=center*capacity;
+   links+=capacity;
   }
   float modulus()const{
    // Discrete second moment of area divided by the outer fibre distance.
@@ -36,6 +36,9 @@ struct Masonry {
    return (second-mean*first)/(.5f+maxv(high-mean,mean-low));
   }
  };
+ static float cohesion(const Scene& scene,int i,int j){
+  return minv(scene.surface[i].bond,scene.surface[j].bond);
+ }
  void build(const Scene& scene){
   memset(neighbor,255,sizeof(neighbor));
   memset(degree,0,sizeof(degree));
@@ -46,12 +49,13 @@ struct Masonry {
    cell[i][2]=fl(p.z/pitch+48.25f);
    for(int j=0;j<i;j++){
     V d=p-scene.home[j];if(dot(d,d)>.362f)continue;
+    float joint=cohesion(scene,i,j);if(joint<=0)continue;
     int a=ab(d.x)>.3f?0:ab(d.y)>.3f?1:2;
     // Even slots point toward the next (+) cell, odd slots toward (-).
     // The section indexed by c is the face between c and c+1.
     int side=2*a+(cell[j][a]<cell[i][a]);
     neighbor[i][side]=j;neighbor[j][side^1]=i;
-    ++degree[i];++degree[j];
+    degree[i]+=joint;degree[j]+=joint;
    }
   }
  }
@@ -114,7 +118,8 @@ struct Masonry {
     if(cell[i][1]==0)rows[c].feet++;
     int j=neighbor[i][2*a];
     if(j>=0&&!body[j].live){
-     rows[c].addFace(float(cell[i][1]),(scene.home[i]+scene.home[j])*.5f);
+     float capacity=cohesion(scene,i,j)*minv(scene.surface[i].hardness,scene.surface[j].hardness);
+     rows[c].addFace(float(cell[i][1]),(scene.home[i]+scene.home[j])*.5f,capacity);
     }
    }
    auto assess=[&](int section,float moment,float shear){

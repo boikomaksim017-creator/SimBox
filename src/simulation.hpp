@@ -57,7 +57,7 @@ inline V pos(Particle a){return {a.x,a.y,a.z};}
 inline V vel(Particle a){return {a.vx,a.vy,a.vz};}
 inline V vector3(Axis a){return {a.x,a.y,a.z};}
 inline Axis axis3(V a){return {a.x,a.y,a.z};}
-static_assert(sizeof(Particle)==96);
+static_assert(sizeof(Particle)==104);
 inline void orient(Particle& a,Q q){
  a.axis[0]=axis3(rotate(q,{1,0,0}));
  a.axis[1]=axis3(rotate(q,{0,1,0}));
@@ -131,7 +131,7 @@ struct Simulation {
  }
  bool begin(const Scene& src,Options opts,bool test=false){
   stop();scene=src;opt=opts;n=scene.n;trial=test;error=nullptr;
-  if(n<=0||n>2500||opt.hz<1||opt.hz>1000||opt.rate<1||opt.rate>opt.hz||
+  if(n<=0||n>MAX_N||opt.hz<1||opt.hz>1000||opt.rate<1||opt.rate>opt.hz||
    opt.duration<1||opt.duration>60||opt.sub<1||opt.sub>8||opt.iterations<1||opt.iterations>8||
    opt.threads<1||opt.threads>MAX_THREADS)return fail("Проверьте параметры расчёта");
   for(int i=0;i<n;++i)if(!(scene.kg[i]>0&&scene.kg[i]<1.e12f))return fail("Проверьте массу блока");
@@ -143,9 +143,12 @@ struct Simulation {
   if(!cache.init(budget,n,&compute))return fail("Не удалось создать кэш. Проверьте лимит");
   moving=tick=0;memset(fired,0,sizeof(fired));memset(damage,0,sizeof(damage));
   pieceCount=0;recheck=true;
-  for(int i=0;i<n;i++){V p=scene.home[i];body[i]={};body[i].kg=scene.kg[i];body[i].x=p.x;body[i].y=p.y;body[i].z=p.z;now[i]={p,{0,0,0,1}};orient(body[i],now[i].q);}
+  for(int i=0;i<n;i++){V p=scene.home[i];body[i]={};body[i].kg=scene.kg[i];
+   body[i].mu=scene.surface[i].friction;body[i].bounce=scene.surface[i].restitution;
+   body[i].x=p.x;body[i].y=p.y;body[i].z=p.z;now[i]={p,{0,0,0,1}};orient(body[i],now[i].q);}
+  for(int i=0;i<n;i++)if(scene.surface[i].bond==0)release(i,{});
   structure.build(scene);fixed={};memset(structure.seen,0,n*sizeof(bool));
-  for(int i=0;i<n;++i)if(!structure.seen[i]){
+  for(int i=0;i<n;++i)if(!structure.seen[i]&&!body[i].live){
    int feet=0;considerFixed(structure.collect(i,body,feet));
   }
   previous=fixed;
@@ -244,7 +247,7 @@ struct Simulation {
    float strength=e.power*(1-dist/e.radius)*(.84f+.32f*rnd(i+79));
    damage[i]+=strength;
    // Each incident bond contributes to the local failure threshold.
-   if(!body[i].live&&damage[i]<opt.strength*(1.9f+.48f*structure.degree[i]))continue;
+   if(!body[i].live&&damage[i]<opt.strength*(1.9f*scene.surface[i].hardness+.48f*structure.degree[i]))continue;
    V dir=unit(d);
    dir=dir*(e.projectile?.38f:1.f)+(e.projectile?e.dir*.80f:V{0,.32f,0});
    V impulse=dir*(strength*(blockKg/scene.kg[i]));
@@ -330,9 +333,9 @@ struct Simulation {
     }
     // Damage the actual struck neighbour only.
     int j=p.struck;
-    if(j>=0&&!body[j].live&&p.strike>7*opt.strength){
+    if(j>=0&&!body[j].live&&p.strike>7*opt.strength*scene.surface[j].hardness){
      damage[j]+=p.strike*.30f;
-     if(damage[j]>opt.strength*(2+.48f*structure.degree[j])){
+     if(damage[j]>opt.strength*(2*scene.surface[j].hardness+.48f*structure.degree[j])){
       release(j,unit(pos(body[j])-pos(p))*(p.strike*.24f));recheck=true;
      }
     }

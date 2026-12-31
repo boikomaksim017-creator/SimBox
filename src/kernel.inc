@@ -22,7 +22,7 @@ typedef struct {
  int live,part;
  Axis axis[3],omega;
  int struck;
- float strike,kg;
+ float strike,kg,mu,bounce;
 } Particle;
 #define BUCKETS 16384
 FUNC int cellcoord(float x){float v=x*.96f;return (int)v-(v<(int)v);}
@@ -104,9 +104,13 @@ FUNC void contact(int i,MEM const Particle* state,MEM Particle* out,MEM const in
     float effective=1.f+inertiaInv*product(ar,ar);
     // jn is impulse divided by the receiving block mass.
     if(b.live)effective+=(a.kg/b.kg)*(1.f+inertiaInv*product(br,br));
-    float jn=-vn*(1.f+(vn<-.85f?bounce:0.f))/effective;
+    // Global controls scale the per-material coefficients. The symmetric
+    // pair rule gives identical impulses in both Jacobi work items.
+    float pairBounce=lesser(1.f,bounce*((a.bounce+b.bounce)/.48f));
+    float pairFriction=friction*((a.mu+b.mu)/1.16f);
+    float jn=-vn*(1.f+(vn<-.85f?pairBounce:0.f))/effective;
     Axis tangent=minus3(rel,mul3(n,vn));
-    float jt=lesser(.24f*share,friction*jn*invlen(product(tangent,tangent)+1.e-10f));
+    float jt=lesser(.24f*share,pairFriction*jn*invlen(product(tangent,tangent)+1.e-10f));
     Axis impulse=minus3(mul3(n,jn),mul3(tangent,jt));
     dv=plus3(dv,impulse);dw=plus3(dw,mul3(cross3(ra,impulse),inertiaInv));
     if(-vn>a.hit)a.hit=-vn;
@@ -123,6 +127,7 @@ FUNC void contact(int i,MEM const Particle* state,MEM Particle* out,MEM const in
  float h=extent3(a.axis,up)+.004f;
  if(a.y<h+.0005f){
   a.y=h;
+  bounce=lesser(1.f,bounce*(a.bounce/.24f));friction*=a.mu/.58f;
   Axis r=feature3(a.axis,ax(0,-1,0),ax(0,0,0));
   Axis pointVelocity=plus3(v,cross3(a.omega,r));
   if(pointVelocity.y<0){

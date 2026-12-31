@@ -123,7 +123,7 @@ inline V rotate(Q q,V v){V u={q.x,q.y,q.z};return v+cross(u,cross(u,v)+v*q.w)*2;
 struct Pose{V p;Q q;};
 static_assert(sizeof(Pose)==28);
 inline Pose blend(Pose a,Pose b,float t){if(t<=0)return a;if(t>=1)return b;return {a.p+(b.p-a.p)*t,slerp(a.q,b.q,t)};}
-constexpr int MAX_N=2520, MAX_SHOTS=12, MAX_THREADS=32;
+constexpr int MAX_N=8192, MAX_SHOTS=12, MAX_THREADS=32;
 constexpr float pitch=.60f, blockSide=.592f, blockKg=48.f;
 struct Options{
  int duration,hz,rate,sub,iterations,threads,device,ramMB;
@@ -135,11 +135,41 @@ struct Options{
  u64 bytes(int n)const{return u64(n)*frames()*sizeof(Pose);}
 };
 struct Event {V p,dir;float power,radius,delay,mass,speed;int projectile;};
+// Per-block properties are copied when a brush touches the map. A preset
+// is only a starting point. The material id controls its visual finish.
+struct Surface {
+ int kind;
+ float bond,hardness,friction,restitution;
+};
+struct Paint {
+ Surface surface;
+ float kg;
+};
+constexpr int materialCount=8;
+struct Material {const char* title;u32 rgb;Paint paint;};
+constexpr Material palette[materialCount]={
+ {"Бетон",   0xcbbda9,{{0,1,1,.58f,.24f},48}},
+ {"Кирпич",  0xc26c4e,{{1,.75f,.8f,.68f,.13f},36}},
+ {"Дерево",  0xd79c54,{{2,1.3f,.72f,.5f,.32f},14}},
+ {"Сталь",   0x7394af,{{3,3.8f,3.2f,.37f,.29f},157}},
+ {"Стекло",  0x72d2d6,{{4,.32f,.28f,.22f,.17f},50}},
+ {"Резина",  0x404859,{{5,.65f,1.4f,1.15f,.84f},22}},
+ {"Камень",  0x938983,{{6,.48f,1.8f,.81f,.08f},54}},
+ {"Лёд",     0xb9e8ff,{{7,.23f,.38f,.04f,.16f},18}}
+};
+inline bool samePaint(Paint a,Paint b){
+ Surface x=a.surface,y=b.surface;
+ return a.kg==b.kg&&x.kind==y.kind&&x.bond==y.bond&&x.hardness==y.hardness&&x.friction==y.friction&&x.restitution==y.restitution;
+}
 struct Scene {
- int preset,n,count; V home[MAX_N];float kg[MAX_N];Event events[MAX_SHOTS];
- void add(float x,float y,float z,float mass=blockKg){kg[n]=mass;home[n++]={x*pitch,(y+.5f)*pitch,z*pitch};}
+ int preset,n,count,phase; V home[MAX_N];float kg[MAX_N];Surface surface[MAX_N];Event events[MAX_SHOTS];
+ Paint paint(int i)const{return {surface[i],kg[i]};}
+ void set(int i,Paint m){surface[i]=m.surface;kg[i]=m.kg;}
+ void add(float x,float y,float z,float mass=blockKg){if(n==MAX_N)return;set(n,palette[0].paint);kg[n]=mass;home[n++]={x*pitch,(y+.5f)*pitch,z*pitch};}
+ void erase(int i){--n;home[i]=home[n];set(i,paint(n));}
  void make(int type){
-  n=count=0;preset=type;
+  n=count=0;preset=type;phase=type==2?1:type==0?2:0;
+  if(type==3)return;
   if(type==0){
    for(int x=0;x<25;++x)for(int y=0;y<10;++y)for(int z=0;z<2;++z)add(x-12,y,z-.5f);
   }else if(type==1){
@@ -157,6 +187,7 @@ struct Scene {
   }
  }
  void demo(){
+  if(preset==3){count=0;return;}
   if(preset==1){
    events[0]={{2.1f,1.5f,2.7f},{},36.f,6.1f,.65f,0,0,0};count=1;return;
   }
