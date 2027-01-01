@@ -344,6 +344,23 @@ float shade(){
  }
  return s/9.;
 }
+// Squared view cosine is nearly linear in screen distance at the
+// silhouette. Measure it in pixels to keep even a small shot legible.
+vec3 sbSelection(vec3 base,vec3 n){
+ float pixels;
+ if(meta.w>=8.){
+  float facing=dot(normalize(eye.xyz-world),n);
+  float edge=facing*facing;
+  pixels=edge/max(fwidth(edge),.00001);
+ }else{
+  vec3 p=abs(localPos);
+  float edge=min(max(p.x,p.y),min(max(p.x,p.z),max(p.y,p.z)));
+  pixels=(1.-edge)/max(fwidth(edge),.00001);
+ }
+ // The dark inner keyline also separates the orange rim from hot values.
+ vec3 inner=mix(vec3(.19,.10,.045),base,smoothstep(2.6,4.,pixels));
+ return mix(vec3(1.,.405,.035),inner,smoothstep(1.7,2.7,pixels));
+}
 void main(){
  if(meta.w< -2.5){
   float r=dot(localPos.xy,localPos.xy);
@@ -388,6 +405,11 @@ void main(){
    if(a<.03||max(abs(cells.x),abs(cells.y))>40.)discard;
    color=vec4(.15,.43,.58,a);return;
   }
+ }else if(paintColor.w>1.5){
+  // The scale supplies the hue. Only a small neutral change in
+  // brightness is needed for shape, contact shadows and depth.
+  c=paintColor.rgb*(.80+.15*lighting+.05*max(0.,n.y));
+  if(meta.z==1.)c=sbSelection(c,n);
  }else if(meta.w>=8.){
   vec3 viewDir=normalize(eye.xyz-world);
   // Object-space grain and sky/ground reflections stay stable on rewind.
@@ -418,8 +440,9 @@ void main(){
   c+=environment*(metal*(.38+.43*band)+rim*(.12+gloss*.43));
   c+=vec3(1.,.945,.851)*lighting*spec*gloss;
   c*=mix(.60,1.,smoothstep(0.,1.4*meta.x,world.y));
-  if(meta.z>0.){
-   vec3 tint=meta.z==4.?vec3(1.,.19,.10):meta.z==1.?vec3(1.,.405,.035):vec3(.04,.9,.78);
+  if(meta.z==1.)c=sbSelection(c,n);
+  else if(meta.z>0.){
+   vec3 tint=meta.z==4.?vec3(1.,.19,.10):vec3(.04,.9,.78);
    color=vec4(mix(c,tint,.31+.69*rim),meta.z>=3.?.52+.48*rim:1.);return;
   }
  }else{
@@ -785,12 +808,17 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
   return true;
  }
  void draw(Camera& cam,Pose* pose,const Scene& scene,int selected,int w,int h,MapEditor* edit=nullptr,const NodeShape* cells=nullptr,const ShardWorld* d=nullptr,float time=0,bool hideGrid=false,
-           const Flight* flights=nullptr,const Options* settings=nullptr,const Masonry* graph=nullptr,u32 target=0){
+           const Flight* flights=nullptr,const Options* settings=nullptr,const Masonry* graph=nullptr,u32 target=0,
+           int selectedShot=-1,const Q* bodyColors=nullptr,const Q* shotColors=nullptr){
   auto tint=[&](int slot)->Q{
    if(!scene.recipes.has(slot))return {};
    u32 c=scene.recipes.get(slot).color;
    return {(c>>16)/255.f,((c>>8)&255)/255.f,(c&255)/255.f,1.f};
   };
+  // Instance pigment alpha normally encodes a material (0..1).
+  // A value of 2 selects the map shader without changing the model.
+  auto mapped=[](Q c){c.w=2;return c;};
+  auto bodyTint=[&](int i){return bodyColors?mapped(bodyColors[i]):tint(scene.recipe[i]);};
   bool joined=cells&&d&&graph;
   if(joined)stitch(*graph,cells,d->log,time,scene.n,scene,hideGrid);
   int shots=0,ghosts=0,woodEnds=0;rimCount=wedges=0;
@@ -798,19 +826,20 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
    auto e=scene.inWorld(scene.events[k]);if(!e.projectile)continue;
    if(flights&&(!flights[k].count||time<e.delay))continue;
    V center=flights?flights[k].sample(time,scene.inWorld(*settings)).p:launch(e).p;
-   balls[shots++]={{center,{0,0,0,1}},e.ballRadius(),1,0,float(8+e.material)};
+   balls[shots++]={{center,{0,0,0,1}},e.ballRadius(),1,k==selectedShot?1.f:0.f,float(8+e.material)};
    if(scene.recipes.has(e.ball.recipe)){
     balls[shots-1].mode=float(9+scene.recipes.get(e.ball.recipe).surface.kind);
     balls[shots-1].tint=tint(e.ball.recipe);
    }
+   if(shotColors)balls[shots-1].tint=mapped(shotColors[k]);
   }
-  auto drawProfile=[&](Paint ink,Pose pose,float highlight,int start){
+  auto drawProfile=[&](Paint ink,Pose pose,float highlight,int start,Q color){
    Profile g=ink.profile();
    for(int k=0;k<g.count;k++){
     const auto& box=g.boxes[k];
     auto& v=all[start+k];
     v={{pose.p+rotate(pose.q,box.center),pose.q},.5f,1.f,highlight,float(ink.surface.kind)};
-    v.detail.z=4;v.nodes[0]=box.half;v.tint=tint(ink.recipe);
+    v.detail.z=4;v.nodes[0]=box.half;v.tint=color;
    }
    return g.count;
   };
@@ -825,15 +854,20 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
     if(edit->tool==FIXTURE&&!edit->blocked&&!edit->overflow&&edit->object<5&&inside(c)&&edit->planned[address(c)])continue;
    }
    if(scene.member[i].profile()){
-    n+=drawProfile(scene.paint(i),pose[i],highlight,n);
+    n+=drawProfile(scene.paint(i),pose[i],highlight,n,bodyTint(i));
     continue;
    }
    if(scene.part[i]&&!(cells&&(cells[i].broken&NodeShape::rubble))){
+    int start=n,paneStart=glass;
     drawFixture(all,n,panes,glass,scene.part[i],pose[i],cells?cells+i:nullptr,highlight,scene.diameter[i]?scene.diameter[i]:pitch);
+    if(bodyColors){
+     for(int j=start;j<n;j++)all[j].tint=bodyTint(i);
+     for(int j=paneStart;j<glass;j++)panes[j].tint=bodyTint(i);
+    }
     continue;
    }
    if(scene.form[i]==SPHERE){
-    balls[shots++]={pose[i],.5f*scene.side(i),1,highlight,float(9+scene.surface[i].kind)};balls[shots-1].tint=tint(scene.recipe[i]);
+    balls[shots++]={pose[i],.5f*scene.side(i),1,highlight,float(9+scene.surface[i].kind)};balls[shots-1].tint=bodyTint(i);
     continue;
    }
    float tone=scene.surface[i].kind+((scene.home[i].y>(scene.preset==2?9.6f:scene.preset==1?17.4f:50.f)||scene.home[i].y<.56f)?.5f:0.f);
@@ -841,7 +875,7 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
    if(cells&&(cells[i].broken&NodeShape::rubble)){
     continue; // draw loose chips in the fragment batch
    }else{
-    all[n]={pose[i],cells?-1.f:.5f*scene.side(i),shade,highlight,tone};all[n].tint=tint(scene.recipe[i]);
+    all[n]={pose[i],cells?-1.f:.5f*scene.side(i),shade,highlight,tone};all[n].tint=bodyTint(i);
     int mask=d?(d->log.exposed(i,time)|(d->log.marks[i].crackFaces<<6)):0;
     // Faces behind chipped lips are still inside the joined wall.
     // Avoid bright strips of exterior paint in a deep cavity.
@@ -899,7 +933,7 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
    int kind=scene.surface[owner].kind;
    auto& obj=(kind==2||kind==3)?*(tail-++slivers):all[n+1+fragments++];
    obj={at,-1.25f,.83f+.21f*rnd(seed),selected==owner?1.f:0.f,float(kind)};
-   obj.tint=tint(scene.recipe[owner]);obj.detail={0,63,1,rnd(seed+1)};
+   obj.tint=bodyTint(owner);obj.detail={0,63,1,rnd(seed+1)};
    if(kind==4||kind==7)half.z*=.38f+.62f*rnd(seed+31);
    obj.nodes[0]=half;
    obj.nodes[1]=unit({rnd(seed+2)-.5f,rnd(seed+3)-.5f,rnd(seed+4)-.5f});
@@ -938,7 +972,7 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
     float highlight=(edit->removeAt(k)||edit->blocked||edit->overflow)?4.f:3.f;
     p=solidCenter(p,ink);
     if(ink.member.profile()){
-     pending+=drawProfile(ink,{p,ink.rotation()},highlight,n+1+pending);
+     pending+=drawProfile(ink,{p,ink.rotation()},highlight,n+1+pending,tint(ink.recipe));
     }else if(ink.form==SPHERE){
      auto& obj=balls[shots+ghosts++];
      obj={{p,ink.rotation()},ink.side()*.5f+.003f,1.f,highlight,float(9+ink.surface.kind)};
@@ -982,11 +1016,12 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
   V shift=lattice(scene.phase);vec(main,"workspace",{shift.x,shift.z,scene.dims.grid/scene.dims.unit()},edit?(edit->construction||edit->continuous()||edit->tool==SELECT?2.f:1.f):0.f);
   glDrawArraysInstanced(4,0,36,n+1);drawDetails();
   if(glass){
-   glEnable(0x0be2);glBlendFunc(0x0302,0x0303);glDepthMask(0);
+   // Blending readings through a pane would create a spurious third value.
+   if(!bodyColors){glEnable(0x0be2);glBlendFunc(0x0302,0x0303);glDepthMask(0);}
    glBufferData(0x8892,sizeof(Instance)*glass,panes,0x88e0);
    glDrawArraysInstanced(4,0,36,glass);glDepthMask(1);glDisable(0x0be2);
   }
-  if(d){
+  if(d&&!bodyColors){
    int particles=effects(all+n+1,*d,time);
    if(particles){
     glEnable(0x0be2);glBlendFunc(0x0302,0x0303);glDepthMask(0);

@@ -27,27 +27,12 @@ inline void Application::instruments(){
  bool canvas=!overInstruments()&&!input.right&&input.y>60&&input.y<Ht-(studio?71:mode==EDIT?94:134);
  if(studio)canvas=canvas&&input.x>247&&input.x<W-315&&!hover(W*.5f-222,73,400,44)&&!hover(W*.5f-306,Ht-122,560,39);
  else if(mode==EDIT)canvas=canvas&&input.x>236&&input.x<W-354;
- else canvas=canvas&&!(showEnergy&&hover(W-310,76,310,484))&&!hover(18,76,268,showMass?275:34)&&!(input.x>W-310&&input.y<(selected<0?282:508)+(options.fine()?100:0));
+ else canvas=canvas&&!overReplayPanels();
  float scale=scene.dims.unit(),depth=300;
  bool replay=mode==PLAYBACK;
  V ray=cam.ray(input.x,input.y,W,Ht);
  int id=-1,shot=-1;
- if(canvas){
-  id=replay&&options.nodes?pickNodes(recorded,scene.n,cam.p,ray,options.fine()?&sim.lattice.debris:nullptr,&depth):
-   pick(poses,scene.n,cam.p,ray,&scene,&depth,studio&&map.slice?map.level:-1,!studio&&!options.detail.grid);
-  if(!studio)for(int k=0;k<scene.count;k++){
-   Event e=scene.inWorld(scene.events[k]);if(!e.projectile)continue;
-   if(replay&&(!sim.flights[k].count||t<e.delay))continue;
-   V center=replay?sim.flights[k].sample(t,sim.opt).p:launch(e).p;
-   float hit=sphereEntry(cam.p-center,ray,e.ballRadius());
-   if(hit<depth){depth=hit;shot=k;id=-1;}
-  }
-  if(ray.y<-.00001f){
-   float h=studio&&map.level>0&&(!map.onSurface||map.slice)?map.level*pitch:0;
-   float ground=(h-cam.p.y)/ray.y;
-   if(ground>0&&ground<depth){depth=ground;shot=id=-1;}
-  }
- }
+ if(canvas)id=pickSurface(ray,depth,shot);
  bool hit=depth<300&&depth>.1f;
  if(m.loads)loadPanel(id,canvas&&input.x<W-315);
  V point=cam.p+ray*depth;
@@ -105,11 +90,14 @@ inline void Application::instruments(){
   }
   label(infoX+14,infoY+51,msg,minv(14.f,14.f*254/maxv(1.f,width(msg,14))),white);
   formatText(msg,"Плотность      %.6g кг/м³",double(rho));label(infoX+14,infoY+77,msg,14,0x86e5e8);
+  V dataPoint=point;
   Probe stats=ball||!replay?Probe{}:readings[id];
   if(ball){
-   float speed=replay?len(sim.flights[shot].sample(t,sim.opt).v)*scale:e.speed;
-   stats.joules=.5f*mass*speed*speed;
-   if(replay)stats.pascals=sim.flights[shot].pressure(t,sim.opt,2*e.ballRadius(),mass);
+   FlightPoint sample={};
+   if(replay)stats=shotProbe(shot,t,&sample);
+   else stats.joules=.5f*mass*e.speed*e.speed;
+   dataPoint=replay?sample.p:launch(scene.inWorld(e)).p;
+   float speed=replay?len(sample.v)*scale:e.speed;
    formatText(msg,"Скорость      %.4g м/с",double(speed));
   }else{
    auto mat=scene.surface[id];
@@ -118,7 +106,7 @@ inline void Application::instruments(){
    else formatText(msg,"Трение  %.2f     Отскок  %.2f",double(mat.friction),double(mat.restitution));
   }
   label(infoX+14,infoY+103,msg,13,muted);
-  V a=point*scale;
+  V a=dataPoint*scale;
   formatText(msg,"X %.2f    Y %.2f    Z %.2f м",double(a.x),double(a.y),double(a.z));
   label(infoX+14,infoY+128,msg,13,muted);
   rect(infoX+14,infoY+144,254,1,border);

@@ -22,6 +22,7 @@ static void shot(const char* name){
 #include "transform_smoke.hpp"
 #include "dock_smoke.hpp"
 #include "modes_smoke.hpp"
+#include "projectile_smoke.hpp"
 #include "fastener_smoke.hpp"
 #include "extend_smoke.hpp"
 #include "selected_paint_smoke.hpp"
@@ -803,6 +804,7 @@ static int smokeTest(){
  if(int result=modesSmoke())return result;
  if(int result=fastenerSmoke())return result;
  if(int result=extendSmoke())return result;
+ if(int result=projectileSmoke())return result;
  printf("Panel house, density brush, material authoring, map limits, custom ball and undo PASS\n");
  printf("Rendering, input, edit, cancel, playback, event tools, Nodes+ and energy: PASS\n");
  return 0;

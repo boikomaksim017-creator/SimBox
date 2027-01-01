@@ -458,7 +458,7 @@ inline void Application::connectionOverlay(bool replay){
    }
   }
  }
- if(replay&&!showMass){
+ if(replay&&!showMass&&!heat.active){
   char msg[100];
   if(segmented&&!manual)formatText(msg,"Изломы внутри деталей    %d",fractures);
   else if(segmented)formatText(msg,"Стыки    %d / %d       Изломы    %d",manual-broken,manual,fractures);

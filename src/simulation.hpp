@@ -22,7 +22,9 @@ struct MassFrame {
   return a;
  }
 };
+#include "world_ranges.hpp"
 struct Cache {
+ ReplayBounds bounds;
  MassFrame* massFrames;
  // The ball is sampled between frames. Store the one irreversible
  // transition per cell as well, so it cannot hide behind an old face.
@@ -64,6 +66,7 @@ struct Cache {
    loaded[0]=-1;
    if(video?!video->videoWrite(usize(frames)*stride,(Pose*)out,stride):!file.put(out,stride))return false;
   }
+  bounds.append(frames,n,poses,data);
   ++frames;return true;
  }
  Pose* at(int f){
