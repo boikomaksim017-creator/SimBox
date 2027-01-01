@@ -35,6 +35,10 @@ static int smokeTest(){
  auto key=[&](int k){input.press[k]=true;frame();};
  frame();shot("edit");click(1259,141);frame();shot("device");
  if(app.tab!=1)return 3;
+ if(!app.options.nodes){
+  click(1340,179);if(!app.sim.sleepDisabled)return 803;
+  click(1340,179);if(app.sim.sleepDisabled)return 804;
+ }
  key(32);if(app.mode!=BAKE)return 4;app.work();frame();shot("bake");
  if(!app.options.nodes){
   int x=app.recovery.enabled?918:1177;

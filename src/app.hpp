@@ -464,6 +464,8 @@ struct Application {
   field.finish(true);
   if(!scene.n){notify("Добавьте блоки перед расчётом");return;}
   meter.reset();if(building)map.cancel();
+  // The new dock may overlap the editor's Bake button this same frame.
+  input.click=false;
   hidden=false;notice=nullptr;measure=trial;mode=BAKE;started=false;dragItem=0;
  }
  void failedBake(){
@@ -720,6 +722,8 @@ struct Application {
   }else if(tab==1){
    auto& devices=sim.compute.devices;
    label(x,y+5,"Вычислитель",14,muted);
+   if(!options.nodes&&btn(x+w-122,y-8,122,26,sim.sleepDisabled?"Сон выкл.":"Сон вкл.",!sim.sleepDisabled,13))
+    sim.sleepDisabled=!sim.sleepDisabled;
    if(btn(x,y+24,33,35,"<")||btn(x+w-33,y+24,33,35,">")){
     if(options.nodes)notify("Узловой расчёт работает на CPU");
     else{
