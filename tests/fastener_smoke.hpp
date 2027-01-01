@@ -34,6 +34,13 @@ static int fastenerSmoke(){
  click(1360,159);click(1340,594);key('9');key(13);click(1200,637);frame();
  if(s.jointCount!=2||s.joints[1].limit!=9||s.joints[1].v!=79)return 654;
  app.clock+=10;app.mouseX=40;app.mouseY=27;frame();shot("fasteners");
+ // Edit the stop separately from the point and the pin rating.
+ click(1190,98);frame();if(!app.fastener.tune)return 781;
+ click(1330,235);frame();if(!app.fastener.stop.enabled())return 782;
+ click(1230,417);frame();if(app.fastener.stop.low!=-110)return 783;
+ click(1340,381);key('5');key('0');key(13);frame();shot("hinge-stop");
+ click(1200,637);frame();
+ if(s.joints[1].stop.capacity!=50||s.joints[0].stop.enabled()||s.joints[1].limit!=9)return 784;
  int undo=m.history.cursor;
  click(1234,515);click(1200,637);
  if(s.jointCount!=2||s.joints[1].v!=79||m.history.cursor!=undo)return 655;

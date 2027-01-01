@@ -48,11 +48,11 @@ struct MapFile {
   Record blocks[MAX_N];
   V extension[MAX_N];Member members[MAX_N];V shifts[MAX_N];
   int jointCount;Connection joints[MAX_CONNECTIONS];int flex;ObjectName names[MAX_N];
-  Transform transforms[MAX_N];int realisticCubes;Mitre mitres[MAX_N];
+  Transform transforms[MAX_N];int realisticCubes;Mitre mitres[MAX_N];WearSettings wear;
  } data;
- static constexpr u32 header=sizeof(Data)-(sizeof(Record)+2*sizeof(V)+sizeof(Member)+sizeof(ObjectName)+sizeof(Transform)+sizeof(Mitre))*MAX_N
+ static constexpr u32 header=sizeof(Data)-sizeof(WearSettings)-(sizeof(Record)+2*sizeof(V)+sizeof(Member)+sizeof(ObjectName)+sizeof(Transform)+sizeof(Mitre))*MAX_N
   -3*sizeof(int)-sizeof(Connection)*MAX_CONNECTIONS;
- static_assert(sizeof(LegacyJoint)==12&&sizeof(Connection)==16&&sizeof(ObjectName)==48&&sizeof(Transform)==20);
+ static_assert(sizeof(LegacyJoint)==12&&sizeof(Connection)==36&&sizeof(ObjectName)==48&&sizeof(Transform)==20);
  static_assert(sizeof(Record)==44&&sizeof(Event)==76&&header==132+76*MAX_SHOTS+36+sizeof(Limits)+sizeof(Recipes));
  byte used[mapVolume];
  PathChar path[1024],temporary[1032];
@@ -76,7 +76,7 @@ struct MapFile {
  u32 memberOffset(int i)const{return spanOffset(data.n)+i*sizeof(Member);}
  u32 shiftOffset(int i)const{return memberOffset(data.n)+i*sizeof(V);}
  u32 jointOffset(int k)const{
-  return shiftOffset(data.n)+sizeof(int)+k*(data.version>=18?sizeof(Connection):sizeof(LegacyJoint));
+  return shiftOffset(data.n)+sizeof(int)+k*(data.version>=21?sizeof(Connection):data.version>=18?16:sizeof(LegacyJoint));
  }
  int jointCount()const{
   if(data.version<13)return 0;
@@ -105,7 +105,7 @@ struct MapFile {
   if(data.version==12)return shiftOffset(0);
   int count=jointCount();
   if(count<0||count>MAX_CONNECTIONS)return 0;
-  if(data.version>=19)return mitreOffset(data.n);
+  if(data.version>=19)return mitreOffset(data.n)+(data.version>=21?sizeof(WearSettings):0);
   if(data.version>=16)return transformOffset(data.n)+(data.version>=17?sizeof(int):0);
   if(data.version==15)return nameOffset(data.n);
   return jointOffset(count)+(data.version==14?sizeof(int):0);
@@ -137,7 +137,7 @@ struct MapFile {
  }
  bool verify(u32 length){
   const Data& d=data;
-  if(length<header||d.magic!=0x31584253u||(d.version<9||d.version>20)||d.spatialMM<10||d.spatialMM>500||!d.limits.valid()||d.n>d.limits.blocks||!d.recipes.valid()||!d.impact.valid()||(!d.nodes&&d.impact.enabled)||!d.air.valid()||!d.dims.valid()||!d.detail.valid()||d.nodes<0||d.nodes>1||d.quality<0||d.quality>2||
+  if(length<header||d.magic!=0x31584253u||(d.version<9||d.version>21)||d.spatialMM<10||d.spatialMM>500||!d.limits.valid()||d.n>d.limits.blocks||!d.recipes.valid()||!d.impact.valid()||(!d.nodes&&d.impact.enabled)||!d.air.valid()||!d.dims.valid()||!d.detail.valid()||d.nodes<0||d.nodes>1||d.quality<0||d.quality>2||
     d.n<0||d.n>MAX_N||d.count<0||d.count>MAX_SHOTS||d.phase<0||d.phase>3||
     d.preset<0||d.preset>4||(d.version>=13&&length<jointOffset(0))||length!=size()||checksum()!=d.checksum)return false;
   if(d.version>=14){
@@ -212,11 +212,18 @@ struct MapFile {
    else if(c.kind!=WELD&&d.version<18)d.version=18;
   }
   if(mitred&&d.version<19)d.version=19;
+  if(!settings.nodes&&settings.wear.flags&&scene.jointCount)d.version=21;
+  for(int k=0;k<scene.jointCount;k++)if(!scene.joints[k].stop.empty())d.version=21;
   if(d.version>=13){
    byte* bytes=(byte*)&data;
    memcpy(bytes+shiftOffset(0),scene.shift,d.n*sizeof(V));
    memcpy(bytes+shiftOffset(d.n),&scene.jointCount,sizeof(int));
-   if(d.version>=18)memcpy(bytes+jointOffset(0),scene.joints,scene.jointCount*sizeof(Connection));
+   if(d.version>=21){
+    memcpy(bytes+jointOffset(0),scene.joints,scene.jointCount*sizeof(Connection));
+    memcpy(bytes+mitreOffset(d.n),&settings.wear,sizeof(WearSettings));
+   }else if(d.version>=18){
+    for(int k=0;k<scene.jointCount;k++)memcpy(bytes+jointOffset(k),scene.joints+k,16);
+   }
    else for(int k=0;k<scene.jointCount;k++){
     const auto& c=scene.joints[k];
     LegacyJoint old={c.a,c.b,c.limit};
@@ -248,7 +255,15 @@ struct MapFile {
   for(int i=0;i<scene.count;i++)scene.events[i]=d.events[i];
   for(int i=0;i<scene.n;i++){scene.home[i]=position(d.blocks[i].cell,d.phase);scene.set(i,ink(i));scene.name[i]=objectName(i);}
   scene.jointCount=jointCount();
-  if(d.version>=18)memcpy(scene.joints,(const byte*)&data+jointOffset(0),scene.jointCount*sizeof(Connection));
+  o.wear={};
+  if(d.version>=21){
+   memcpy(scene.joints,(const byte*)&data+jointOffset(0),scene.jointCount*sizeof(Connection));
+   memcpy(&o.wear,(const byte*)&data+mitreOffset(d.n),sizeof(WearSettings));
+  }else if(d.version>=18){
+   for(int k=0;k<scene.jointCount;k++){
+    scene.joints[k]={};memcpy(scene.joints+k,(const byte*)&data+jointOffset(k),16);
+   }
+  }
   else for(int k=0;k<scene.jointCount;k++){
    LegacyJoint old;
    memcpy(&old,(const byte*)&data+jointOffset(k),sizeof(old));
@@ -333,7 +348,8 @@ struct MapFile {
   }
   bool tether=false;
   for(int k=0;k<test->s.jointCount;k++)tether|=tetherJoint(test->s.joints[k].kind);
-  bool ok=tether==(data.version==20)&&test->valid(data.version>=15,typed);
+  if(data.version==21)typed=test->s.hasFasteners();
+  bool ok=tmp.wear.valid()&&(data.version==21||tether==(data.version==20))&&test->valid(data.version>=15,typed);
   free(test);return ok;
  }
  void quick(int slot){

@@ -55,10 +55,10 @@ static void roundTrip(){
   if(i==1)bad.u=7;
   if(i==2)bad.v=7;
   assert(!bad.validFastener());
-  memcpy(data,&bad,sizeof(bad));file.data.checksum=file.checksum();
+  memcpy(data,&bad,16) /* SBX 20 prefix */;file.data.checksum=file.checksum();
   assert(!file.verify(bytes));
  }
- memcpy(data,&c,sizeof(c));file.data.checksum=file.checksum();
+ memcpy(data,&c,16);file.data.checksum=file.checksum();
  assert(file.verify(bytes));
 }
 static void gantry(){

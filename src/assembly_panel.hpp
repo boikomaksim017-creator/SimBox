@@ -249,13 +249,15 @@ inline void Application::fastenerPanel(int links){
   else f.index=-1;
  }
  box(x,y,288,592,panel,9);
- label(x+13,y+23,"Крепёж",18);
+ if(f.kind==HINGE){
+  if(btn(x+12,y+9,108,29,f.tune?"К точке":"Ход и упор",f.tune||f.stop.enabled(),13))f.tune=!f.tune;
+ }else label(x+13,y+23,"Крепёж",18);
  if(btn(x+126,y+9,150,29,"К выделению    Esc",0,13)){
   f.open=false;shownJoint=-1;notice=nullptr;return;
  }
  bool contact=btn(x+12,y+41,130,24,"На стыке",!f.flexible(),13);
  bool tether=btn(x+146,y+41,130,24,"Гибкие связи",f.flexible(),13);
- if((contact&&f.flexible())||(tether&&!f.flexible())){f.switchTab();notice=nullptr;}
+ if((contact&&f.flexible())||(tether&&!f.flexible())){f.tune=false;f.switchTab();notice=nullptr;}
  if(btn(x+12,y+69,34,29,"<",0,15)&&links)f.read(scene,previous<0?last:previous);
  if(btn(x+140,y+69,34,29,">",0,15)&&links)f.read(scene,next<0?first:next);
  if(f.index<0)formatText(text,"Новое");else formatText(text,"%d из %d",position,links);
@@ -267,7 +269,9 @@ inline void Application::fastenerPanel(int links){
   else if(!f.another(scene))notify("Нет свободной точки. Выберите другое крепление");
   else notice=nullptr;
  }
- bool canInstall=f.flexible()?tetherControls(x,y,installed):contactControls(x,y,installed);
+ bool canInstall;
+ if(f.kind==HINGE&&f.tune){stopPanel(x,y);canInstall=f.stop.valid();}
+ else canInstall=f.flexible()?tetherControls(x,y,installed):contactControls(x,y,installed);
  number(x+14,y+507,260,"Прочность, кН",f.limit,.01f,1.e8f,1,"%.5g");
  bool apply=btn(x+12,y+547,f.index<0?264:158,34,
     options.nodes?"Включить «Блоки»":f.index<0?"Установить":"Изменить",canInstall?2:0,14);
@@ -615,6 +619,10 @@ inline void Application::connectionOverlay(bool replay){
     char labelKN[128];formatText(labelKN,"%s    %.5g кН",fastenerName(c.kind),double(c.limit));
     if(internal)formatText(labelKN,"Излом  №%d    /    %.3f с",sim.mesh.source[c.a]+1,when);
     else if(failed)formatText(labelKN,"%s    %.3f с    %.4g / %.4g кН",fastenerName(c.kind),when,double(sim.connections.demand[k]),double(c.limit));
+    else if(replay&&c.kind==HINGE){
+     double stop=sim.connections.wear[k].stopAt;
+     if(stop>=0&&stop<=t)formatText(labelKN,"Срыв упора  %.3f с",stop);
+    }
     float size=width(labelKN,13)+18;
     float captionY=layer&&p.y<Ht-(replay?234:162)?p.y+30:p.y-26;
     bool free=true;
@@ -628,6 +636,7 @@ inline void Application::connectionOverlay(bool replay){
  }
  if(replay&&meter.info&&!showMass&&!heat.active){
   char msg[100];
+  if(selected>=0)wearInspector(manual);
   if(segmented&&!manual)formatText(msg,"Изломы внутри деталей    %d",fractures);
   else if(segmented)formatText(msg,"Стыки    %d / %d       Изломы    %d",manual-broken,manual,fractures);
   else formatText(msg,"Целые стыки    %d       Разрывы    %d",manual-broken,broken);

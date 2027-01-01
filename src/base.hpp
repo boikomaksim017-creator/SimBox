@@ -13,7 +13,7 @@ extern "C" {
 #ifdef SIMBOX_CROSS
 void* malloc(usize); void free(void*); void* memset(void*,int,usize);
 void* memcpy(void*,const void*,usize); int _snprintf(char*,usize,const char*,...);
-double sqrt(double); double cos(double); double sin(double); double acos(double);
+double atan2(double,double); double sqrt(double); double cos(double); double sin(double); double acos(double);
 double pow(double,double); double exp(double); double floor(double);
 #endif
 void* LoadLibraryA(const char*); void* GetProcAddress(void*,const char*);
@@ -203,6 +203,18 @@ struct ImpactConfig {
 };
 struct Probe {float joules,pascals;};
 static_assert(sizeof(Probe)==8);
+// Zero keeps pre-21 solver fixtures reproducible. The desktop opts into
+// progressive wear on new scenes and when importing an older map.
+struct WearSettings {
+ enum {PROGRESSIVE=1,PLASTIC=2,FATIGUE=4,CREEP=8,BASE=16,INSTANT=32};
+ int flags,rate;
+ static WearSettings standard(){return {31,1};}
+ bool progressive()const{return flags&PROGRESSIVE;}
+ bool valid()const{
+  return (!flags&&!rate)||((flags==INSTANT||(progressive()&&flags>0&&flags<32))&&
+         (rate==1||rate==10||rate==100||rate==1000));
+ }
+};
 struct Options{
  int duration,hz,rate,sub,iterations,threads,device,ramMB;
  float gravity,drag,friction,restitution,strength;
@@ -214,8 +226,9 @@ struct Options{
  int spatialMM; // Target maximum cell edge for projectile contacts only.
  int flex; // Expand structural members into deformable sections during baking.
  int realisticCubes; // Use material stress limits for lattice bonds in Blocks mode.
+ WearSettings wear;
  bool validFlex()const{
-  return (flex==0||flex==1)&&(realisticCubes==0||realisticCubes==1)&&
+  return wear.valid()&&(flex==0||flex==1)&&(realisticCubes==0||realisticCubes==1)&&
          (!nodes||(!flex&&!realisticCubes));
  }
  bool local()const{return nodes&&impact.enabled==2;}
@@ -489,10 +502,23 @@ inline bool pointJoint(int k){return k!=WELD&&!surfaceJoint(k)&&!tetherJoint(k);
 inline bool removableJoint(int k){
  return tetherJoint(k)||k==SCREW||k==BOLT||k==HINGE||k==BALL_JOINT||k==TENON||k==FLANGE||k==SPLICE_PLATE;
 }
+struct HingeStop {
+ float low,high,stiffness,capacity,drag; // degrees, Nm/rad, Nm, Nm s/rad
+ bool enabled()const{return stiffness>0;}
+ bool empty()const{return !low&&!high&&!stiffness&&!capacity&&!drag;}
+ bool valid()const{
+  return drag>=0&&drag<=1.e5f&&((!low&&!high&&!stiffness&&!capacity)||
+    (low>=-180&&low<=0&&high>=0&&high<=180&&low<high&&stiffness>=1&&
+     stiffness<=1.e8f&&capacity>=.01f&&capacity<=1.e8f));
+ }
+ bool operator==(const HingeStop&)const=default;
+};
 struct Connection {
  int a,b;float limit; // Endpoints and ultimate load in kN
  byte kind,axis,u,v; // Local axis of A (1..3), coordinates on the shared patch (%)
+ HingeStop stop;
  bool validFastener()const{
+  if(kind==HINGE?!stop.valid():!stop.empty())return false;
   // Tethers use two local face selectors and a free-length allowance.
   if(tetherJoint(kind))return axis<=100&&u<=6&&v<=6;
   return kind==WELD?!(axis||u||v):(kind<FASTENER_COUNT&&axis>=1&&axis<=3&&u<=100&&v<=100);

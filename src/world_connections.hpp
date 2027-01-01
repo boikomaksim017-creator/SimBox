@@ -45,7 +45,7 @@ struct Connections {
 
  bool prepare(const Scene& s,const Pose* pose,const LoadPath& loads,const FrameRest& rest,
               const MemberMesh* mesh=nullptr,float unit=1){
-  broken=0;typed=tethers=false;firstCut=mesh?mesh->firstJoint:s.jointCount;
+  broken=0;typed=tethers=hasStops=false;firstCut=mesh?mesh->firstJoint:s.jointCount;
   if(s.jointCount<0||s.jointCount>MAX_CONNECTIONS)return false;
   if(firstCut<0||firstCut>s.jointCount||!(unit>0))return false;
   for(int i=0;i<s.n;i++)inverseRest[i]=unturn(pose[i].q);
@@ -57,7 +57,7 @@ struct Connections {
     if(!c.validFastener()||!(c.limit>0&&c.limit<=1.e8f))return false;
     if(c.limit<.01f&&!(mesh&&surfaceJoint(c.kind)))return false;
     if(!(mesh?mesh->site(s,k,site):jointSite(s,c,site)))return false;
-    point=site.point;typed|=c.kind!=WELD;
+    hasStops|=c.stop.enabled();point=site.point;typed|=c.kind!=WELD;
    }else{
     if(mesh->axis[k]<1||mesh->axis[k]>3||mesh->source[i]!=mesh->source[j])return false;
     section[k].init(s.paint(i),mesh->axis[k],unit);
@@ -85,6 +85,9 @@ struct Connections {
     auto& r=loads.item[i];
     for(int t=r.begin;t<r.end;t++)if(loads.links[t].below==j)
      f.bearing=float(loads.links[t].force*.001);
+   }
+   if(k<firstCut){
+    wear[k]={};wear[k].stopAt=-1;seatLaw[k]=substrate(s,c,site.area,unit);
    }
    brokenAt[k]=-1;damage[k]=0;plastic[k]={};peak[k]=demand[k]=f.bearing;
   }
@@ -154,6 +157,7 @@ struct Connections {
  };
  Tensor inertia[MAX_N];
 #include "world_fasteners.hpp"
+#include "world_wear.hpp"
 #include "world_bending.hpp"
 
  // Solve all six constraints of one pair together. The common rotation
@@ -196,11 +200,22 @@ struct Connections {
   for(int trial=0;trial<=8;trial++){
    for(int i=0;i<s.n;i++)v[i]={vel(body[i]),vector3(body[i].omega)};
    memset(impulse,0,sizeof(Degrees)*s.jointCount);
-   if(typed||firstCut<s.jointCount)bend(s,opt,poses,body,v,h);
+   if(opt.wear.progressive()||typed||firstCut<s.jointCount)bend(s,opt,poses,body,v,h);
    else for(int pass=0;pass<opt.passes();pass++)for(int t=0;t<s.jointCount;t++){
     int k=pass&1?s.jointCount-1-t:t;
     if(brokenAt[k]<0)project(k,s.joints[k],v,poses,body,.18f/h);
    }
+   // A failed end stop is released before testing either attachment.
+   // Re-solve without its attempted impulse, including the other hinge.
+   bool released=false;
+   if(hasStops&&trial<8)for(int k=0;k<firstCut;k++){
+    auto& c=s.joints[k];auto& w=wear[k];
+    if(c.kind!=HINGE||brokenAt[k]>=0||!c.stop.enabled()||w.stopAt>=0)continue;
+    float moment=stopMoment(k,c,v,body,h);
+    w.peakStop=maxv(w.peakStop,moment);
+    if(moment>c.stop.capacity){w.stopAt=time;released=true;}
+   }
+   if(released)continue;
    int old=broken;
    for(int k=0;k<s.jointCount;k++)if(brokenAt[k]<0){
     auto c=s.joints[k];const auto& q=impulse[k];
@@ -212,11 +227,13 @@ struct Connections {
      root(dot(q.x,q.x)+dot(q.r,q.r)/(arm*arm))*(opt.unitScale*.001f/h);
     if(rest.active(c.a)&&rest.active(c.b))force=maxv(force,seam[k].bearing);
     demand[k]=force;peak[k]=maxv(peak[k],force);
-    bool fails=k<firstCut?force>c.limit:nextDamage(k,c,opt,h)>=1;
+    Assessment a=k<firstCut?assess(k,c,opt,h,false):Assessment{nextDamage(k,c,opt,h),0};
+    bool fails=a.damage>=1;
     if(trial<8&&fails){
      brokenAt[k]=time;broken++;
-     if(k>=firstCut)damage[k]=1;
-     else if(log){
+     damage[k]=1;
+     if(k<firstCut)wear[k].cause=a.cause;
+     if(k<firstCut&&log){
       // Emit on the intact → broken transition only. A re-solve never
       // repeats it, and an internal beam/plate cut is not a fastener.
       V point=poses[c.a].p+rotate(delta(poses,c.a),seam[k].arm);
@@ -227,6 +244,12 @@ struct Connections {
     }
    }
    if(old==broken){
+    // Advance wear exactly once, including when a neighbouring link failed.
+    for(int k=0;k<firstCut;k++)if(brokenAt[k]<0){
+     auto c=s.joints[k];
+     if(c.kind==HINGE&&c.stop.enabled())wear[k].angle=row[k].angle;
+     if(opt.wear.progressive())damage[k]=assess(k,c,opt,h,true).damage;
+    }
     // Rejected trials must not age surviving cuts more than once.
     for(int k=firstCut;k<s.jointCount;k++)if(brokenAt[k]<0){
      damage[k]=nextDamage(k,s.joints[k],opt,h);

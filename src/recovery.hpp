@@ -39,7 +39,7 @@ struct Recovery {
  const char* framesPath()const{return testing?"Test-Frames.sbd":"SimBox-Frames.sbd";}
  const char* scratchPath()const{return testing?"Test-Resume.tmp":"SimBox-Resume.tmp";}
  bool testing;
- static constexpr u32 magic=0x52425853,version=911;
+ static constexpr u32 magic=0x52425853,version=912;
  static constexpr u32 layout=sizeof(Particle)*127+sizeof(Options)*13+sizeof(ShardWorld::Fragment)*31+
                              sizeof(Scene)+sizeof(MapFile::Data)*3+sizeof(Joint)*17;
  bool inspect(bool test=false){
@@ -100,12 +100,18 @@ struct Recovery {
   }
   if(q.remaining){f.many(q.resume,n);f.many(s.probe.held,n);}
   f.one(c.broken);f.many(c.brokenAt,joints);f.many(c.peak,joints);f.many(c.demand,joints);
-  f.many(c.damage,joints);f.many(c.plastic,joints);
+  f.many(c.damage,joints);f.many(c.plastic,joints);f.many(c.wear,c.firstCut);
   if(!f.ok||c.broken<0||c.broken>joints)return false;
   if(f.reading){
    int broken=0;
    for(int k=0;k<joints;k++){
     if(!(c.damage[k]>=0&&c.damage[k]<=1&&dot(c.plastic[k],c.plastic[k])<=1))return false;
+    if(k<c.firstCut){
+     auto& w=c.wear[k];
+     if(!(w.stopAt==-1||(w.stopAt>=0&&w.stopAt<=s.opt.duration))||
+        !(w.elongation>=0&&w.elongation<=.35f&&w.high>=0&&w.low>=0&&w.peakStop>=0&&
+          ab(w.angle)<1.e9f&&dot(w.slip,w.slip)<1&&w.cause>=0&&w.cause<=4))return false;
+    }
     if(c.brokenAt[k]==-1)continue;
     if(!(c.brokenAt[k]>=0&&c.brokenAt[k]<=s.opt.duration))return false;
     ++broken;

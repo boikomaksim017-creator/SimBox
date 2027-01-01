@@ -96,7 +96,7 @@ static void malformed(){
  panels();
  auto reject=[](Connection c){
   assert(file.encode(source,opt));
-  memcpy((byte*)&file.data+file.jointOffset(1),&c,sizeof(c));
+  memcpy((byte*)&file.data+file.jointOffset(1),&c,16 /* SBX 18 prefix */);
   file.data.checksum=file.checksum();
   assert(!file.verify(file.size()));
  };

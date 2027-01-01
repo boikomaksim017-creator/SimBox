@@ -115,7 +115,7 @@
    }
    if(index>=0){
     auto prev=s.joints[index];
-    if(prev.a==c.a&&prev.kind==c.kind&&prev.u==c.u&&prev.v==c.v&&prev.axis==c.axis&&prev.limit==c.limit)
+    if(prev.a==c.a&&prev.kind==c.kind&&prev.u==c.u&&prev.v==c.v&&prev.axis==c.axis&&prev.limit==c.limit&&prev.stop==c.stop)
      return "Параметры уже совпадают";
    }
   }

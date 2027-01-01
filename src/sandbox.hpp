@@ -85,7 +85,7 @@ inline void Application::fileCommand(bool save,bool quick){
   if(!file.encode(mapScene(),options)||!file.write()){fault="Ошибка записи .sbx. Проверьте папку и параметры карты";return;}
  }else{
   if(!file.read()){fault="Карта не найдена или файл .sbx повреждён";return;}
-  map.history.mark(scene,&options);file.unpack(scene,options);map.copied=0;
+  map.history.mark(scene,&options);file.unpack(scene,options);if(!options.wear.flags)options.wear=WearSettings::standard();map.copied=0;
   bool parts=false,blocks=false;
   for(int i=0;i<scene.n;i++){
    if(scene.form[i]==CUBOID)parts=true;else blocks=true;

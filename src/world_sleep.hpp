@@ -42,7 +42,9 @@ bool steady(){
  }
  for(int k=0;k<scene.jointCount;k++)if(connections.brokenAt[k]<0){
   float ratio=connections.demand[k]/connections.limit(k,scene.joints[k],opt);
-  if(!safeLoad(ratio,connections.damage[k],connections.plastic[k],quiet.joint[k]))return false;
+  if(k<connections.firstCut&&opt.wear.progressive()){
+   if(connections.wear[k].changing||!safeLoad(ratio,0,{},quiet.joint[k]))return false;
+  }else if(!safeLoad(ratio,connections.damage[k],connections.plastic[k],quiet.joint[k]))return false;
  }
  return true;
 }

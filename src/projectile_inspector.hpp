@@ -16,6 +16,7 @@
  }
  bool overReplayPanels()const{
   if(hidden)return false;
+  if(meter.info&&selected>=0&&!showMass&&hover(18,164,286,186))return true;
   if(heatHover()||hover(18,76,268,showMass?275:34))return true;
   if(options.adaptive()&&(showEnergy||showTrace)&&hover(W-310,76,310,484))return true;
   float bottom=selectedShot>=0?508:selected<0?(options.nodes?282:245):(options.nodes?508:segmented?440:400);

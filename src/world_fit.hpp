@@ -269,6 +269,9 @@ inline void yawFastener(const Scene& s,Connection& c,int turns){
  for(int k=0;k<turns;k++){
   if(face==1)c.u=100-c.u;
   if(face==2){byte u=c.u;c.u=100-c.v;c.v=u;}
+  if(c.kind==HINGE&&yawAxis(c.axis)<0){
+   float low=c.stop.low;c.stop.low=-c.stop.high;c.stop.high=-low;
+  }
   face=axisIndex(yawAxis(face));c.axis=axisIndex(yawAxis(c.axis));
  }
 }

@@ -358,6 +358,7 @@ struct Application {
   // Keep the two tabs independent. In particular a centred bolt (50,50)
   // must never turn into two invalid face numbers on the flexible tab.
   int faceA,faceB,slack,alternate;
+  HingeStop stop;bool tune;
   bool point()const{return pointJoint(kind);}
   bool flexible()const{return tetherJoint(kind);}
   void switchTab(){int prev=kind;kind=alternate;alternate=prev;}
@@ -366,13 +367,13 @@ struct Application {
    if(flexible()){
     c.u=faceA;c.v=faceB;c.axis=slack;
    }else if(kind!=WELD){
-    c.u=point()?u:50;c.v=point()?v:50;c.axis=kind==HINGE?axis:2;
+    c.u=point()?u:50;c.v=point()?v:50;c.axis=kind==HINGE?axis:2;if(kind==HINGE)c.stop=stop;
    }
    return c;
   }
   void read(const Scene& scene,int k){
    auto c=scene.joints[k];
-   a=c.a;b=c.b;index=k;limit=c.limit;kind=c.kind;
+   stop=c.stop;tune=false;a=c.a;b=c.b;index=k;limit=c.limit;kind=c.kind;
    u=point()?c.u:50;v=point()?c.v:50;axis=kind==HINGE?c.axis:2;
    faceA=flexible()?c.u:0;faceB=flexible()?c.v:0;slack=flexible()?c.axis:0;
    alternate=flexible()?BOLT:ROPE;
@@ -450,7 +451,7 @@ struct Application {
   sim.estimate=0;tool=0;tab=0;cam.frame(k);edit();
  }
  bool init(){
-  resolution=1;frameRate=1;map.defaults();meter.keepDensity=true;options.defaults();sim.detect();threads=clamp(cpus(),1,MAX_THREADS);load(2);setMaterial(1);speedIndex=4;
+  resolution=1;frameRate=1;map.defaults();meter.keepDensity=true;options.defaults();options.wear=WearSettings::standard();sim.detect();threads=clamp(cpus(),1,MAX_THREADS);load(2);setMaterial(1);speedIndex=4;
   return renderer.init();
  }
  float speed(){return speedIndex==0?.01f:speedIndex==1?.05f:speedIndex==2?.25f:speedIndex==3?.5f:speedIndex==4?1.f:2.f;}
@@ -596,7 +597,7 @@ struct Application {
    if(btn(W-335,11,139,35,"Экспорт    V",2,14))showVideo();
    if(btn(W-186,11,166,35,"В редактор    Esc"))edit();
   }
-  else{label(W-108,29,"v0.23.0",13,muted,2);if(btn(W-94,12,74,34,"Tab",0,14))hidden=true;}
+  else{label(W-108,29,"v0.24.0",13,muted,2);if(btn(W-94,12,74,34,"Tab",0,14))hidden=true;}
  }
  void sidebar(){
   float x=17,y=76,w=213;
@@ -664,6 +665,7 @@ struct Application {
  void tracePanel(float x,float y);
  void impactPanel(float x,float y,float w);
  void energyPanel(float x,float y);
+#include "wear_panel.hpp"
  void rightPanel(){
   float x=W-345,y=76,w=328;box(x,y,w,tab==0||tab==3?574:532,panel,9);
   label(x+16,y+24,"Настройки",19);
@@ -675,6 +677,7 @@ struct Application {
   x+=16;w-=32;y+=98;
   if(tab==3){detailPanel(x,y,w);return;}
   if(tab==0){
+   if(showWear&&!options.nodes){wearPanel(x,y,w);return;}
    int model=options.nodes?1+options.impact.enabled:0;
    const char* names[]={"Блоки","Узлы","Узлы+","Узлы++"};
    for(int i=0;i<4;i++)if(btn(x+i*75,y,71,30,names[i],model==i,13)&&i!=model){
@@ -715,8 +718,9 @@ struct Application {
    number(x,y,w,"Трение",options.friction,0,1,.05f,"%.2f");y+=31;
    number(x,y,w,"Отскок",options.restitution,0,1,.05f,"%.2f");y+=31;
    number(x,y,w,"Прочность связей",options.strength,.1f,5,.1f,"%.2f");y+=35;
-   if(btn(x,y,w,28,"Сбросить настройки физики",0,13)){
-    Options d=options;options.defaults();options.air=d.air;options.detail=d.detail;options.threads=d.threads;options.device=d.device;
+   if(!options.nodes&&btn(x+151,y,145,28,"Крепёж и износ",1,13))showWear=true;
+   if(btn(x,y,options.nodes?w:146,28,options.nodes?"Сбросить настройки физики":"Сброс физики",0,13)){
+    Options d=options;options.defaults();options.wear=WearSettings::standard();options.air=d.air;options.detail=d.detail;options.threads=d.threads;options.device=d.device;
     options.ramMB=d.ramMB;options.disk=d.disk;options.video=d.video;options.videoMB=d.videoMB;modified=true;
    }
   }else if(tab==1){

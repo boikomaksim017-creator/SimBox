@@ -75,6 +75,7 @@
  // within one step. Unknowns (force and couple impulses) use A's frame.
  struct Row {
   V a,b,soft,softX,locked;
+  float angle;int side;
   Degrees inv,residual,direction,product;
  };
  Row row[MAX_CONNECTIONS];
@@ -125,6 +126,18 @@
  // The local axes of both endpoints rotate independently. The row acts
  // along their current separation, so a suspended weight can swing.
  bool taut[MAX_CONNECTIONS];
+ bool hasStops;
+ float stopMoment(int k,Connection c,const Degrees* v,const Particle* body,float h)const{
+  const auto& r=row[k];
+  if(!r.side)return 0;
+  float end=r.angle+h*component(relative(r,c,body,v).r,c.axis);
+  float limit=(r.side>0?c.stop.high:c.stop.low)*rad;
+  return maxv(0.f,r.side*(end-limit))*c.stop.stiffness;
+ }
+ static int sideOf(HingeStop stop,float angle){
+  return (angle>stop.high*rad)-(angle<stop.low*rad);
+ }
+ float spanLength(int k)const{return seam[k].length*(1+wear[k].elongation);}
  static float tetherBias(int kind,float gap,float h){
   float tau=kind==STEEL_CABLE?.003f:kind==ROPE?.012f:.045f;
   return 1.f/(h+(gap<0?0:tau));
@@ -139,7 +152,7 @@
     r={};
     r.a=rotate(delta(p,c.a),seam[k].arm);r.b=rotate(delta(p,c.b),seam[k].other);
     V span=(p[c.b].p-p[c.a].p)+(r.b-r.a);
-    float d=len(span),gap=d-seam[k].length;
+    float d=len(span),gap=d-spanLength(k);
     if(d<1.e-7f){taut[k]=false;continue;}
     r.locked=span*(1.f/d);
     float bias=tetherBias(c.kind,gap,h);
@@ -182,7 +195,8 @@
    // Give the seat finite stiffness, retaining all authored break limits.
    bool seat=opt.flex&&k<firstCut&&s.member[c.a].kind&&s.member[c.b].kind&&
              c.kind!=HINGE&&c.kind!=BALL_JOINT&&seam[k].layer<0;
-   if(surfaceJoint(c.kind)||seam[k].layer>=0||seat){
+   bool elastic=k<firstCut&&opt.wear.progressive();
+   if(surfaceJoint(c.kind)||seam[k].layer>=0||seat||elastic){
     float kx,kr;
     if(surfaceJoint(c.kind)){
      // An effective elastic bed in N/m³. A sliver of the seam must not
@@ -195,7 +209,7 @@
      // A rigid point bypasses the elastic bed. Keep the point's finite
      // seating stiffness (gameplay N/m) after the bed tears too, so no
      // artificial impulse closes the gap. Free axes remain unlocked.
-     kx=seat?3.e8f:3.e7f;
+     kx=elastic?seatStiffness(c.kind):seat?3.e8f:3.e7f;
      float arm=c.kind==WELD?.5f*pitch:fastenerResponse(c.kind).arm/opt.unitScale;
      kr=kx*arm*arm;
     }
@@ -216,8 +230,26 @@
     r.soft={bias/(h*stiffness.x),bias/(h*stiffness.y),bias/(h*stiffness.z)};
    }
    r.residual=relative(r,c,body,v);
-   r.residual.x+=local(a,gap)*biasX;
+   r.residual.x+=(local(a,gap)-(elastic?wear[k].slip:V{}))*biasX;
    r.residual.r=times(r.locked,r.residual.r+(local(a,rot)-plastic[k])*bias);
+   if(c.kind==HINGE&&!c.stop.empty()){
+    // The unilateral spring and viscous drag act about the otherwise
+    // free axis. Use the predicted end-of-step twist for both rows.
+    auto z=c.stop;
+    V axis=directionOf(c.axis);
+    float omega=component(relative(r,c,body,v).r,c.axis);
+    bool active=z.enabled()&&wear[k].stopAt<0;
+    r.angle=active?twist(s,p,c,wear[k].angle):0;
+    if(first)r.side=active?sideOf(z,r.angle+h*omega):0;
+    float spring=r.side?z.stiffness:0;
+    float viscous=z.drag+h*spring;
+    if(viscous>0){
+     float gapAngle=r.angle-(r.side>0?z.high:z.low)*rad;
+     r.locked+=axis;
+     r.soft+=axis*(opt.unitScale*opt.unitScale/(h*viscous)-component(r.soft,c.axis));
+     r.residual.r+=axis*(omega+gapAngle*spring/viscous);
+    }
+   }
    r.inv={};
    for(int d=1;d<=3;d++){
     V axis=vector3(a.axis[d-1]);
@@ -276,7 +308,7 @@
     memset(impulse,0,sizeof(Degrees)*s.jointCount);
    }
    bendPass(s,opt,p,body,v,h,!pass);
-   if(!tethers)return;
+   if(!tethers&&!hasStops)return;
    bool changed=false;
    for(int k=0;k<firstCut;k++)if(brokenAt[k]<0&&tetherJoint(s.joints[k].kind)){
     auto c=s.joints[k];auto& r=row[k];
@@ -285,11 +317,18 @@
      if(impulse[k].x.x>=0)continue;
      taut[k]=false;impulse[k]={};
     }else{
-     float gap=len((p[c.b].p-p[c.a].p)+(r.b-r.a))-seam[k].length;
+     float gap=len((p[c.b].p-p[c.a].p)+(r.b-r.a))-spanLength(k);
      if(relative(r,c,body,v).x.x+gap*tetherBias(c.kind,gap,h)<=1.e-6f)continue;
      taut[k]=true;
     }
     changed=true;
+   }
+   if(hasStops)for(int k=0;k<firstCut;k++){
+    const auto& c=s.joints[k];auto& r=row[k];
+    if(c.kind!=HINGE||!c.stop.enabled()||wear[k].stopAt>=0||brokenAt[k]>=0||
+       (fixed(body[c.a])&&fixed(body[c.b])))continue;
+    int side=sideOf(c.stop,r.angle+h*component(relative(r,c,body,v).r,c.axis));
+    if(r.side!=side&&pass<7){r.side=side;changed=true;}
    }
    if(!changed)return;
    if(pass==7){response(s,body,v,true);return;}
