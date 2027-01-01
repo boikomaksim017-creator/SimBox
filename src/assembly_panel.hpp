@@ -4,6 +4,21 @@
 inline bool Application::FastenerEdit::another(const Scene& scene){
  read(scene,index);
  if(kind==WELD)return false;
+ if(flexible()){
+  // Try parallel runs across the same two faces first. Auto can alias
+  // an explicit face, so compare the resolved pair at both ends.
+  auto take=[&](int x,int y){
+   auto c=draft();c.u=x;c.v=y;
+   V start,end;
+   if(!tetherEnds(scene,c,start,end)||MapEditor::tetherOccupied(scene,c))return false;
+   faceA=x;faceB=y;index=-1;return true;
+  };
+  if(take(0,0))return true;
+  const int faces[]={3,4,5,6,1,2};
+  for(int x:faces)if(take(x,x))return true;
+  for(int x:faces)for(int y:faces)if(x!=y&&take(x,y))return true;
+  return false;
+ }
  bool occupied[101][101]={};
  for(int k=0;k<scene.jointCount;k++){
   auto c=scene.joints[k];
@@ -99,47 +114,57 @@ inline void Application::drawExtension(){
  }
 }
 
-inline void Application::fastenerPanel(int links){
+inline bool Application::tetherControls(float x,float y,const bool* installed){
  auto& f=fastener;
- const float x=W-304,y=75;
- char text[164];
- // Walk only the connectors carried by these two parts, preserving
- // endpoint order because percentages and the hinge axis are local to A.
- bool installed[FASTENER_COUNT]={};
- int first=-1,last=-1,previous=-1,next=-1,position=0;
- for(int k=0;k<scene.jointCount;k++){
-  if(!map.linksPair(scene.joints[k],f.a,f.b))continue;
-  installed[scene.joints[k].kind]=true;
-  if(first<0)first=k;
-  last=k;
-  if(k<f.index)previous=k;
-  if(k<=f.index)position++;
-  else if(next<0)next=k;
+ char text[96];
+ for(int i=ROPE;i<FASTENER_COUNT;i++){
+  float top=y+107+32*(i-ROPE);
+  if(btn(x+12,top,264,28,fastenerName(i),i==f.kind,14)){
+   f.kind=i;notice=nullptr;
+  }
+  if(installed[i])circle(x+24,top+14,3,0x65efce);
  }
- if(f.index==-2){
-  if(first>=0){f.read(scene,first);position=1;}
-  else f.index=-1;
+ auto end=[&](float top,const char* name,int id,int other,int& face,u32 color){
+  const char* names[]={"Авто","+X","-X","+Y","-Y","+Z","-Z"};
+  Paint p=scene.paint(id);
+  V d=scene.paint(other).stock(scene.home[other])-p.stock(scene.home[id]);
+  formatText(text,"%s    Деталь № %d",name,id+1);
+  label(x+14,top,text,14,color);
+  formatText(text,"Грань %s",names[tetherFace(p,d,face)]);
+  label(x+274,top,text,13,muted,2);
+  for(int j=0;j<=6;j++){
+   float left=x+12+(j?54+(j-1)*35:0);
+   if(btn(left,top+14,j?32:51,29,names[j],j==face,13)){face=j;notice=nullptr;}
+  }
+ };
+ end(y+219,"А",f.a,f.b,f.faceA,orange);
+ end(y+282,"Б",f.b,f.a,f.faceB,0x65efce);
+ integer(x+14,y+340,260,"Запас длины, %",f.slack,0,100);
+ box(x+12,y+380,264,76,0x0d151e,6);
+ V a,b;
+ auto c=f.draft();
+ if(!tetherEnds(scene,c,a,b)){
+  label(x+144,y+405,"Нет пролёта между точками",15,0xff947f,1);
+  label(x+144,y+432,"Выберите другие грани",14,muted,1);
+  label(x+14,y+480,"Подходят кубы, брусья и каркас",13,muted);
+  return false;
  }
- box(x,y,288,592,panel,9);
- label(x+13,y+23,"Крепёж",18);
- if(btn(x+126,y+9,150,29,"К выделению    Esc",0,13)){
-  f.open=false;shownJoint=-1;notice=nullptr;return;
- }
- formatText(text,"Детали № %d и № %d",f.a+1,f.b+1);
- label(x+13,y+53,text,13,muted);
- label(x+276,y+53,removableJoint(f.kind)?"Разъёмное":"Неразъёмное",12,0x86e5e8,2);
- if(btn(x+12,y+69,34,29,"<",0,15)&&links)f.read(scene,previous<0?last:previous);
- if(btn(x+140,y+69,34,29,">",0,15)&&links)f.read(scene,next<0?first:next);
- if(f.index<0)formatText(text,"Новое");else formatText(text,"%d из %d",position,links);
- label(x+93,y+83,text,minv(14.f,14.f*89/maxv(1.f,width(text,14))),white,1);
- bool canAdd=f.index>=0&&scene.joints[f.index].kind!=WELD;
- if(btn(x+180,y+69,96,29,"+ Ещё",canAdd?1:0,14)){
-  if(!links||f.index<0)notify("Сначала установите крепление");
-  else if(!canAdd)notify("Смените тип стыка и нажмите «Изменить»");
-  else if(!f.another(scene))notify("Нет свободной точки. Выберите другое крепление");
-  else notice=nullptr;
- }
- for(int i=0;i<FASTENER_COUNT;i++){
+ float span=len(b-a)*scene.dims.unit();
+ label(x+24,y+401,"Между точками",14,muted);
+ formatText(text,"%.5g м",double(span));
+ label(x+264,y+401,text,15,white,2);
+ label(x+24,y+435,"Длина с запасом",14,muted);
+ formatText(text,"%.5g м",double(span*(1.f+f.slack*.01f)));
+ label(x+264,y+435,text,16,0x65efce,2);
+ bool duplicate=map.tetherOccupied(scene,c,f.index);
+ label(x+14,y+480,duplicate?"Эти точки уже соединены":
+   f.slack?"Сначала связь свободно провисает":"Связь без провисания",13,duplicate?0xff947f:muted);
+ return !duplicate;
+}
+
+inline bool Application::contactControls(float x,float y,const bool* installed){
+ auto& f=fastener;char text[96];
+ for(int i=0;i<ROPE;i++){
   if(btn(x+12+134*(i%2),y+107+28*(i/2),130,25,fastenerName(i),i==f.kind,13)){
    f.kind=i;notice=nullptr;
   }
@@ -147,11 +172,11 @@ inline void Application::fastenerPanel(int links){
  }
  rect(x+12,y+337,264,1,border);
  JointSite site;
- bool hasFace=jointSite(scene,f.draft(),site);
- if(!hasFace){
+ bool canInstall=jointSite(scene,f.draft(),site);
+ if(!canInstall){
   label(x+14,y+360,"Нет контакта граней",15,0xff947f);
-  label(x+14,y+391,"Укажите две детали с общей",14,muted);
-  label(x+14,y+413,"площадкой на грани.",14,muted);
+  label(x+14,y+391,"Для верёвки или троса откройте",14,muted);
+  label(x+14,y+413,"вкладку «Гибкие связи».",14,muted);
   if(btn(x+12,y+438,94,37,"Вплотную",0,13)){
    if(map.closeGap(scene)){mapChanged();notify("Зазор закрыт");}
    else notify("Не удалось сблизить грани. Измените выделение");
@@ -198,9 +223,54 @@ inline void Application::fastenerPanel(int links){
    label(x+14,y+458,"Можно добавить точки крепежа.",14,muted);
   }
  }
+ return canInstall;
+}
+
+inline void Application::fastenerPanel(int links){
+ auto& f=fastener;
+ const float x=W-304,y=75;
+ char text[48];
+ // Walk only the connectors carried by these two parts, preserving
+ // endpoint order because percentages and the hinge axis are local to A.
+ bool installed[FASTENER_COUNT]={};
+ int first=-1,last=-1,previous=-1,next=-1,position=0;
+ for(int k=0;k<scene.jointCount;k++){
+  if(!map.linksPair(scene.joints[k],f.a,f.b))continue;
+  installed[scene.joints[k].kind]=true;
+  if(first<0)first=k;
+  last=k;
+  if(k<f.index)previous=k;
+  if(k<=f.index)position++;
+  else if(next<0)next=k;
+ }
+ if(f.index==-2||f.index>=scene.jointCount||
+    (f.index>=0&&!map.linksPair(scene.joints[f.index],f.a,f.b))){
+  if(first>=0){f.read(scene,first);position=1;}
+  else f.index=-1;
+ }
+ box(x,y,288,592,panel,9);
+ label(x+13,y+23,"Крепёж",18);
+ if(btn(x+126,y+9,150,29,"К выделению    Esc",0,13)){
+  f.open=false;shownJoint=-1;notice=nullptr;return;
+ }
+ bool contact=btn(x+12,y+41,130,24,"На стыке",!f.flexible(),13);
+ bool tether=btn(x+146,y+41,130,24,"Гибкие связи",f.flexible(),13);
+ if((contact&&f.flexible())||(tether&&!f.flexible())){f.switchTab();notice=nullptr;}
+ if(btn(x+12,y+69,34,29,"<",0,15)&&links)f.read(scene,previous<0?last:previous);
+ if(btn(x+140,y+69,34,29,">",0,15)&&links)f.read(scene,next<0?first:next);
+ if(f.index<0)formatText(text,"Новое");else formatText(text,"%d из %d",position,links);
+ label(x+93,y+83,text,minv(14.f,14.f*89/maxv(1.f,width(text,14))),white,1);
+ bool canAdd=f.index>=0&&scene.joints[f.index].kind!=WELD;
+ if(btn(x+180,y+69,96,29,"+ Ещё",canAdd?1:0,14)){
+  if(!links||f.index<0)notify("Сначала установите крепление");
+  else if(!canAdd)notify("Смените тип стыка и нажмите «Изменить»");
+  else if(!f.another(scene))notify("Нет свободной точки. Выберите другое крепление");
+  else notice=nullptr;
+ }
+ bool canInstall=f.flexible()?tetherControls(x,y,installed):contactControls(x,y,installed);
  number(x+14,y+507,260,"Прочность, кН",f.limit,.01f,1.e8f,1,"%.5g");
  bool apply=btn(x+12,y+547,f.index<0?264:158,34,
-    options.nodes?"Включить «Блоки»":f.index<0?"Установить":"Изменить",hasFace?2:0,14);
+    options.nodes?"Включить «Блоки»":f.index<0?"Установить":"Изменить",canInstall?2:0,14);
  bool remove=f.index>=0&&btn(x+175,y+547,101,34,"Снять",0,14);
  if(!apply&&!remove)return;
  if(options.nodes){cubePhysics(0);return;}
@@ -222,6 +292,41 @@ static void layerMark(Point p,u32 color){
 }
 inline void Application::fastenerPreview(){
  auto& f=fastener;JointSite site;
+ if(f.flexible()){
+  V a,b;
+  if(!tetherEnds(scene,f.draft(),a,b))return;
+  TetherCurve cable(a,b,len(b-a)*(1.f+f.slack*.01f));
+  // Clip before drawing. Either end can be off-screen at close zoom.
+  auto segment=[&](V u,V v){
+   float start=dot(u-cam.p,cam.d),end=dot(v-cam.p,cam.d);
+   if(maxv(start,end)<.06f)return;
+   if(start<.06f)u+=(v-u)*((.06f-start)/(end-start));
+   else if(end<.06f)v+=(u-v)*((.06f-end)/(start-end));
+   Point p=cam.project(u,W,Ht),q=cam.project(v,W,Ht);
+   float lo=0,hi=1,dx=q.x-p.x,dy=q.y-p.y;
+   auto clip=[&](float x,float d,float l,float r){
+    if(ab(d)<.00001f)return x>=l&&x<=r;
+    float i=(l-x)/d,j=(r-x)/d;
+    lo=maxv(lo,minv(i,j));hi=minv(hi,maxv(i,j));return lo<hi;
+   };
+   if(!clip(p.x,dx,250,W-317)||!clip(p.y,dy,170,Ht-122))return;
+   line(p.x+lo*dx,p.y+lo*dy,p.x+hi*dx,p.y+hi*dy,6,0x151d27);
+   line(p.x+lo*dx,p.y+lo*dy,p.x+hi*dx,p.y+hi*dy,3,orange);
+  };
+  V prev=a;
+  for(int i=1;i<=cable.steps;i++){
+   V next=cable.at(float(i)/cable.steps);
+   segment(prev,next);prev=next;
+  }
+  auto marker=[&](V v,const char* name,u32 color){
+   Point p=cam.project(v,W,Ht);
+   if(p.x<255||p.x>W-322||p.y<174||p.y>Ht-131)return;
+   circle(p.x,p.y,13,0x151d27);circle(p.x,p.y,10,color);
+   label(p.x,p.y,name,14,0x101923,1);
+  };
+  marker(a,"А",orange);marker(b,"Б",0x65efce);
+  return;
+ }
  if(!jointSite(scene,f.draft(),site))return;
  V origin=site.point;
  float depth=dot(origin-cam.p,cam.d);
@@ -357,24 +462,33 @@ inline void Application::selectionPanel(){
  label(x+15,y+24,"Соединения",17);
  formatText(s,"%d из %d",links,scene.jointCount);
  label(x+w-15,y+24,s,14,0x86e5e8,2);
+ bool span=false;
  if(id>=0)formatText(s,"%s    %.6g кН",fastenerName(scene.joints[id].kind),double(scene.joints[id].limit));
  else if(links>0)formatText(s,"Креплений    %d",links);
  else if(count==2){
-  JointSite site;
-  formatText(s,jointSite(scene,{first,last,1,GLUE,2,50,50},site)?"Есть контакт граней":"Нет контакта граней");
+  JointSite site;V a,b;
+  bool touching=jointSite(scene,{first,last,1,GLUE,2,50,50},site);
+  span=!touching&&tetherEnds(scene,{first,last,1,ROPE},a,b);
+  formatText(s,touching?"Есть контакт граней":"Нет контакта граней");
  }
- else formatText(s,count==1?"Shift + ЛКМ по соседу":"Выберите две детали");
+ else formatText(s,count==1?"Shift + ЛКМ по второй":"Выберите две детали");
  label(x+15,y+54,s,minv(13.f,13.f*163/maxv(1.f,width(s,13))),muted);
+ auto openFastener=[&](bool flexible){
+  // The last object clicked with Shift is end B. Marquee selections
+  // use the scene order and installed connections keep their own order.
+  bool reverse=m.reference==first+1;
+  m.cancel();notice=nullptr;
+  fastener={true,reverse?last:first,reverse?first:last,-2,BOLT,2,50,50,m.limitKN,0,0,0,ROPE};
+  if(flexible)fastener.switchTab();
+ };
  if(btn(x+185,y+40,91,28,"Крепёж",count==2,14)){
   if(count!=2)notify("Выберите первую деталь и с Shift щёлкните по второй");
-  else{
-   m.cancel();notice=nullptr;
-   fastener={true,first,last,-2,BOLT,2,50,50,m.limitKN};
-   return;
-  }
+  else{openFastener(false);return;}
  }
  number(x+14,y+75,260,"Прочность, кН",m.limitKN,.01f,1.e8f,1,"%.5g");
- bool join=btn(x+12,y+118,146,37,count==2&&links?(links>1?"Обновить все":"Обновить"):"Соединить",count>=2?2:0,14);
+ const char* action=span?"Гибкая связь":count==2&&links?(links>1?"Обновить все":"Обновить"):"Соединить";
+ bool join=btn(x+12,y+118,146,37,action,count>=2?2:0,14);
+ if(join&&span){openFastener(true);return;}
  bool remove=btn(x+164,y+118,112,37,"Разъединить",0,13);
  if(join||remove){
   if(m.dock.mode)m.cancel();
@@ -443,14 +557,12 @@ static void edgeGuides(Camera& camera,const MapEditor::EdgeSnap& e,float unit){
  }
 }
 
-// Playback uses the recorded time of each break, never the final state of
-// the solver. Follow the original seam on both pieces after separation.
+// The solid hardware is drawn separately, even with panels hidden.
+// These locators reveal buried anchors. Data adds loads and break sites.
 inline void Application::connectionOverlay(bool replay){
- // Editor snaps stay visible while building. During replay, seam marks,
- // captions and totals are a diagnostic requested with Data (I).
- if(replay&&(!meter.info||meter.loads||meter.ruler))return;
+ if(replay&&(meter.loads||meter.ruler||heat.active))return;
  const u32 good=0x65efce,bad=0xff785c;
- int broken=0,marks=0,fractures=0;
+ int broken=0,fractures=0;
  struct Caption {float x,y,w;};
  Caption shown[8];int labels=0;
  int manual=replay&&segmented?sim.mesh.firstJoint:scene.jointCount;
@@ -476,21 +588,23 @@ inline void Application::connectionOverlay(bool replay){
   bool internal=k>=manual;
   if(internal&&!failed)continue;
   if(internal)fractures++;else if(failed)broken++;
-  if(marks>=72)continue;
+  if(replay&&!meter.info&&(internal||(failed&&t-when>.18)))continue;
+  // Reserve UI space for the inspector. This budget does not affect
+  // the depth-tested fittings or the counts in the diagnostics.
+  if(nv>int(sizeof(triangles)/sizeof(*triangles))-32000)continue;
   if(!replay&&((map.slice&&(gridCell(scene.home[c.a],scene.phase).y>map.level||
                             gridCell(scene.home[c.b],scene.phase).y>map.level))||
       (map.selection.active&&!map.selected(scene,c.a)&&!map.selected(scene,c.b))))continue;
   if(!replay&&fastener.open&&k==fastener.index)continue;
-  JointSite site;
-  if(replay&&segmented&&!internal){
-   if(!sim.mesh.site(scene,k,site))continue;
-  }else if(!jointSite(scene,c,site))continue;
-  V point=site.point;
-  for(int j=0;j<=int(failed);j++){
-   int i=j?c.b:c.a;
-   Point p=cam.project(poses[i].p+rotate(spin(poses[i].q,unturn(scene.rotation(i))),point-scene.center(i)),W,Ht);
+  FastenerPose site;
+  if(!site.get(scene,poses,k,replay?&sim.connections:nullptr))continue;
+  for(int j=0;j<=int(failed||tetherJoint(c.kind));j++){
+   Point p=cam.project(j?site.b:site.a,W,Ht);
    if(p.x<(replay?16:248)||p.x>W-315||p.y<(replay?125:164)||p.y>Ht-(replay?195:123))continue;
-   marks++;
+   if(replay&&!meter.info&&!failed){
+    rect(p.x-3,p.y-3,6,6,0xc6111921);rect(p.x-1.5f,p.y-1.5f,3,3,good);
+    continue;
+   }
    bool layer=surfaceJoint(c.kind);
    if(layer)layerMark(p,failed?bad:good);
    else circle(p.x,p.y,8,0x111921);
@@ -502,7 +616,7 @@ inline void Application::connectionOverlay(bool replay){
    }
    bool showLabel=replay?(!j&&(c.kind||(scene.form[c.a]&&scene.form[c.b]))):
                           map.selected(scene,c.a)&&map.selected(scene,c.b);
-   if(showLabel&&marks<=8){
+   if(showLabel&&labels<8&&(!replay||meter.info)){
     char labelKN[128];formatText(labelKN,"%s    %.5g кН",fastenerName(c.kind),double(c.limit));
     if(internal)formatText(labelKN,"Излом  №%d    /    %.3f с",sim.mesh.source[c.a]+1,when);
     else if(failed)formatText(labelKN,"%s    %.4g кН  /  предел %.4g",fastenerName(c.kind),double(sim.connections.demand[k]),double(c.limit));
@@ -517,7 +631,7 @@ inline void Application::connectionOverlay(bool replay){
    }
   }
  }
- if(replay&&!showMass&&!heat.active){
+ if(replay&&meter.info&&!showMass&&!heat.active){
   char msg[100];
   if(segmented&&!manual)formatText(msg,"Изломы внутри деталей    %d",fractures);
   else if(segmented)formatText(msg,"Стыки    %d / %d       Изломы    %d",manual-broken,manual,fractures);

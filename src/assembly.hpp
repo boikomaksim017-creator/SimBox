@@ -71,6 +71,15 @@
  static bool linksPair(Connection c,int a,int b){
   return (a==c.a&&b==c.b)||(a==c.b&&b==c.a);
  }
+ static bool tetherOccupied(const Scene& s,Connection c,int except=-1){
+  int key=tetherSiteKey(s,c);
+  for(int k=0;k<s.jointCount;k++){
+   auto other=s.joints[k];
+   if(k!=except&&tetherJoint(other.kind)&&linksPair(other,c.a,c.b)&&
+      tetherSiteKey(s,other)==key)return true;
+  }
+  return false;
+ }
  // Change one connector. The bulk controls below can still update all
  // limits without changing the types, locations or axes.
  const char* editFastener(Scene& s,Connection c,int index,bool remove=false){
@@ -84,7 +93,16 @@
    if(!c.validFastener()||!(c.limit>=.01f&&c.limit<=1.e8f))return "Проверьте параметры крепления";
    if(index<0&&s.jointCount>=MAX_CONNECTIONS)return "Превышен лимит соединений";
    JointSite site;
-   if(!jointSite(s,c,site))return "Выберите точку на общих гранях деталей";
+   if(!jointSite(s,c,site))return tetherJoint(c.kind)?
+    "Укажите разные точки на двух блоках или деталях каркаса":"Выберите точку на общих гранях деталей";
+   if(tetherJoint(c.kind)){
+    // Auto suggests the facing sides only while placing the connector.
+    // Store local face IDs so moving either end cannot move the anchors.
+    Paint a=s.paint(c.a),b=s.paint(c.b);
+    V d=b.stock(s.home[c.b])-a.stock(s.home[c.a]);
+    c.u=tetherFace(a,d,c.u);c.v=tetherFace(b,d*(-1),c.v);
+    if(tetherOccupied(s,c,index))return "Эти две точки уже соединены. Измените грань А или Б";
+   }
    for(int k=0;k<s.jointCount;k++){
     auto other=s.joints[k];
     if(k==index||!linksPair(other,c.a,c.b))continue;

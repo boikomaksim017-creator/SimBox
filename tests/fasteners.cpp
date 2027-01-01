@@ -179,7 +179,7 @@ static void connectorResponse(){
  assert(pull(NAIL,5)>10&&pull(SCREW,5)<10);
  assert(pull(MORTAR,3)>10&&pull(MORTAR,-3)<10);
  assert(pull(GLUE,3)<10&&pull(TENON,3)>10);
- for(int k=1;k<FASTENER_COUNT;k++){
+ for(int k=1;k<ROPE;k++){ // Face fasteners in SBX 18
   assert(pull(k,1)>0&&file.encode(s,o));
   assert(sim.step()&&!sim.connections.broken);
  }

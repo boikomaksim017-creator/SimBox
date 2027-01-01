@@ -8,7 +8,8 @@ inline void Application::videoPanel(int w,int h){
  auto& d=sim.lattice.debris;
  auto render=[&](int width,int height,double time,u32 target){
   renderer.draw(cam,poses,scene,-1,width,height,nullptr,options.nodes?recorded:nullptr,
-   options.nodes?&d:nullptr,float(time),!options.detail.grid,sim.flights,&options,&sim.structure,target);
+   options.nodes?&d:nullptr,time,!options.detail.grid,sim.flights,&options,&sim.structure,target,
+   -1,nullptr,nullptr,&sim.connections);
  };
  double savedTime=t,shown=t;
  if(blender&&exporting==WRITING&&!input.press[27]){
@@ -91,13 +92,13 @@ inline void Application::videoPanel(int w,int h){
    formatText(s,"%d кадр/с",rates[j]);
    if(btn(x+24+105*j,y+184,99,34,s,j==frameRate,14))frameRate=j;
   }
-  formatText(s,"AVI   /   MJPEG   /   %.3f с   /   %s",sim.recordedTime(),options.nodes&&options.detail.sound?"Стерео":"Без звука");
+  formatText(s,"AVI   /   MJPEG   /   %.3f с   /   %s",sim.recordedTime(),replaySound()?"Стерео":"Без звука");
   label(x+24,y+253,s,14,muted);
   label(x+24,y+302,"Текущий ракурс, без панелей",14,muted);
   if(btn(x+320,y+280,224,43,"Экспортировать",2,15)||input.press[13]){
    int hz=rates[frameRate],length=maxv(1,int(-floor(1.e-9-sim.recordedTime()*hz)));
    int a=sizes[resolution][0],b=sizes[resolution][1];
-   if(renderer.createTarget(a,b)&&m.start(a,b,hz,length,options.nodes&&options.detail.sound))exporting=WRITING;
+   if(renderer.createTarget(a,b)&&m.start(a,b,hz,length,replaySound()))exporting=WRITING;
    else{closeVideo();exporting=VIDEO_ERROR;}
   }
  }else if(exporting==WRITING){

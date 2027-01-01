@@ -66,10 +66,14 @@ struct ShardTrack {
   visible=pages[a].count;return true;
  }
 };
-enum ImpactType {CRACK,CRUSH,STRIKE,SCRAPE,SPARK};
-struct ImpactCue {float time;V p,normal;float power;int kind,type;};
+enum ImpactType {CRACK,CRUSH,STRIKE,SCRAPE,SPARK,FASTENER_BREAK};
+// A fastener uses its substep time and FastenerKind. Other cues use the
+// fracture clock and the material index of the fragment.
+struct ImpactCue {double time;V p,normal;float power;int kind,type;};
 struct FractureLog {
- static constexpr int capacity=65536;
+ // Rigid and node recordings are mutually exclusive. Leave room for
+ // every explicit joint without raising the node debris event budget.
+ static constexpr int nodeLimit=65536,capacity=MAX_CONNECTIONS>nodeLimit?MAX_CONNECTIONS:nodeLimit;
  ImpactCue cues[capacity];int count,dropped;
  struct Marks {float cracks[4],face[6],rim[6],nextSound;int crackFaces;};
  Marks marks[MAX_N];
@@ -86,13 +90,13 @@ struct FractureLog {
    marks[i].nextSound=0;marks[i].crackFaces=0;
   }
  }
- int first(float time)const{
+ int first(double time)const{
   int a=0,b=count;
   while(a<b){int m=(a+b)/2;if(cues[m].time<time)a=m+1;else b=m;}
   return a;
  }
- void add(float t,V p,V normal,float power,int kind,int type){
-  if(count==capacity){dropped++;return;}
+ void add(double t,V p,V normal,float power,int kind,int type){
+  if(count>=(type==FASTENER_BREAK?capacity:nodeLimit)){dropped++;return;}
   cues[count++]={t,p,normal,clamp(power,.03f,1.f),kind,type};
  }
  void mark(int i,float t,V p,int kind,float level,int x,int y){

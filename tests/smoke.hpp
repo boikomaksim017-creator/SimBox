@@ -809,6 +809,7 @@ static int smokeTest(){
  if(int result=projectileSmoke())return result;
  if(int result=snapSmoke())return result;
  if(int result=braceInputSmoke())return result;
+ if(int result=tetherSmoke())return result;
  printf("Panel house, density brush, material authoring, map limits, custom ball and undo PASS\n");
  printf("Rendering, input, edit, cancel, playback, event tools, Nodes+ and energy: PASS\n");
  return 0;

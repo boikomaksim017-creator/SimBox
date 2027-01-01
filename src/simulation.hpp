@@ -136,6 +136,7 @@ inline Q compose(Q a,Q b){
  V axis=V{a.x,a.y,a.z}*b.w+V{b.x,b.y,b.z}*a.w+cross({a.x,a.y,a.z},{b.x,b.y,b.z});
  return {axis.x,axis.y,axis.z,a.w*b.w-a.x*b.x-a.y*b.y-a.z*b.z};
 }
+#include "world_support.hpp"
 #include "world_connections.hpp"
 #include "world_probe.hpp"
 struct Piece {
@@ -172,6 +173,7 @@ struct Piece {
  }
 };
 struct Simulation {
+ BearingSolver bearings;
  Flight flights[MAX_SHOTS];
  ProbeTrack probe;LoadPath loads;FrameRest rest;Connections connections;MemberMesh mesh;
  LocalTrace local;
@@ -243,6 +245,10 @@ struct Simulation {
   if(opt.fine())lattice.debris.track.truncate(cache.frames);
   if(opt.local())local.count=minv(local.count,cache.frames);
   for(auto& path:flights)path.trim(recordedTime());
+  if(!opt.nodes){
+   auto& log=lattice.debris.log;
+   while(log.count&&log.cues[log.count-1].time>recordedTime())--log.count;
+  }
   return false;
  }
  void hash(const Particle* b){
@@ -378,7 +384,10 @@ struct Simulation {
    Options settings=opt;if(scanning){settings.quality=0;settings.iterations=1;}
    lattice.init(scene,settings,structure.count,scanning,retain);
   }
-  else structure.preload.solve(structure.joints,structure.count,body,n,opt.gravity);
+  else{
+   lattice.debris.log.reset(0);
+   structure.preload.solve(structure.joints,structure.count,body,n,opt.gravity);
+  }
   for(int k=0;k<structure.count;k++){
    auto& f=structure.joints[k];f.measure(f.direction(),opt.strength);
    if(f.demand>1||opt.realisticCubes)awake=true;
@@ -866,11 +875,20 @@ struct Simulation {
   solveJoints(h);
   if(scene.jointCount){
    double time=(tick+(slice+1.)/opt.slices())/(opt.hz*opt.sub);
-   int failed=connections.solve(scene,opt,now,body,rest,structure.velocity,h,time);
+   int failed=connections.solve(scene,opt,now,body,rest,structure.velocity,h,time,
+                                scanning||trial?nullptr:&lattice.debris.log);
    if(!scanning&&!trial)probe.transmitted(scene,connections,body);
    if(failed){linksLost+=failed;refreshSeams();labelComponents();}
   }
-  for(int i=0;i<n;i++)body[i].normalImpulse=0;
+  bool rectangular=false;
+  for(int i=0;i<n;i++){
+   body[i].normalImpulse=0;
+   rectangular|=body[i].form==CUBOID;
+  }
+  if(rectangular){
+   hash(body);
+   bearings.solve(body,n,grid,h,opt.friction);
+  }
   for(int i=0;i<n;i++){
    auto& a=body[i];if(a.pinned)continue;
    if(a.part){

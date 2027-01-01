@@ -75,3 +75,49 @@ static int fastenerSmoke(){
  puts("Fasteners: pick two parts, place coaxial hinges, reject duplicates, edit, remove, undo and bulk load PASS");
  return 0;
 }
+
+static int tetherSmoke(){
+ auto& s=app.scene;auto& m=app.map;
+ auto frame=[](){app.frame(1440,840,.016);if(glGetError()!=0)exit(2);};
+ auto key=[&](int k){input.press[k]=true;frame();};
+ auto click=[&](float x,float y){app.mouseX=x*S;app.mouseY=y*S;input.click=true;frame();};
+ app.options.defaults();app.load(0);s.make(3);app.enterStudio();
+ m.defaults();m.history.clear();m.cancel();m.reset(s);
+ app.meter.info=false;app.fault=nullptr;app.buildMode(true);
+ for(int j=0;j<2;j++){
+  Paint p=palette[j?2:0].paint;p.form=CUBOID;p.span={.4f,2.4f,.42f};
+  p.kg=200;Cell at;
+  if(!m.freePosition(s,{j?1.2f:-1.2f,1.2f+m.floorPlane,0},p,at))return 771;
+  m.append(s,at,p);
+ }
+ app.mapChanged(true);app.cam.yaw=-.18f;app.cam.tilt=-.18f;app.cam.basis();
+ app.cam.p=V{0,1.1f,0}-app.cam.d*5.25f;
+ frame();key('9');
+ auto select=[&](int i){Point p=app.cam.project(s.center(i),W,Ht);click(p.x,p.y);};
+ select(1);input.key[16]=true;select(0);input.key[16]=false;
+ if(m.selectionCount(s)!=2)return 772;
+ auto panel=[&](float x,float y){click(W-304+x,75+y);};
+ panel(76,525);frame();
+ if(!app.fastener.open||app.fastener.kind!=ROPE)return 773;
+ panel(132,156);panel(200,351);key('2');key('0');key(13);frame();
+ panel(140,560);frame();
+ if(s.jointCount!=1||s.joints[0].kind!=STEEL_CABLE||s.joints[0].axis!=20||
+    app.renderer.hardware.visible!=1)return 774;
+ app.clock+=10;app.mouseX=40;app.mouseY=27;frame();shot("tethers");
+ key(27);
+ // Stretch through the slack, tear once, then seek through the transition.
+ s.joints[0].limit=.1f;
+ app.options.duration=1;app.options.gravity=0;app.options.drag=0;
+ if(!app.sim.begin(s,app.options))return 775;
+ app.sim.body[1].vx=2.f;app.sim.awake=true;
+ while(app.sim.busy)if(!app.sim.step())return 776;
+ double time=app.sim.connections.brokenAt[0];
+ if(time<.15||time>.3||app.sim.lattice.debris.log.count!=1)return 777;
+ app.startReplay(false);app.hidden=true;app.t=time-.02;frame();
+ if(app.renderer.hardware.visible!=1)return 778;
+ app.t=time;frame();if(app.renderer.hardware.visible!=0)return 779;
+ app.t=time-.02;frame();if(app.renderer.hardware.visible!=1)return 780;
+ app.edit();
+ puts("Tethers: Shift pair, slack steel cable, synchronized failure and rewind PASS");
+ return 0;
+}

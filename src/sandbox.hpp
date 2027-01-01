@@ -475,7 +475,11 @@ inline void Application::studioUI(){
  y=477;box(x,y,w,190,panel,9);
  if(m.dock.mode==m.BRACE_DOCK)formatText(s,"Сечение подкоса, м");
  else if(m.framing())formatText(s,"%s, м",m.brush.shapeTitle());
- label(x+15,y+21,m.framing()?s:m.placingBar()?"Размеры бруса, м":m.groupBrush()?"Только выделение":"Параметры",16);
+ if(fastener.open){
+  formatText(s,"№ %d / %d",fastener.a+1,fastener.b+1);
+  label(x+15,y+21,s,minv(15.f,15.f*92/maxv(1.f,width(s,15))));
+  label(x+w-15,y+21,removableJoint(fastener.kind)?"Разъёмное":"Неразъёмное",12,0x86e5e8,2);
+ }else label(x+15,y+21,m.framing()?s:m.placingBar()?"Размеры бруса, м":m.groupBrush()?"Только выделение":"Параметры",16);
  if(m.dock.mode==m.BRACE_DOCK){
   float u=scene.dims.unit();
   number(x+10,y+39,198,"Высота",m.braceHeightM,.01f*u,64*pitch*u,.01f,"%.3f");
@@ -529,7 +533,15 @@ inline void Application::studioUI(){
  }else if(fastener.open){
   auto& f=fastener;
   JointSite site;
-  if(jointSite(scene,f.draft(),site)){
+  if(f.flexible()){
+   label(x+15,y+51,fastenerName(f.kind),15,white);
+   label(x+15,y+78,"Только на растяжение",14,0x86e5e8);
+   label(x+15,y+102,f.kind==BUNGEE?"Сильно растягивается":f.kind==STEEL_CABLE?
+     "Почти не растягивается":"Слегка растягивается",13,muted);
+   rect(x+15,y+119,w-30,1,border);
+   label(x+15,y+140,"X, Y, Z    Оси детали",13,white);
+   label(x+15,y+164,"Авто    Грань к соседу",13,muted);
+  }else if(jointSite(scene,f.draft(),site)){
    float scale=scene.dims.unit();
    formatText(s,"Контакт    %.4g м²",site.area*scale*scale);
    label(x+15,y+50,s,14,0x86e5e8);
@@ -546,7 +558,7 @@ inline void Application::studioUI(){
    int layer=-1,points=0;
    for(int k=0;k<scene.jointCount;k++){
     auto c=scene.joints[k];
-    if(!m.linksPair(c,f.a,f.b))continue;
+    if(!m.linksPair(c,f.a,f.b)||tetherJoint(c.kind))continue;
     if(pointJoint(c.kind))points++;
     else layer=k;
    }
@@ -558,7 +570,7 @@ inline void Application::studioUI(){
    formatText(s,"Точечных креплений    %d",points);
    label(x+15,y+164,s,13,white);
   }else{
-   label(x+15,y+59,"Для крепежа нужен",14,muted);
+   label(x+15,y+59,"Для стыка нужен",14,muted);
    label(x+15,y+85,"контакт граней.",14,muted);
    label(x+15,y+132,"Проверьте зазор",14,white);
    label(x+15,y+157,"между деталями.",14,white);

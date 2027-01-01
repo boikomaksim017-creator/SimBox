@@ -50,7 +50,13 @@
   for(int i=0;i<s.n;i++)if(indices[i]){
    s.home[i]=draft.home[i];s.set(i,draft.paint(i));
   }
-  for(int k=0;k<s.jointCount;k++)if(indices[s.joints[k].a])yawFastener(s,s.joints[k],1);
+  for(int k=0;k<s.jointCount;k++){
+   auto& c=s.joints[k];
+   if(tetherJoint(c.kind)){
+    if(indices[c.a])c.u=yawTetherFace(c.u,1);
+    if(indices[c.b])c.v=yawTetherFace(c.v,1);
+   }else if(indices[c.a])yawFastener(s,c,1);
+  }
   reindex(s);pruneJoints(s);
   int ref=reference;
   selectMatching(s,[&](int i){return indices[i]!=0;});

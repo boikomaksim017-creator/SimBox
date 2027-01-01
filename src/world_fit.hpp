@@ -148,11 +148,70 @@ inline bool faceCentroid(V a,Paint pa,V b,Paint pb,V& point){
 inline bool jointContact(const Scene& s,int a,int b,V& point){
  return faceCentroid(s.home[a],s.paint(a),s.home[b],s.paint(b),point);
 }
+// 0 selects the face pointing towards the opposite stock. Explicit
+// selectors are +X, -X, +Y, -Y, +Z, -Z in local material coordinates.
+inline int tetherFace(Paint p,V towards,int face){
+ if(face)return face;
+ V d=rotate(unturn(p.rotation()),towards);
+ int k=1;
+ for(int j=2;j<=3;j++)if(ab(component(d,j))>ab(component(d,k)))k=j;
+ return 2*k-(component(d,k)>=0);
+}
+inline byte yawTetherFace(byte face,int turns){
+ if(!face)return 0;
+ int axis=(face+1)/2*(face%2?1:-1);
+ for(int k=0;k<turns;k++)axis=yawAxis(axis);
+ return byte(2*axisIndex(axis)-(axis>0));
+}
+inline int tetherSiteKey(const Scene& s,Connection c){
+ V d=s.paint(c.b).stock(s.home[c.b])-s.paint(c.a).stock(s.home[c.a]);
+ int a=tetherFace(s.paint(c.a),d,c.u),b=tetherFace(s.paint(c.b),d*(-1),c.v);
+ return c.a<c.b?a*8+b:b*8+a;
+}
+inline V tetherAnchor(V center,Paint p,V towards,int face){
+ int pick=tetherFace(p,towards,face);
+ int axis=(pick+1)/2;float sign=pick%2?1.f:-1.f;
+ V point=directionOf(axis)*(sign*.5f*p.side());
+ if(p.member.profile()){
+  // Use the nearest exposed flange or web instead of the hollow centre.
+  Profile g=p.profile();float best=-1.e20f,offset=1.e20f;
+  for(int t=0;t<g.count;t++){
+   auto b=g.boxes[t];
+   V q=b.center;
+   for(int j=1;j<=3;j++){
+    float h=component(b.half,j);
+    q+=directionOf(j)*(j==axis?sign*h:clamp(-component(b.center,j),-h,h));
+   }
+   float x=sign*component(q,axis),r=dot(q,q);
+   if(x>best+fitTolerance||(ab(x-best)<=fitTolerance&&r<offset)){point=q;best=x;offset=r;}
+  }
+ }else if(p.form==CUBOID){
+  point={};
+  for(int i=0;i<8;i++)if(bool(i&(1<<(axis-1)))==(sign>0))point+=p.corner(i)*.25f;
+ }
+ return center+rotate(p.rotation(),point);
+}
+inline bool tetherEnds(V a,Paint pa,V b,Paint pb,Connection c,V& x,V& y){
+ if(!tetherJoint(c.kind)||!c.validFastener()||pa.part||pb.part||
+    (pa.form!=BLOCK&&pa.form!=CUBOID)||(pb.form!=BLOCK&&pb.form!=CUBOID))return false;
+ V ca=pa.stock(a),cb=pb.stock(b);
+ x=tetherAnchor(ca,pa,cb-ca,c.u);y=tetherAnchor(cb,pb,ca-cb,c.v);
+ return len(y-x)>fitTolerance;
+}
+inline bool tetherEnds(const Scene& s,Connection c,V& x,V& y){
+ return c.a>=0&&c.a<s.n&&c.b>=0&&c.b<s.n&&c.a!=c.b&&
+  tetherEnds(s.home[c.a],s.paint(c.a),s.home[c.b],s.paint(c.b),c,x,y);
+}
 // A fastener must land on material. Work on the actual rectangles of
 // each flange/web, so a tube's bore never becomes a fastening surface.
 // During subdivision target selects the closest point of a child patch.
 inline bool fastenerSite(V a,Paint pa,V b,Paint pb,Connection c,JointSite& site,const V* target=nullptr){
  if(pa.part||pb.part||(pa.form!=CUBOID&&pa.form!=BLOCK)||(pb.form!=CUBOID&&pb.form!=BLOCK))return false;
+ if(tetherJoint(c.kind)){
+  V x,y;
+  if(!tetherEnds(a,pa,b,pb,c,x,y))return false;
+  site={(x+y)*.5f,{},{},unit(y-x),0};return true;
+ }
  if(pa.mitre.any()||pb.mitre.any())return mitreSite(a,pa,b,pb,c,site,target);
  Profile x=orientedBoxes(a,pa),y=orientedBoxes(b,pb);
  FitBasis fa(pa.rotation(),pa.form),fb(pb.rotation(),pb.form);
@@ -190,6 +249,9 @@ inline bool jointSite(const Scene& s,Connection c,JointSite& site){
 // quaternion. Rotate the hinge axis and patch percentages with the stock.
 inline void yawFastener(const Scene& s,Connection& c,int turns){
  if(!turns||c.kind==WELD)return;
+ if(tetherJoint(c.kind)){
+  c.u=yawTetherFace(c.u,turns);c.v=yawTetherFace(c.v,turns);return;
+ }
  JointSite site;
  if(!jointSite(s,c,site))return;
  V n=rotate(unturn(s.rotation(c.a)),site.normal);

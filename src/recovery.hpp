@@ -39,7 +39,7 @@ struct Recovery {
  const char* framesPath()const{return testing?"Test-Frames.sbd":"SimBox-Frames.sbd";}
  const char* scratchPath()const{return testing?"Test-Resume.tmp":"SimBox-Resume.tmp";}
  bool testing;
- static constexpr u32 magic=0x52425853,version=909;
+ static constexpr u32 magic=0x52425853,version=910;
  static constexpr u32 layout=sizeof(Particle)*127+sizeof(Options)*13+sizeof(ShardWorld::Fragment)*31+
                              sizeof(Scene)+sizeof(MapFile::Data)*3+sizeof(Joint)*17;
  bool inspect(bool test=false){
@@ -131,8 +131,18 @@ struct Recovery {
    }
    t.count=count;
   }
-  if(!s.opt.nodes)return f.ok;
   auto& l=s.lattice;auto& d=l.debris;
+  auto& log=d.log;f.one(log.count);f.one(log.dropped);
+  if(!f.ok||log.count<0||log.count>(s.opt.nodes?log.nodeLimit:c.firstCut))return false;
+  f.many(log.cues,log.count);
+  if(!s.opt.nodes){
+   if(f.reading)for(int i=0;i<log.count;i++){
+    auto& cue=log.cues[i];
+    if(cue.type!=FASTENER_BREAK||cue.kind<0||cue.kind>=FASTENER_COUNT||
+       !(cue.time>=(i?log.cues[i-1].time:0.)&&cue.time<=s.opt.duration))return false;
+   }
+   return f.ok;
+  }
   f.many(s.cache.release,n);f.many(l.state,n);f.many(l.seams,g.count);f.many(l.shape,n);
   f.one(l.fractures);f.one(l.dt);f.one(l.reverse);f.one(l.pass);
   f.one(d.energy);f.one(d.used);f.one(d.live);f.one(d.hot);f.one(d.splits);
@@ -141,9 +151,7 @@ struct Recovery {
   if(!f.ok||d.used<0||d.used>maxPieces)return false;
   f.many(d.cells,n);f.many(d.parts,d.used);
   if(f.reading)for(int j=0;j<d.used;j++)if(d.parts[j].owner<0||d.parts[j].owner>=n)return false;
-  auto& log=d.log;f.one(log.count);f.one(log.dropped);
-  if(!f.ok||log.count<0||log.count>log.capacity)return false;
-  f.many(log.cues,log.count);f.many(log.marks,n);f.many(log.lost,n);
+  f.many(log.marks,n);f.many(log.lost,n);
   if(s.opt.local()){
    auto& r=s.local;
    f.one(r.axis);f.one(r.cuts);f.one(r.hits);f.one(r.loose);f.one(r.checks);f.one(r.count);

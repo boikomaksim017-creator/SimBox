@@ -103,6 +103,7 @@ static int jointsSmoke(){
  key('Z');if(s.jointCount!=4||s.joints[3].limit!=1000)return 356;
  click(s.center(1));input.key[16]=true;click(s.center(2));input.key[16]=false;
  app.clock+=10;mouse(40,29);shot("joints");
+ if(app.renderer.hardware.visible!=4)return 831;
  if(!app.file.encode(s,app.options)||app.file.data.version!=13)return 357;
  if(getenv("SIMBOX_PACKAGE_EXAMPLES")){
   const char* name="Joints.sbx";
@@ -115,12 +116,26 @@ static int jointsSmoke(){
  if(c.broken!=1||c.brokenAt[1]<.45||c.brokenAt[1]>.6||c.brokenAt[3]>=0)return 360;
  app.playing=false;app.t=.95;app.showMass=false;
  view({-.15f,2.6f,0},11.f,-.3f,-.22f);shot("joints-replay");
+ if(app.renderer.hardware.visible!=3||!app.replaySound())return 832;
+ mouse(W-404,29,true);if(app.replaySound())return 833;
+ mouse(W-404,29,true);if(!app.replaySound())return 834;
  if(app.meter.info)return 578;
  mouse(687,96,true);frame();
  if(!app.meter.info)return 579;
  shot("joints-data");key('I');if(app.meter.info)return 580;
  if(app.poses[2].p.y>2.5f||app.poses[6].p.y<3.3f)return 361;
  app.t=.2;frame();if(app.poses[2].p.y<3.3f)return 362;
+ key(9);if(!app.hidden||app.renderer.hardware.visible!=4)return 835;
+ app.t=c.brokenAt[1];frame();if(app.renderer.hardware.visible!=3)return 836;
+ app.t=.2;key(9);if(app.hidden||app.renderer.hardware.visible!=4)return 837;
+ // A slack horizontal and a vertical span both retain their length.
+ for(int i=0;i<2;i++){
+  V a={0,4,0},b=i?V{0,2,0}:V{2,4,0};
+  TetherCurve cable(a,b,2.6f);float arc=0;
+  for(int j=0;j<cable.steps;j++)
+   arc+=len(cable.at(float(j+1)/cable.steps)-cable.at(float(j)/cable.steps));
+  if(ab(arc-2.6f)>.001f||len(cable.at(0)-a)>0||len(cable.at(1)-b)>0)return 838;
+ }
  printf("Joints: screen and Shift selection, batch delete, flush fit, SBX13, overload at %.4f s, rewind PASS\n",c.brokenAt[1]);
  return 0;
 }

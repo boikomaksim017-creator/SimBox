@@ -47,6 +47,7 @@ struct ProbeTrack {
   int head[slots];memset(head,255,sizeof(head));
   auto pair=[](Connection c){return minv(c.a,c.b)*MAX_N+maxv(c.a,c.b);};
   for(int k=0;k<links.firstCut;k++){
+   if(tetherJoint(scene.joints[k].kind))continue;
    int id=pair(scene.joints[k]);
    auto& bucket=head[hash32(id)%slots];
    int j=bucket;
@@ -67,6 +68,7 @@ struct ProbeTrack {
   bool local=links.typed||links.firstCut<scene.jointCount;
   memset(push,0,links.firstCut*sizeof(float));
   for(int k=0;k<links.firstCut;k++)if(links.brokenAt[k]<0){
+   if(tetherJoint(scene.joints[k].kind))continue;
    // The all-weld rigid solver reports world vectors, the coupled
    // solver reports them in A's frame. The face normal points A to B.
    V impulse=links.impulse[k].x;

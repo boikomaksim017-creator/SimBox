@@ -97,7 +97,9 @@
  }
  static Degrees relative(const Row& r,Connection c,const Particle* body,const Degrees* v){
   auto u=v[c.a],w=v[c.b];auto& a=body[c.a];
-  return {local(a,w.x-u.x+cross(w.r,r.b)-cross(u.r,r.a)),local(a,w.r-u.r)};
+  V delta=w.x-u.x+cross(w.r,r.b)-cross(u.r,r.a);
+  if(tetherJoint(c.kind))return {{dot(delta,r.locked),0,0},{}};
+  return {local(a,delta),local(a,w.r-u.r)};
  }
  static bool fixed(const Particle& p){return p.pinned||p.part;}
  void response(const Scene& s,const Particle* body,Degrees* v,bool final){
@@ -107,7 +109,8 @@
   for(int k=0;k<s.jointCount;k++)if(brokenAt[k]<0){
    auto c=s.joints[k];const auto& a=body[c.a];auto& r=row[k];
    auto q=final?impulse[k]:r.direction;
-   V f=world(a,q.x),m=world(a,q.r);
+   // A tension row has just one scalar impulse and no free couple.
+   V f=tetherJoint(c.kind)?r.locked*q.x.x:world(a,q.x),m=world(a,q.r);
    v[c.a].x+=f;v[c.a].r+=cross(r.a,f)+m;
    v[c.b].x+=f*(-1);v[c.b].r+=(cross(r.b,f)+m)*(-1);
   }
@@ -118,12 +121,46 @@
    if(final){v[i].x+=vel(a);v[i].r+=vector3(a.omega);}
   }
  }
- void bend(const Scene& s,const Options& opt,const Pose* p,const Particle* body,Degrees* v,float h){
+ // Axial spring with implicit damping, no compression or rotational lock.
+ // The local axes of both endpoints rotate independently. The row acts
+ // along their current separation, so a suspended weight can swing.
+ bool taut[MAX_CONNECTIONS];
+ static float tetherBias(int kind,float gap,float h){
+  float tau=kind==STEEL_CABLE?.003f:kind==ROPE?.012f:.045f;
+  return 1.f/(h+(gap<0?0:tau));
+ }
+ void bendPass(const Scene& s,const Options& opt,const Pose* p,const Particle* body,Degrees* v,float h,bool first){
   double residual=0;
   for(int k=0;k<s.jointCount;k++)if(brokenAt[k]<0){
    auto c=s.joints[k];auto& r=row[k];
    const auto& a=body[c.a];const auto& b=body[c.b];
    if(fixed(a)&&fixed(b)){r={};continue;}
+   if(tetherJoint(c.kind)){
+    r={};
+    r.a=rotate(delta(p,c.a),seam[k].arm);r.b=rotate(delta(p,c.b),seam[k].other);
+    V span=(p[c.b].p-p[c.a].p)+(r.b-r.a);
+    float d=len(span),gap=d-seam[k].length;
+    if(d<1.e-7f){taut[k]=false;continue;}
+    r.locked=span*(1.f/d);
+    float bias=tetherBias(c.kind,gap,h);
+    r.residual=relative(r,c,body,v);
+    r.residual.x.x+=gap*bias;
+    if(first)taut[k]=r.residual.x.x>0;
+    if(!taut[k])continue;
+    // EA in newtons controls elongation separately from the break limit.
+    float ea=c.kind==STEEL_CABLE?1.e7f:c.kind==ROPE?2.e5f:8.e3f;
+    float compliance=bias*(seam[k].length*opt.unitScale)/(h*ea);
+    auto mass=[&](int i,V arm){
+     if(fixed(body[i]))return 0.f;
+     V m=cross(arm,r.locked);
+     return 1/body[i].kg+dot(m,inertia[i].solve(m));
+    };
+    r.softX.x=compliance;
+    r.inv.x.x=1/(compliance+mass(c.a,r.a)+mass(c.b,r.b));
+    r.direction=scaled(r);
+    residual+=r.direction.product(r.residual);
+    continue;
+   }
    Q qa=delta(p,c.a),qb=delta(p,c.b);
    V aa=rotate(qa,seam[k].arm),bb=rotate(qb,seam[k].arm-seam[k].offset);
    V gap=(p[c.b].p-p[c.a].p)+(bb-aa);
@@ -201,7 +238,9 @@
    for(int k=0;k<s.jointCount;k++)if(brokenAt[k]<0){
     auto& r=row[k];if(!r.inv.x.x)continue;
     auto u=relative(r,s.joints[k],body,v);
-    r.product={regularize(r.direction.x,r.inv.x)+times(r.softX,r.direction.x)-u.x,
+    if(tetherJoint(s.joints[k].kind))
+     r.product={{r.softX.x*r.direction.x.x-u.x.x,0,0},{}};
+    else r.product={regularize(r.direction.x,r.inv.x)+times(r.softX,r.direction.x)-u.x,
                times(r.locked,regularize(r.direction.r,r.inv.r)+times(r.soft,r.direction.r)-u.r)};
     work+=r.direction.product(r.product);
    }
@@ -222,4 +261,32 @@
    residual=next;
   }
   response(s,body,v,true);
+ }
+ // Re-solve the coupled constraints when a span goes slack or another
+ // constraint takes up its slack. Failed trials never apply momentum.
+ void bend(const Scene& s,const Options& opt,const Pose* p,const Particle* body,Degrees* v,float h){
+  for(int pass=0;;pass++){
+   if(pass){
+    for(int i=0;i<s.n;i++)v[i]={vel(body[i]),vector3(body[i].omega)};
+    memset(impulse,0,sizeof(Degrees)*s.jointCount);
+   }
+   bendPass(s,opt,p,body,v,h,!pass);
+   if(!tethers)return;
+   bool changed=false;
+   for(int k=0;k<firstCut;k++)if(brokenAt[k]<0&&tetherJoint(s.joints[k].kind)){
+    auto c=s.joints[k];auto& r=row[k];
+    if(fixed(body[c.a])&&fixed(body[c.b]))continue;
+    if(taut[k]){
+     if(impulse[k].x.x>=0)continue;
+     taut[k]=false;impulse[k]={};
+    }else{
+     float gap=len((p[c.b].p-p[c.a].p)+(r.b-r.a))-seam[k].length;
+     if(relative(r,c,body,v).x.x+gap*tetherBias(c.kind,gap,h)<=1.e-6f)continue;
+     taut[k]=true;
+    }
+    changed=true;
+   }
+   if(!changed)return;
+   if(pass==7){response(s,body,v,true);return;}
+  }
  }

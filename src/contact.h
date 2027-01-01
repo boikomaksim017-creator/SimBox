@@ -471,7 +471,8 @@ FUNC void contact(int i,MEM const Particle* state,MEM Particle* out,MEM const in
    if(closing>a.hit)a.hit=closing;
   }
   a.omega=mul3(a.omega,1.f/(1.f+dt*friction*9.f));
-  if(h<.307f&&product(a.omega,a.omega)<.18f&&product(v,v)<.004f){
+  // A thin movable slab may still be transmitting load to its neighbours.
+  if((a.form!=RECT_FORM||a.sections)&&h<.307f&&product(a.omega,a.omega)<.18f&&product(v,v)<.004f){
    a.omega=ax(0,0,0);v=ax(0,0,0);
   }
  }

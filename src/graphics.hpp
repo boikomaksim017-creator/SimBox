@@ -259,6 +259,18 @@ void main(){
   vec3 side=k<3?cornerAt(n+a-b):cornerAt(n-a+b);
   vec3 faceNormal=k<3?cross(side-start,end-start):cross(end-start,side-start);
   normal=dot(faceNormal,faceNormal)>1.e-14?normalize(faceNormal):n;
+ }else if(detail.z==5.){
+  // Eight facets with two end caps. The same geometry casts shadows.
+  int id=gl_VertexID%12;
+  bool cap=id>=6;
+  float side=cap?(id>=9?1.:-1.):y;
+  float angle=(float(gl_VertexID/12)+(cap?(id%3==2?1.:0.):.5*(1.+x)))*.7853981634;
+  vec2 uv=vec2(cos(angle),sin(angle));
+  vec3 radial=uv.x*nodes[1]+uv.y*nodes[2];
+  if(cap&&id%3==0)radial=vec3(0.);
+  world=position+side*nodes[0]+radial;
+  normal=normalize(cap?side*nodes[0]:radial);
+  p=vec3(nodes[3].x+(1.+side)*nodes[3].y,uv);
  }else if(detail.z==4.){
   world=position+rot(p*nodes[0]);normal=rot(n);
  }else if(detail.z>=2.){
@@ -404,6 +416,17 @@ void main(){
    float a=clamp(grid*.38+thick*.3,0.,.65);
    if(a<.03||max(abs(cells.x),abs(cells.y))>40.)discard;
    color=vec4(.15,.43,.58,a);return;
+  }
+ }else if(fractureData.z==5.){
+  vec3 viewDir=normalize(eye.xyz-world);
+  float spec=pow(max(0.,dot(n,normalize(sun+viewDir))),32.);
+  c=paintColor.rgb*(.58+.59*lighting+.13*n.y);
+  if(meta.w==3.)c+=.07*reflect(-viewDir,n).y+.49*spec;
+  if(fractureData.w>0.){
+   // Follow the strand along the curve. Fade the twist before it aliases.
+   float twist=localPos.x*3.+4.*atan(localPos.y,localPos.z);
+   float fade=1.-smoothstep(.2,1.3,fwidth(localPos.x));
+   c*=(1.+fade*(.135*sin(twist)-.08*cos(2.*twist)));
   }
  }else if(paintColor.w>1.5){
   // The scale supplies the hue. Only a small neutral change in
@@ -590,6 +613,7 @@ struct Camera {
  }
 };
 #include "fixtures.hpp"
+#include "fastener_visuals.hpp"
 struct Vertex {float x,y,u,v;u32 rgb;};
 struct Glyph {int x,y,w,h,dx,dy;float advance;};
 static Glyph table[12000];static byte atlas[1024*1024];
@@ -636,6 +660,7 @@ static void label(float x,float cy,const char*s,float size=15,u32 color=0xf2f5fa
  }
 }
 struct Renderer {
+ FastenerVisuals hardware;
  u32 offscreen,targets[2];
  void releaseTarget(){
   glBindFramebuffer(0x8d40,0);
@@ -807,9 +832,9 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
   obj.detail.x=float(axis+1);obj.pose.p=delta[1];obj.bend=delta[0];
   return true;
  }
- void draw(Camera& cam,Pose* pose,const Scene& scene,int selected,int w,int h,MapEditor* edit=nullptr,const NodeShape* cells=nullptr,const ShardWorld* d=nullptr,float time=0,bool hideGrid=false,
+ void draw(Camera& cam,Pose* pose,const Scene& scene,int selected,int w,int h,MapEditor* edit=nullptr,const NodeShape* cells=nullptr,const ShardWorld* d=nullptr,double time=0,bool hideGrid=false,
            const Flight* flights=nullptr,const Options* settings=nullptr,const Masonry* graph=nullptr,u32 target=0,
-           int selectedShot=-1,const Q* bodyColors=nullptr,const Q* shotColors=nullptr){
+           int selectedShot=-1,const Q* bodyColors=nullptr,const Q* shotColors=nullptr,const Connections* links=nullptr){
   auto tint=[&](int slot)->Q{
    if(!scene.recipes.has(slot))return {};
    u32 c=scene.recipes.get(slot).color;
@@ -990,6 +1015,7 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
   }
   glBindVertexArray(vao);glBindBuffer(0x8892,buffer);
   auto drawDetails=[&](){
+   hardware.draw(scene,pose,edit,links,time);
    if(rimCount){
     glBufferData(0x8892,sizeof(Instance)*rimCount,rims,0x88e0);
     glDrawArraysInstanced(4,0,36*64,rimCount);

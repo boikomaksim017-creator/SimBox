@@ -25,6 +25,8 @@ struct MapFile {
  // v18 widens each connection from 12 to 16 bytes with kind, axis, u and v.
  // The cube option can be off in v18. All other tables retain their layouts.
  // v19 appends two local end slopes per part after the v18 tables.
+ // v20 preserves v19 tables. A tether's axis byte is its allowance
+ // in percent, and u/v select a local face on each of its two bodies.
  // Never persist generated sections.
  struct Record {
   Cell cell;
@@ -135,7 +137,7 @@ struct MapFile {
  }
  bool verify(u32 length){
   const Data& d=data;
-  if(length<header||d.magic!=0x31584253u||(d.version<9||d.version>19)||d.spatialMM<10||d.spatialMM>500||!d.limits.valid()||d.n>d.limits.blocks||!d.recipes.valid()||!d.impact.valid()||(!d.nodes&&d.impact.enabled)||!d.air.valid()||!d.dims.valid()||!d.detail.valid()||d.nodes<0||d.nodes>1||d.quality<0||d.quality>2||
+  if(length<header||d.magic!=0x31584253u||(d.version<9||d.version>20)||d.spatialMM<10||d.spatialMM>500||!d.limits.valid()||d.n>d.limits.blocks||!d.recipes.valid()||!d.impact.valid()||(!d.nodes&&d.impact.enabled)||!d.air.valid()||!d.dims.valid()||!d.detail.valid()||d.nodes<0||d.nodes>1||d.quality<0||d.quality>2||
     d.n<0||d.n>MAX_N||d.count<0||d.count>MAX_SHOTS||d.phase<0||d.phase>3||
     d.preset<0||d.preset>4||(d.version>=13&&length<jointOffset(0))||length!=size()||checksum()!=d.checksum)return false;
   if(d.version>=14){
@@ -206,9 +208,10 @@ struct MapFile {
   for(int k=0;k<scene.jointCount;k++){
    const auto& c=scene.joints[k];
    if(!c.validFastener())return false;
-   if(c.kind!=WELD)d.version=18;
+   if(tetherJoint(c.kind))d.version=20;
+   else if(c.kind!=WELD&&d.version<18)d.version=18;
   }
-  if(mitred)d.version=19;
+  if(mitred&&d.version<19)d.version=19;
   if(d.version>=13){
    byte* bytes=(byte*)&data;
    memcpy(bytes+shiftOffset(0),scene.shift,d.n*sizeof(V));
@@ -281,10 +284,14 @@ struct MapFile {
    }
    if(!pairs[pos]||surfaceJoint(c.kind))pairs[pos]=k+1;
    if(c.kind==WELD||surfaceJoint(c.kind))return true;
-   pos=hash32(key^hash32(101u*c.u+c.v))&(slots-1);
+   auto siteKey=[&](Connection x)->u32{
+    return tetherJoint(x.kind)?11000u+tetherSiteKey(s,x):101u*x.u+x.v;
+   };
+   u32 site=siteKey(c);
+   pos=hash32(key^hash32(site))&(slots-1);
    while(sites[pos]){
     auto other=s.joints[sites[pos]-1];
-    if(pairKey(other)==key&&other.u==c.u&&other.v==c.v)return false;
+    if(pairKey(other)==key&&siteKey(other)==site)return false;
     pos=(pos+1)&(slots-1);
    }
    sites[pos]=k+1;
@@ -324,7 +331,9 @@ struct MapFile {
    for(int i=0;i<test->s.n;i++)found|=test->s.mitre[i].any();
    if(!found){free(test);return false;}
   }
-  bool ok=test->valid(data.version>=15,typed);
+  bool tether=false;
+  for(int k=0;k<test->s.jointCount;k++)tether|=tetherJoint(test->s.joints[k].kind);
+  bool ok=tether==(data.version==20)&&test->valid(data.version>=15,typed);
   free(test);return ok;
  }
  void quick(int slot){

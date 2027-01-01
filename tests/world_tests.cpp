@@ -42,6 +42,39 @@ static void contacts(){
  assert(!overlap3(a.axis,b.axis,ax(.75f,0,0),&normal,&depth));
  assert(extent3(b.axis,ax(0,1,0))>.41f);
 }
+static void bearingContacts(){
+ // One small eccentric kick, without a weld or a resting-stack shortcut.
+ // The footprint carries one vertical impulse and balances the couple.
+ world.n=1;
+ auto& a=world.body[0];a={};a.form=CUBOID;a.radii={1,1,1};
+ a.kg=20000;a.y=1.004f;a.vy=-.04f;a.omega.z=.007f;
+ orient(a,axisTurn({0,1,0},.26f));
+ world.hash(world.body);
+ auto& b=world.bearings;
+ b.solve(world.body,1,world.grid,.004f,0);
+ assert(b.count==4&&ab(a.normalImpulse-800)<.01f);
+ assert(len(vel(a))<1.e-6f&&len(vector3(a.omega))<1.e-6f);
+ for(int i=0;i<4;i++)assert(b.points[i].load>0);
+ // At half a degree the high edge is well clear of the floor.
+ // Allow only the actual low edge to carry a reaction.
+ orient(a,axisTurn({0,0,1},.009f));
+ Axis r;a.y=floorReach(&a,&r)+.004f;a.vy=-.04f;
+ world.hash(world.body);
+ b.solve(world.body,1,world.grid,.004f,0);
+ assert(b.count==2&&a.omega.z<0);
+ // An unloaded patch cannot pull a lifting body back down.
+ orient(a,{0,0,0,1});a.y=1.004f;a.vy=.02f;a.omega={};a.normalImpulse=0;
+ b.solve(world.body,1,world.grid,.004f,.6f);
+ assert(a.vy==.02f&&a.normalImpulse==0);
+ world.n=0;
+}
+static void tetherMasonry(){
+ bridge.make(3);
+ for(int k=0;k<4;k++)bridge.add(k,2,0);
+ bridge.joints[0]={0,3,100,ROPE,10,3,3};bridge.jointCount=1;
+ world.structure.build(bridge,1);
+ assert(world.structure.count==3);
+}
 static float freeResponse(int sub,int side){
  // A sub-threshold hit excites an intact, symmetric stack. It must move
  // through equilibrium, reverse direction and settle without losing blocks.
@@ -273,7 +306,7 @@ static void longReplay(){
 #include "section_pressure.hpp"
 int main(){
  mitreFitTests();
- contacts();
+ contacts();bearingContacts();tetherMasonry();
  world.detect();longReplay();localImpact();atmosphere();Options opt;opt.defaults();opt.duration=4;
  bridge.make(2);run(opt);
  assert(world.moving==0);

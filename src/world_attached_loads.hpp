@@ -35,7 +35,7 @@
   if(overflow||!unbalanced||!s.jointCount||s.jointCount>MAX_CONNECTIONS)return;
   auto intact=[&](int k){
    auto c=s.joints[k];
-   return c.a>=0&&c.a<s.n&&c.b>=0&&c.b<s.n&&(!brokenAt||brokenAt[k]<0||time<brokenAt[k]);
+   return !tetherJoint(c.kind)&&c.a>=0&&c.a<s.n&&c.b>=0&&c.b<s.n&&(!brokenAt||brokenAt[k]<0||time<brokenAt[k]);
   };
   bool bridge=false;
   for(int k=0;k<s.jointCount&&!bridge;k++)if(intact(k)){

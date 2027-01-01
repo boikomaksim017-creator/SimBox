@@ -60,6 +60,8 @@ struct Masonry {
    if(!c.kind||c.a<0||c.a>=scene.n||c.b<0||c.b>=scene.n)continue;
    if(scene.form[c.a]||scene.form[c.b]||scene.shifted(c.a)||scene.shifted(c.b))continue;
    V d=scene.home[c.b]-scene.home[c.a];
+   // A rope to a distant cell must not release the neighbouring brick.
+   if(dot(d,d)>.362f)continue;
    int axis=ab(d.x)>.3f?0:ab(d.y)>.3f?1:2;
    int side=2*axis+(component(d,axis+1)<0);
    link[c.a][side]=link[c.b][side^1]=-2;

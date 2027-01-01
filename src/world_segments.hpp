@@ -7,10 +7,15 @@ struct MemberMesh {
  int originalN,originalJoints,firstJoint;
  // The solver and replay share the very same material attachment point.
  // Keeping coordinates here avoids rounding a second time to whole %.
- V anchors[MAX_CONNECTIONS];
+ V anchors[MAX_CONNECTIONS],otherEnd[MAX_CONNECTIONS];
  Connection draft[MAX_CONNECTIONS];
  bool site(const Scene& s,int k,JointSite& out)const{
-  if(k<0||k>=firstJoint||!jointSite(s,s.joints[k],out))return false;
+  if(k<0||k>=firstJoint)return false;
+  if(tetherJoint(s.joints[k].kind)){
+   V a=anchors[k],b=otherEnd[k];
+   out={(a+b)*.5f,{},{},unit(b-a),0};return true;
+  }
+  if(!jointSite(s,s.joints[k],out))return false;
   out.point=anchors[k];return true;
  }
  int source[MAX_N],axis[MAX_CONNECTIONS]; // 0 for manual joints, 1..3 for internal cuts
@@ -98,6 +103,22 @@ struct MemberMesh {
   if(!jointSite(s,link,original)||firstJoint>=budget)return false;
   Tiles x(s,a),y(s,b);
   int start=firstJoint;
+  if(tetherJoint(link.kind)){
+   // The two attachment points are independent. Retain the uncut
+   // coordinates, including when a point lies on a section boundary.
+   if(!tetherEnds(s,link,anchors[start],otherEnd[start]))return false;
+   auto child=[&](int source,const Tiles& tiles,V point){
+    float best=1.e30f;int found=0;
+    for(int t=0;t<tiles.cut.count();t++){
+     V r=point-tiles.tile(t).stock(tiles.home(t));
+     float d=dot(r,r);
+     if(d<best){best=d;found=t;}
+    }
+    return id(source,found);
+   };
+   link.a=child(a,x,anchors[start]);link.b=child(b,y,otherEnd[start]);
+   draft[firstJoint++]=link;return true;
+  }
   if(x.cut.count()==1&&y.cut.count()==1){
    anchors[start]=original.point;draft[firstJoint++]=link;return true;
   }

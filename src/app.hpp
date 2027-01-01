@@ -181,6 +181,7 @@ struct Application {
  enum ExportStep {CLOSED,SETUP,WRITING,DONE,VIDEO_ERROR};
  ExportStep exporting;
  int resolution,frameRate;
+ bool replaySound()const{return options.detail.sound&&(options.nodes||sim.lattice.debris.log.count>0);}
  void videoPanel(int w,int h);
  void showVideo(){blender=false;playing=scrub=false;audio.pause();exporting=SETUP;notice=nullptr;}
  void closeVideo(){
@@ -354,10 +355,17 @@ struct Application {
   bool open;
   int a,b,index,kind,axis,u,v;
   float limit;
+  // Keep the two tabs independent. In particular a centred bolt (50,50)
+  // must never turn into two invalid face numbers on the flexible tab.
+  int faceA,faceB,slack,alternate;
   bool point()const{return pointJoint(kind);}
+  bool flexible()const{return tetherJoint(kind);}
+  void switchTab(){int prev=kind;kind=alternate;alternate=prev;}
   Connection draft()const{
    Connection c={a,b,limit,byte(kind)};
-   if(kind!=WELD){
+   if(flexible()){
+    c.u=faceA;c.v=faceB;c.axis=slack;
+   }else if(kind!=WELD){
     c.u=point()?u:50;c.v=point()?v:50;c.axis=kind==HINGE?axis:2;
    }
    return c;
@@ -365,10 +373,14 @@ struct Application {
   void read(const Scene& scene,int k){
    auto c=scene.joints[k];
    a=c.a;b=c.b;index=k;limit=c.limit;kind=c.kind;
-   u=point()?c.u:50;v=point()?c.v:50;axis=c.axis?c.axis:2;
+   u=point()?c.u:50;v=point()?c.v:50;axis=kind==HINGE?c.axis:2;
+   faceA=flexible()?c.u:0;faceB=flexible()?c.v:0;slack=flexible()?c.axis:0;
+   alternate=flexible()?BOLT:ROPE;
   }
   bool another(const Scene& scene);
  } fastener;
+ bool tetherControls(float x,float y,const bool* installed);
+ bool contactControls(float x,float y,const bool* installed);
  void fastenerPanel(int links);
  void fastenerPreview();
  void connectionOverlay(bool replay);
@@ -382,7 +394,7 @@ struct Application {
  ImpactAudio audio;
  Renderer renderer;Simulation sim;Scene scene,design;bool segmented;Options options;Pose poses[MAX_N];NodeShape recorded[MAX_N];Probe readings[MAX_N];bool wires;
  Camera cam;Mode mode;int tool,selected,eventIndex,tab,speedIndex,focusFlight,dragItem,item,threads;
- bool showMass,playing,scrub,hidden,quit,measure,started,modified;double t,clock,noticeUntil;
+ bool showMass,playing,scrub,hidden,quit,measure,started,modified,firstReplayFrame;double t,clock,noticeUntil;
  const char* notice;float dragX,startValue;Event brush;
  float mouseX,mouseY;int widthPx,heightPx;
  void notify(const char* msg){notice=msg;noticeUntil=clock+4;}
@@ -475,7 +487,7 @@ struct Application {
   }
   // Starting or recovering a recording never inherits editor diagnostics.
   meter.info=false;showMass=false;heat.reset();
-  issue=NO_ISSUE;mode=PLAYBACK;focusFlight=-1;playing=autoplay;speedIndex=4;
+  issue=NO_ISSUE;mode=PLAYBACK;focusFlight=-1;playing=firstReplayFrame=autoplay;speedIndex=4;
   t=0;selected=selectedShot=-1;showEnergy=showTrace=scrub=false;readFrame();
  }
  void issuePanel(){
@@ -572,10 +584,14 @@ struct Application {
    if(i<2){line(x+62,24,x+67,29,2,inactive);line(x+67,29,x+62,34,2,inactive);}x+=91;
   }
   if(mode==PLAYBACK){
+   if(!options.nodes&&sim.connections.firstCut){
+    auto& sound=options.detail.sound;
+    if(btn(W-460,11,115,35,sound?"Звук вкл.":"Звук выкл.",sound,14))sound=!sound;
+   }
    if(btn(W-335,11,139,35,"Экспорт    V",2,14))showVideo();
    if(btn(W-186,11,166,35,"В редактор    Esc"))edit();
   }
-  else{label(W-108,29,"v0.21.0",13,muted,2);if(btn(W-94,12,74,34,"Tab",0,14))hidden=true;}
+  else{label(W-108,29,"v0.22.0",13,muted,2);if(btn(W-94,12,74,34,"Tab",0,14))hidden=true;}
  }
  void sidebar(){
   float x=17,y=76,w=213;
@@ -1226,7 +1242,12 @@ struct Application {
     if(p['N']&&options.nodes)wires=!wires;
     if(p[32])play();if(p[37])stepFrame(-1);if(p[39])stepFrame(1);
     // A fast projectile must be picked where the user saw it.
-    if(playing&&!input.click){t+=dt*speed();if(t>=sim.recordedTime()){t=sim.recordedTime();playing=false;}}
+    // Prime the audio queue at the first frame. A joint can already
+    // fail a fraction of a millisecond after playback starts.
+    if(playing&&!input.click&&!p[32]&&!firstReplayFrame){
+     t+=dt*speed();if(t>=sim.recordedTime()){t=sim.recordedTime();playing=false;}
+    }
+    firstReplayFrame=false;
    }
    if(input.right){
     cam.yaw+=input.dx*.004f;cam.tilt=clamp(cam.tilt-input.dy*.004f,-1.535f,1.535f);
@@ -1264,7 +1285,7 @@ struct Application {
    audio.pause();renderer.draw(cam,poses,scene,-1,winW,winH);
    renderer.overlay();input.reset();return;
   }
-  if(mode==PLAYBACK&&playing&&options.nodes&&options.detail.sound)
+  if(mode==PLAYBACK&&playing&&replaySound())
    audio.tick(sim.lattice.debris.log,t,speed(),cam.p,cam.r);
   else audio.pause();
   if(mode==PLAYBACK){heatInput();pointer();}
@@ -1277,9 +1298,9 @@ struct Application {
   if(notice&&clock<noticeUntil){float w=width(notice,15)+52;box((W-w)*.5f,120,w,43,panel);label(W*.5f,141,notice,15,orange,1);}
   faultBanner();
   renderer.draw(cam,poses,scene,meter.loads?meter.focus:selected,winW,winH,nullptr,mode==PLAYBACK&&options.nodes?recorded:nullptr,
-   mode==PLAYBACK&&options.nodes?&sim.lattice.debris:nullptr,float(t),!options.detail.grid,
+   mode==PLAYBACK&&options.nodes?&sim.lattice.debris:nullptr,t,!options.detail.grid,
    mode==PLAYBACK?sim.flights:nullptr,&options,&sim.structure,0,mode==PLAYBACK&&!meter.loads?selectedShot:-1,
-   mapped?heat.bodyColors:nullptr,mapped?heat.shotColors:nullptr);renderer.overlay();input.reset();
+   mapped?heat.bodyColors:nullptr,mapped?heat.shotColors:nullptr,mode==PLAYBACK?&sim.connections:nullptr);renderer.overlay();input.reset();
  }
 };
 inline void Application::resumeRun(){

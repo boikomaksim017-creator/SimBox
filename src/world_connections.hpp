@@ -9,12 +9,13 @@ struct Connections {
  float demand[MAX_CONNECTIONS],peak[MAX_CONNECTIONS]; // equivalent kN at the seam
  float damage[MAX_CONNECTIONS]; // accumulated overload of a member section
  V plastic[MAX_CONNECTIONS]; // permanent bend in local section axes
- int broken;bool typed;
+ int broken;bool typed,tethers;
 
  struct Seam {
   V offset,arm; // original A to B and A to contact centroid
   float bearing;
   V normal;float area; // A-local normal, solver area before relative rotation
+  V other;float length; // B anchor and unloaded length for tension-only links
   int layer; // parallel bonded patch for a point, hash chain for a patch
  };
  // Arms are stored in world space at bake time. Rotate them only by
@@ -35,7 +36,7 @@ struct Connections {
    seam[k].layer=head;head=k;
   }
   for(int k=0;k<firstCut;k++){
-   auto c=s.joints[k];if(!c.kind||surfaceJoint(c.kind))continue;
+   auto c=s.joints[k];if(!pointJoint(c.kind))continue;
    int pair=key(c);
    for(int j=heads[hash32(pair)%slots];j>=0;j=seam[j].layer)
     if(key(s.joints[j])==pair){seam[k].layer=j;break;}
@@ -44,7 +45,7 @@ struct Connections {
 
  bool prepare(const Scene& s,const Pose* pose,const LoadPath& loads,const FrameRest& rest,
               const MemberMesh* mesh=nullptr,float unit=1){
-  broken=0;typed=false;firstCut=mesh?mesh->firstJoint:s.jointCount;
+  broken=0;typed=tethers=false;firstCut=mesh?mesh->firstJoint:s.jointCount;
   if(s.jointCount<0||s.jointCount>MAX_CONNECTIONS)return false;
   if(firstCut<0||firstCut>s.jointCount||!(unit>0))return false;
   for(int i=0;i<s.n;i++)inverseRest[i]=unturn(pose[i].q);
@@ -68,10 +69,18 @@ struct Connections {
      point=pose[i].p+rotate(pose[i].q,end-s.paint(i).centroid());
     }else point=(pose[i].p+pose[j].p)*.5f;
    }
-   auto& f=seam[k];f={pose[j].p-pose[i].p,point-pose[i].p,0,rotate(inverseRest[i],site.normal),site.area,-1};
+   auto& f=seam[k];f={pose[j].p-pose[i].p,point-pose[i].p,0,rotate(inverseRest[i],site.normal),site.area,point-pose[j].p,0,-1};
+   if(tetherJoint(c.kind)){
+    V a,b;
+    if(mesh){a=mesh->anchors[k];b=mesh->otherEnd[k];}
+    else if(!tetherEnds(s,c,a,b))return false;
+    f.arm=a-pose[i].p;f.other=b-pose[j].p;
+    f.length=len(b-a)*(1.f+.01f*c.axis);
+    tethers=true;
+   }
    // The resting solver cancels gravity for equilibrated stacks. Retain
    // the actual share on this bearing face, not the entire floor weight.
-   if(rest.active(i)&&rest.active(j)){
+   if(!tetherJoint(c.kind)&&rest.active(i)&&rest.active(j)){
     if(pose[i].p.y<pose[j].p.y){i=c.b;j=c.a;}
     auto& r=loads.item[i];
     for(int t=r.begin;t<r.end;t++)if(loads.links[t].below==j)
@@ -176,7 +185,7 @@ struct Connections {
   impulse[k].x+=force;impulse[k].r+=torque;
  }
  int solve(const Scene& s,const Options& opt,const Pose* poses,Particle* body,
-           const FrameRest& rest,Degrees* v,float h,double time){
+           const FrameRest& rest,Degrees* v,float h,double time,FractureLog* log=nullptr){
   if(broken==s.jointCount)return 0;
   int before=broken;
   for(int i=0;i<s.n;i++)inertia[i]=Tensor::of(body[i]);
@@ -204,7 +213,18 @@ struct Connections {
     if(rest.active(c.a)&&rest.active(c.b))force=maxv(force,seam[k].bearing);
     demand[k]=force;peak[k]=maxv(peak[k],force);
     bool fails=k<firstCut?force>c.limit:nextDamage(k,c,opt,h)>=1;
-    if(trial<8&&fails){brokenAt[k]=time;broken++;if(k>=firstCut)damage[k]=1;}
+    if(trial<8&&fails){
+     brokenAt[k]=time;broken++;
+     if(k>=firstCut)damage[k]=1;
+     else if(log){
+      // Emit on the intact → broken transition only. A re-solve never
+      // repeats it, and an internal beam/plate cut is not a fastener.
+      V point=poses[c.a].p+rotate(delta(poses,c.a),seam[k].arm);
+      if(tetherJoint(c.kind))point=(point+poses[c.b].p+rotate(delta(poses,c.b),seam[k].other))*.5f;
+      float power=.65f+.35f*force/(force+25.f);
+      log->add(time,point,{},power,c.kind,FASTENER_BREAK);
+     }
+    }
    }
    if(old==broken){
     // Rejected trials must not age surviving cuts more than once.

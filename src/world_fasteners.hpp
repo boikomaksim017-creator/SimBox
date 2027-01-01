@@ -23,10 +23,11 @@ static FastenerResponse fastenerResponse(int kind){
   {1,1,.6f,.035f},        // reinforcing bar
   {1,3,1,.29f}            // cast joint
  };
- static_assert(sizeof(laws)/sizeof(laws[0])==FASTENER_COUNT);
+ static_assert(sizeof(laws)/sizeof(laws[0])==ROPE);
  return laws[kind];
 }
 float fastenerLoad(int k,Connection c,Degrees impulse,float unit,float h)const{
+ if(tetherJoint(c.kind))return len(impulse.x)*(unit*.001f/h);
  auto f=fastenerResponse(c.kind);
  V n=seam[k].normal;
  float axial=dot(impulse.x,n);

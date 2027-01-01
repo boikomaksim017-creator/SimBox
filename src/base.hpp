@@ -477,21 +477,24 @@ inline V Paint::stock(V anchor)const{
 }
 constexpr int MAX_CONNECTIONS=MAX_N*3;
 enum FastenerKind {WELD,MORTAR,GLUE,NAIL,SCREW,BOLT,HINGE,BALL_JOINT,
-                   WELD_SEAM,RIVET,ANCHOR,TENON,FLANGE,SPLICE_PLATE,REBAR,MONOLITH,FASTENER_COUNT};
+                   WELD_SEAM,RIVET,ANCHOR,TENON,FLANGE,SPLICE_PLATE,REBAR,MONOLITH,ROPE,STEEL_CABLE,BUNGEE,FASTENER_COUNT};
 inline const char* fastenerName(int kind){
  constexpr const char* names[]={"Стык","Раствор","Клей","Гвоздь","Саморез","Болт","Петля","Шарнир",
-  "Сварка","Заклёпка","Анкер","Шип-паз","Фланец","Накладка","Арматура","Монолит"};
+  "Сварка","Заклёпка","Анкер","Шип-паз","Фланец","Накладка","Арматура","Монолит","Верёвка","Стальной трос","Эластичный шнур"};
  return names[clamp(kind,0,int(FASTENER_COUNT)-1)];
 }
 inline bool surfaceJoint(int k){return k==MORTAR||k==GLUE||k==MONOLITH;}
-inline bool pointJoint(int k){return k!=WELD&&!surfaceJoint(k);}
+inline bool tetherJoint(int k){return k>=ROPE&&k<FASTENER_COUNT;}
+inline bool pointJoint(int k){return k!=WELD&&!surfaceJoint(k)&&!tetherJoint(k);}
 inline bool removableJoint(int k){
- return k==SCREW||k==BOLT||k==HINGE||k==BALL_JOINT||k==TENON||k==FLANGE||k==SPLICE_PLATE;
+ return tetherJoint(k)||k==SCREW||k==BOLT||k==HINGE||k==BALL_JOINT||k==TENON||k==FLANGE||k==SPLICE_PLATE;
 }
 struct Connection {
  int a,b;float limit; // Endpoints and ultimate load in kN
  byte kind,axis,u,v; // Local axis of A (1..3), coordinates on the shared patch (%)
  bool validFastener()const{
+  // Tethers use two local face selectors and a free-length allowance.
+  if(tetherJoint(kind))return axis<=100&&u<=6&&v<=6;
   return kind==WELD?!(axis||u||v):(kind<FASTENER_COUNT&&axis>=1&&axis<=3&&u<=100&&v<=100);
  }
 };

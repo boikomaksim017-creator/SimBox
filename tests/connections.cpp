@@ -132,15 +132,19 @@ static void restore(){
  while(sim.tick<12)assert(sim.step());
  auto& r=sim.connections;
  assert(r.broken==1&&r.brokenAt[1]>0&&r.brokenAt[0]<0);
+ auto& log=sim.lattice.debris.log;
+ assert(log.count==1&&log.cues[0].kind==WELD&&log.cues[0].time==r.brokenAt[1]);
  double when=r.brokenAt[1];float force=r.peak[1];
  Recovery save={};save.inspect(true);save.discard();
  assert(save.save(sim,file,s,o));run();
  Pose finalPose=sim.now[b];float peak=r.peak[0];
  s.make(0);assert(sim.begin(s,o));
+ assert(!log.count);
  Recovery boot={};assert(boot.inspect(true)&&boot.restore(sim,file,s,o));
  assert(sim.tick==12&&r.broken==1&&r.brokenAt[1]==when&&r.peak[1]==force);
  run();
  assert(peak==r.peak[0]&&r.broken==1);
+ assert(log.count==1&&log.cues[0].type==FASTENER_BREAK&&log.cues[0].time==when);
  assert(!memcmp(&finalPose,&sim.now[b],sizeof(Pose)));
  boot.discard();
 }

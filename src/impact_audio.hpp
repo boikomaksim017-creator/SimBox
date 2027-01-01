@@ -5,26 +5,55 @@
 // Re-rendering a range needs only the sorted cue log and the camera.
 struct ImpactAudio {
  static constexpr int rate=24000,chunk=480;
+ // A short broadband tear and a lower thump. Metal hardware also rings
+ // after the initial snap. Evaluate from the sample offset so a seek or
+ // a differently sized AVI chunk does not restart the transient.
+ static float snap(u32 seed,float freq,float age,bool metal){
+  float phase=age*freq*6.283185f;
+  float attack=maxv(0.f,1-age/.014f),body=maxv(0.f,1-age/.065f);
+  float grit=2*rnd(seed+u32(age*rate+.5f))-1;
+  float v=grit*(1.15f*attack*attack+.36f*body)+.52f*body*body*float(sin(phase*.133f));
+  float tail=1-age/.18f;
+  if(metal)v+=.38f*tail*tail*float(sin(phase)+.47*sin(phase*2.71f));
+  else v+=.48f*body*float(sin(phase*.46f))+.27f*tail*tail*(2*rnd(seed+u32(age*7300))-1);
+  return v;
+ }
  static void mix(short* pcm,int count,const FractureLog& log,double start,float speed,V ear,V right){
   float out[chunk*2]={};
   int voices=0;
-  for(int j=log.first(float(start+count*speed/rate))-1;j>=0;j--){
+  for(int j=log.first(start+count*double(speed)/rate)-1;j>=0;j--){
    auto& c=log.cues[j];if(start-c.time>.46)break;
+   bool joint=c.type==FASTENER_BREAK;
    bool glass=c.kind==4||c.kind==7;
    bool ring=glass||c.kind==3||c.type==SPARK;
    bool scrape=c.type==SCRAPE||c.type==SPARK;
-   float life=ring?.36f:scrape?.24f:c.type==CRACK?.075f:.17f;
-   if(start-c.time>life)continue;
+   float life=joint?.18f:ring?.36f:scrape?.24f:c.type==CRACK?.075f:.17f;
+   // The snap stays short and audible even in 0.01× slow motion. Only
+   // its onset follows the simulation clock, at the exact failed substep.
+   double age0=(start-c.time)/(joint?speed:1.f);
+   if(age0>life)continue;
    V d=c.p-ear;float distance=len(d);
    float pan=clamp(dot(unit(d),right),-.96f,.96f);
    float gain=(.08f+.42f*c.power)/(1+.13f*distance);
+   if(joint){
+    // Share gain across a cascade (including the tiles of a bonded face)
+    // in a fixed neighbourhood of each event, independent of chunk size.
+    int nearby=log.first(c.time+.01*speed)-log.first(c.time-.01*speed);
+    gain/=root(float(clamp(nearby,1,64)));
+   }
    float left=gain*root(.5f-.5f*pan),r=gain*root(.5f+.5f*pan);
    if(++voices>64)break;
    u32 seed=j*23777u+43;
-   float freq=(glass?2200.f:c.kind==3?810.f:c.kind==2?310.f:c.kind==5?95.f:152.f)*(.72f+.56f*rnd(seed));
+   float freq=(joint?1330.f:glass?2200.f:c.kind==3?810.f:c.kind==2?310.f:c.kind==5?95.f:152.f)*(.72f+.56f*rnd(seed));
+   bool metal=joint&&((pointJoint(c.kind)&&c.kind!=TENON)||c.kind==STEEL_CABLE);
    for(int a=0;a<count;a++){
-    float age=float(start-c.time+a*double(speed)/rate);
-    if(age<0||age>=life)continue;
+    float age=float(age0+a*(joint?1.:double(speed))/rate);
+    if(age< -1.e-10f||age>=life)continue;
+    if(joint){
+     float v=snap(seed,freq,maxv(age,0.f),metal);
+     out[2*a]+=v*left;out[2*a+1]+=v*r;
+     continue;
+    }
     float envelope=1-age/life;
     float cycle=age*freq*6.283185f;
     float tone=float(sin(cycle)+.48*sin(cycle*2.39f));

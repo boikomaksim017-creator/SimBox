@@ -61,7 +61,7 @@ static void roundTrip(){
  assert(jointSite(loaded,loaded.joints[0],a)&&jointSite(loaded,loaded.joints[1],b));
  assert(b.point.y-a.point.y>1.f);
  opt.realisticCubes=1;opt.flex=1;
- for(int k=1;k<FASTENER_COUNT;k++){
+ for(int k=1;k<ROPE;k++){ // Face fasteners in SBX 18
   source.jointCount=1;source.joints[0]={1,0,20,byte(k),3,0,100};
   assert(file.encode(source,opt)&&file.data.version==18);
   Options result={};file.unpack(loaded,result);
