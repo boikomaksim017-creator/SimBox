@@ -306,17 +306,22 @@ struct Simulation {
    }
   }
   // An ideal revolute or ball joint allows the adjacent stock to swing
-  // around its common pin. Restore contact as soon as the last pin tears.
+  // around its common pin. A bonded layer already transmits compression
+  // through its bed. Restore contact as soon as the last joint tears.
   if(connections.typed)for(int k=0;k<connections.firstCut;k++){
    auto c=scene.joints[k];
-   if(connections.brokenAt[k]>=0||(c.kind!=HINGE&&c.kind!=BALL_JOINT))continue;
-   auto suppress=[&](int a,int b){
+   if(connections.brokenAt[k]>=0||(c.kind!=HINGE&&c.kind!=BALL_JOINT&&!surfaceJoint(c.kind)))continue;
+   auto slot=[&](int a,int b)->unsigned short*{
+    unsigned short* vacant=nullptr;
     for(auto& id:body[a].adjacent){
-     if(id==b+1)return;
-     if(!id){id=static_cast<unsigned short>(b+1);return;}
+     if(id==b+1)return &id;
+     if(!id&&!vacant)vacant=&id;
     }
+    return vacant;
    };
-   suppress(c.a,c.b);suppress(c.b,c.a);
+   // Keep CPU/GPU collision filtering symmetric even at the slot limit.
+   auto x=slot(c.a,c.b),y=slot(c.b,c.a);
+   if(x&&y){*x=static_cast<unsigned short>(c.b+1);*y=static_cast<unsigned short>(c.a+1);}
   }
  }
  bool resetStage(bool retain){

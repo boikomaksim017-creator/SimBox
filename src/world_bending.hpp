@@ -140,6 +140,18 @@
     rot=cross(rotate(qa,pin),rotate(qb,pin));
     r.locked=r.locked-axis;
    }
+   if(surfaceJoint(c.kind)){
+    // An effective elastic bed in N/m³. A sliver of the seam must not
+    // attract a full rigid reaction when a wall and slab use different
+    // subdivisions. Area scales both load capacity and spring stiffness.
+    // Approximate the patch by an equal-area square for the couple.
+    float bed=c.kind==MONOLITH?8.e8f:c.kind==GLUE?1.e8f:2.e8f;
+    float kx=bed*seam[k].area*opt.unitScale*opt.unitScale;
+    float kr=kx*seam[k].area/12;
+    biasX=bias=1.f/(h+.003f);
+    r.softX=V{1,1,1}*(biasX/(h*kx));
+    r.soft=V{1,1,1}*(bias/(h*kr));
+   }
    if(k>=firstCut){
     // Backward Euler for T = K(theta + tau * angular velocity).
     // Rearranged as a soft velocity constraint with diagonal compliance.

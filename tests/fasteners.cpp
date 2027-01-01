@@ -53,6 +53,46 @@ static void door(){
  assert(c.brokenAt[1]>=0&&c.brokenAt[2]>=0&&c.brokenAt[0]<0);
  assert(!sameSeam(&sim.body[1],2));
 }
+static void bondedRoof(){
+ // The 6x6 roof mesh and the four walls have different tile widths.
+ // Narrow patches near corners must not carry a rigid full-width reaction.
+ reset();o.gravity=9.81f;o.flex=1;o.quality=1;o.realisticCubes=1;
+ auto panel=[](int x,int y,int normal,V size,V center){
+  int i=box(x,y,center,size,0);
+  s.member[i].kind=SLAB;s.member[i].align(normal);
+  return i;
+ };
+ int slab=panel(0,4,2,{6,.18f,6},{0,2.494f,0});
+ s.name[0]={"Крыша"};
+ for(int d=-1;d<=1;d+=2){
+  panel(d*5,0,1,{.4f,2.4f,6},{2.8f*d,1.204f,0});
+  panel(d*2,0,3,{5.2f,2.4f,.4f},{0,1.204f,2.8f*d});
+ }
+ for(int i=1;i<s.n;i++)s.joints[s.jointCount++]={slab,i,200,MORTAR,2,50,50};
+ assert(file.encode(s,o)&&file.data.version==18);
+ if(getenv("SIMBOX_PACKAGE_EXAMPLES")){
+  const char* name="Mortar.sbx";int i=0;
+  do{file.path[i]=PathChar(name[i]);}while(name[i++]);
+  assert(!file.exists()&&file.write()&&file.read());
+ }
+ assert(sim.begin(s,o)&&sim.connections.firstCut>4);run();
+ float low=10,high=0;
+ for(int i=0;i<sim.n;i++)if(sim.mesh.source[i]==slab){
+  low=minv(low,sim.now[i].p.y);high=maxv(high,sim.now[i].p.y);
+ }
+ printf("Mortar: 6 m slab on four walls, %.4g mm spread, %d broken\n",
+        (high-low)*1000,sim.connections.broken);
+ assert(!sim.connections.broken&&low>2.48f&&high-low<.005f);
+ // A weak bed must still tear. Once gone, ordinary contact can bear load.
+ for(int i=0;i<s.jointCount;i++)s.joints[i].limit=.01f;
+ assert(sim.begin(s,o));
+ for(int i=0;i<3;i++)assert(sim.step());
+ assert(sim.connections.broken>0);
+ for(int i=0;i<sim.connections.firstCut;i++)if(sim.connections.brokenAt[i]>=0){
+  auto c=sim.scene.joints[i];
+  assert(!sameSeam(&sim.body[c.a],c.b)&&!sameSeam(&sim.body[c.b],c.a));
+ }
+}
 static void rotation(int kind,int axis,bool free){
  reset();s.add(0,0,0);s.add(0,1,0);
  s.joints[s.jointCount++]={0,1,1.e6f,byte(kind),byte(axis),50,50};
@@ -86,7 +126,7 @@ static void connectorResponse(){
  o.nodes=true;assert(!sim.begin(s,o));
 }
 int main(){
- sim.detect();door();
+ sim.detect();door();bondedRoof();
  rotation(HINGE,2,true);rotation(HINGE,1,false);rotation(BALL_JOINT,3,true);rotation(BOLT,2,false);
  connectorResponse();sim.stop();
  puts("Door with two pins, free axes, independent failure and fastener laws PASS");
