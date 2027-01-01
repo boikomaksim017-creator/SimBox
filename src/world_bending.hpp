@@ -140,14 +140,23 @@
     rot=cross(rotate(qa,pin),rotate(qb,pin));
     r.locked=r.locked-axis;
    }
-   if(surfaceJoint(c.kind)){
-    // An effective elastic bed in N/m³. A sliver of the seam must not
-    // attract a full rigid reaction when a wall and slab use different
-    // subdivisions. Area scales both load capacity and spring stiffness.
-    // Approximate the patch by an equal-area square for the couple.
-    float bed=c.kind==MONOLITH?8.e8f:c.kind==GLUE?1.e8f:2.e8f;
-    float kx=bed*seam[k].area*opt.unitScale*opt.unitScale;
-    float kr=kx*seam[k].area/12;
+   if(surfaceJoint(c.kind)||seam[k].layer>=0){
+    float kx,kr;
+    if(surfaceJoint(c.kind)){
+     // An effective elastic bed in N/m³. A sliver of the seam must not
+     // attract a full rigid reaction when a wall and slab use different
+     // subdivisions. Approximate the patch by a square for the couple.
+     float bed=c.kind==MONOLITH?8.e8f:c.kind==GLUE?1.e8f:2.e8f;
+     kx=bed*seam[k].area*opt.unitScale*opt.unitScale;
+     kr=kx*seam[k].area/12;
+    }else{
+     // A rigid point bypasses the elastic bed. Keep the point's finite
+     // seating stiffness (gameplay N/m) after the bed tears too, so no
+     // artificial impulse closes the gap. Free axes remain unlocked.
+     kx=3.e7f;
+     float arm=fastenerResponse(c.kind).arm/opt.unitScale;
+     kr=kx*arm*arm;
+    }
     biasX=bias=1.f/(h+.003f);
     r.softX=V{1,1,1}*(biasX/(h*kx));
     r.soft=V{1,1,1}*(bias/(h*kr));

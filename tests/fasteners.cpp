@@ -93,6 +93,66 @@ static void bondedRoof(){
   assert(!sameSeam(&sim.body[c.a],c.b)&&!sameSeam(&sim.body[c.b],c.a));
  }
 }
+static void combined(){
+ // Pull a block off its fixed neighbour. Reverse the order of the rows
+ // and of the layer's endpoints. The same fasteners must fail each time.
+ for(int reverse=0;reverse<2;reverse++){
+  reset();o.realisticCubes=1;s.add(0,0,0);s.add(0,1,0);
+  int bed=reverse?2:0,a=1,b=reverse?0:2;
+  s.jointCount=3;
+  s.joints[bed]={reverse,1-reverse,100,GLUE,2,50,50};
+  s.joints[a]={0,1,100,BOLT,2,20,50};
+  s.joints[b]={0,1,100,BOLT,2,80,50};
+  auto& c=sim.connections;
+  auto pull=[&](float glue,float bolt){
+   s.joints[bed].limit=glue;s.joints[a].limit=bolt;
+   assert(sim.begin(s,o)&&!sim.structure.count&&sameSeam(&sim.body[0],1));
+   sim.body[1].vy=1;sim.awake=true;run();
+   assert(c.brokenAt[b]<0&&len(sim.now[1].p-s.center(1))<.001f);
+  };
+  pull(100,100);
+  assert(!c.broken&&c.peak[bed]>5&&c.peak[a]>1&&ab(c.peak[a]-c.peak[b])<.01f);
+  float shared=c.peak[a];
+  pull(5,100);
+  assert(c.broken==1&&c.brokenAt[bed]>0&&c.peak[a]>shared&&c.peak[b]>shared);
+  assert(!sameSeam(&sim.body[0],1));
+  pull(100,1);
+  assert(c.broken==1&&c.brokenAt[a]>0&&sameSeam(&sim.body[0],1));
+ }
+ // The layer initially restrains rotation. Once it tears, the surviving
+ // pin must still provide its original free axis and collision filter.
+ for(int kind=HINGE;kind<=BALL_JOINT;kind++){
+  reset();s.add(0,0,0);s.add(0,1,0);
+  s.joints[s.jointCount++]={0,1,.1f,GLUE,2,50,50};
+  s.joints[s.jointCount++]={0,1,100,byte(kind),2,50,50};
+  assert(sim.begin(s,o));
+  sim.body[1].omega={0,2,0};sim.awake=true;run();
+  assert(sim.connections.broken==1&&sim.connections.brokenAt[0]>0);
+  assert(ab(sim.now[1].q.y)>.7f&&sameSeam(&sim.body[0],1));
+ }
+}
+static void layeredBeams(){
+ // The bed splits into three patches. Each bolt lands in an outer
+ // patch. After either set tears, both beams still share momentum.
+ for(int weakBed=0;weakBed<2;weakBed++){
+  reset();o.flex=1;
+  for(int i=0;i<2;i++){
+   box(0,i,{0,1.05f+.3f*i,0},{1.8f,.3f,.3f},3);
+   s.member[i].kind=BEAM;s.member[i].align(1);
+  }
+  s.joints[s.jointCount++]={0,1,weakBed?.2f:1000.f,byte(weakBed?MORTAR:MONOLITH),2,50,50};
+  for(int u=15;u<=85;u+=70)
+   s.joints[s.jointCount++]={0,1,weakBed?1000.f:.2f,BOLT,2,byte(u),50};
+  assert(sim.begin(s,o)&&sim.connections.firstCut==5);
+  for(int i=0;i<sim.n;i++)if(sim.mesh.source[i]==1)sim.body[i].vy=.5f;
+  sim.awake=true;run();
+  auto& c=sim.connections;
+  assert(c.broken==(weakBed?3:2));
+  for(int k=0;k<c.firstCut;k++)
+   assert((c.brokenAt[k]>0)==(surfaceJoint(sim.scene.joints[k].kind)==bool(weakBed)));
+  for(int i=0;i<sim.n;i++)assert(ab(sim.body[i].vy-.25f)<.005f);
+ }
+}
 static void rotation(int kind,int axis,bool free){
  reset();s.add(0,0,0);s.add(0,1,0);
  s.joints[s.jointCount++]={0,1,1.e6f,byte(kind),byte(axis),50,50};
@@ -126,8 +186,8 @@ static void connectorResponse(){
  o.nodes=true;assert(!sim.begin(s,o));
 }
 int main(){
- sim.detect();door();bondedRoof();
+ sim.detect();door();bondedRoof();combined();layeredBeams();
  rotation(HINGE,2,true);rotation(HINGE,1,false);rotation(BALL_JOINT,3,true);rotation(BOLT,2,false);
  connectorResponse();sim.stop();
- puts("Door with two pins, free axes, independent failure and fastener laws PASS");
+ puts("Door, free pins, mixed fasteners, split beds and independent failure PASS");
 }

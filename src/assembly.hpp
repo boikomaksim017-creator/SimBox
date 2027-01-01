@@ -88,9 +88,12 @@
    for(int k=0;k<s.jointCount;k++){
     auto other=s.joints[k];
     if(k==index||!linksPair(other,c.a,c.b))continue;
-    if(!c.kind||!other.kind||surfaceJoint(c.kind)||surfaceJoint(other.kind))
-     return "Сплошной стык занимает всю пару. Измените существующий крепёж";
-    if(c.u==other.u&&c.v==other.v)return "Точка занята. Измените U или V";
+    if(c.kind==WELD||other.kind==WELD)
+     return "Обычный стык нельзя сочетать с другим крепежом";
+    if(surfaceJoint(c.kind)&&surfaceJoint(other.kind))
+     return "На грани уже есть сплошной слой. Выберите его стрелками";
+    if(pointJoint(c.kind)&&pointJoint(other.kind)&&c.u==other.u&&c.v==other.v)
+     return "Точка занята. Измените U или V";
    }
    if(index>=0){
     auto prev=s.joints[index];

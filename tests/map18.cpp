@@ -70,6 +70,28 @@ static void roundTrip(){
  }
 }
 
+static void layered(){
+ panels();
+ file.quick(92);assert(!file.exists());
+ const byte kinds[]={GLUE,MORTAR,MONOLITH};
+ for(byte kind:kinds)for(int slot=0;slot<3;slot++){
+  // The layer can precede, separate or follow the point fasteners.
+  source.joints[slot]={1,0,120,kind,2,50,50};
+  source.joints[(slot+1)%3]={0,1,25,BOLT,2,50,50};
+  source.joints[(slot+2)%3]={0,1,40,SCREW,2,75,25};
+  assert(file.encode(source,opt)&&file.data.version==18&&file.write()&&file.read());
+  assert(!remove("SimBox-Map-92.sbx"));
+  file.unpack(loaded,opt);
+  assert(loaded.jointCount==3&&!memcmp(source.joints,loaded.joints,3*sizeof(Connection)));
+  // An intervening point must not hide an existing layer, or vice versa.
+  source.jointCount=4;
+  source.joints[3]={0,1,15,GLUE,1,0,90};assert(!file.encode(source,opt));
+  source.joints[3]={1,0,25,RIVET,3,50,50};assert(!file.encode(source,opt));
+  source.joints[3]={0,1,90};assert(!file.encode(source,opt));
+  source.jointCount=3;
+ }
+}
+
 static void malformed(){
  panels();
  auto reject=[](Connection c){
@@ -80,11 +102,19 @@ static void malformed(){
  };
  reject({0,1,1,HINGE,2,50,20}); // Same site.
  reject({1,0,1,SCREW,3,50,20}); // Reversed, different kind and axis.
- reject({1,0,1}); // Full-face and point cannot share a pair.
+ reject({1,0,1}); // A legacy weld excludes any other connector.
+ reject({1,2,1,NAIL,1,70,50}); // The legacy weld comes last.
+ source.joints[0]={1,0,10,GLUE,2,50,50};
  reject({0,1,1,MORTAR,1,25,75});
  reject({0,1,1,GLUE,1,25,75});
  reject({0,1,1,MONOLITH,1,25,75});
- reject({1,2,1,NAIL,1,70,50}); // The legacy weld comes last.
+ reject({0,1,1});
+ reject({1,2,10,GLUE,2,50,50});
+ panels();
+ source.joints[0]={0,1,10};
+ source.joints[1]={1,0,10,GLUE,2,50,50};assert(!file.encode(source,opt));
+ source.joints[1]={1,0,10,BOLT,2,50,50};assert(!file.encode(source,opt));
+ panels();
  reject({0,1,1,WELD,2,0,0});
  reject({0,1,1,FASTENER_COUNT,2,20,20});
  reject({0,1,1,HINGE,0,50,80});reject({0,1,1,HINGE,4,50,80});
@@ -116,8 +146,8 @@ static void cubes(){
 
 static void resume(){
  panels();opt.duration=1;opt.flex=1;opt.gravity=0;
- // The editor stores one glue layer. Baking divides it across beam
- // sections. Keep both that layer and the independent hinge pair.
+ // Baking splits the glue layer across beam sections, but the centre
+ // bolt stays a single connection. Restore both and the hinge pair.
  for(int i=0;i<2;i++){
   Paint p=palette[2].paint;
   p.form=CUBOID;p.span={2.4f,.3f,.3f};p.member.kind=BEAM;p.member.align(1);
@@ -125,19 +155,20 @@ static void resume(){
   source.add(-6,float(i),2);source.set(3+i,p);
  }
  source.joints[source.jointCount++]={3,4,500,GLUE,2,50,50};
+ source.joints[source.jointCount++]={3,4,50,BOLT,2,50,50};
  Recovery save={};save.inspect(true);save.discard();
  assert(sim.begin(source,opt)&&sim.step());
  int expanded=sim.mesh.firstJoint;
- assert(sim.mesh.originalJoints==4&&expanded>4);
+ assert(sim.mesh.originalJoints==5&&expanded>5);
  assert(save.save(sim,file,source,opt)&&file.data.version==18);
  sim.stop();
  Recovery boot={};assert(boot.inspect(true)&&boot.restore(sim,file,loaded,opt));
- assert(loaded.jointCount==4&&sim.mesh.firstJoint==expanded&&sim.mesh.originalJoints==4);
- assert(!memcmp(loaded.joints,source.joints,4*sizeof(Connection)));
+ assert(loaded.jointCount==5&&sim.mesh.firstJoint==expanded&&sim.mesh.originalJoints==5);
+ assert(!memcmp(loaded.joints,source.joints,5*sizeof(Connection)));
  assert(sim.step());sim.stop();boot.discard();
 }
 
 int main(){
- sim.detect();compatibility();roundTrip();malformed();cubes();resume();
- puts("SBX18 fasteners, legacy 12-byte links, multi-site validation and expanded glue restart PASS");
+ sim.detect();compatibility();roundTrip();layered();malformed();cubes();resume();
+ puts("SBX18 fasteners, legacy 12-byte links, layer and point validation, mixed restart PASS");
 }

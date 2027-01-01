@@ -97,7 +97,26 @@ static void edit(){
  c=s.joints[0];assert(c.axis==1&&c.u==80&&c.v==75);
  s.shift[0].y+=.6f;pruneJoints(s);assert(!s.jointCount);
 }
+static void mixedEdit(){
+ s.make(3);m.defaults();m.reset(s);m.tool=SELECT;
+ m.put(s,{0,0,0},palette[0].paint);m.put(s,{1,0,0},palette[2].paint);
+ m.selectAll(s);
+ Connection bolt={0,1,25,BOLT,2,50,50},glue={0,1,4,GLUE,2,50,50};
+ assert(!m.editFastener(s,bolt,-1)&&!m.editFastener(s,glue,-1));
+ assert(!m.editFastener(s,{0,1,15,WELD_SEAM,2,15,85},-1));
+ int cursor=m.history.cursor;
+ assert(m.editFastener(s,{1,0,8,NAIL,2,50,50},-1)); // duplicate point
+ assert(m.editFastener(s,{1,0,7,MORTAR,2,0,0},0));  // second layer
+ assert(m.editFastener(s,{0,1,8},1));               // exclusive joint
+ assert(s.jointCount==3&&m.history.cursor==cursor);
+ assert(!m.editFastener(s,{0,1,50,MONOLITH,2,50,50},1));
+ assert(s.joints[0].limit==25&&s.joints[1].kind==MONOLITH&&s.joints[2].limit==15);
+ assert(m.copy(s)&&m.copiedJoints==3);
+ m.tool=STAMP;m.turns=1;m.preview(s,{5,0,5},{5,0,5});assert(m.apply(s));
+ assert(s.jointCount==6&&s.joints[3].kind==BOLT&&s.joints[4].kind==MONOLITH&&
+        s.joints[5].kind==WELD_SEAM&&s.joints[5].u==85&&s.joints[5].v==85);
+}
 int main(){
- cubes();clipped();subdivision();edit();
+ cubes();clipped();subdivision();edit();mixedEdit();
  puts("Fasteners: lattice, clipped and hollow patches, edge anchors, distributed seams and edits PASS");
 }

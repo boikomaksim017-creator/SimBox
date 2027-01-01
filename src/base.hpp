@@ -467,6 +467,7 @@ inline const char* fastenerName(int kind){
  return names[clamp(kind,0,int(FASTENER_COUNT)-1)];
 }
 inline bool surfaceJoint(int k){return k==MORTAR||k==GLUE||k==MONOLITH;}
+inline bool pointJoint(int k){return k!=WELD&&!surfaceJoint(k);}
 inline bool removableJoint(int k){
  return k==SCREW||k==BOLT||k==HINGE||k==BALL_JOINT||k==TENON||k==FLANGE||k==SPLICE_PLATE;
 }

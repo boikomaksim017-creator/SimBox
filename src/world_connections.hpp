@@ -15,6 +15,7 @@ struct Connections {
   V offset,arm; // original A to B and A to contact centroid
   float bearing;
   V normal;float area; // A-local normal, solver area before relative rotation
+  int layer; // parallel bonded patch for a point, hash chain for a patch
  };
  // Arms are stored in world space at bake time. Rotate them only by
  // the change in attitude, so differently oriented parts start unstressed.
@@ -22,6 +23,24 @@ struct Connections {
  Q delta(const Pose* p,int i)const{return spin(p[i].q,inverseRest[i]);}
  Seam seam[MAX_CONNECTIONS];
  Degrees impulse[MAX_CONNECTIONS];
+
+ // Pair by the actual bodies after subdivision, regardless of entry order
+ // or which object was selected first. Build the index only once per bake.
+ void pairLayers(const Scene& s){
+  constexpr int slots=4096;
+  int heads[slots];memset(heads,255,sizeof(heads));
+  auto key=[](Connection c){return minv(c.a,c.b)*MAX_N+maxv(c.a,c.b);};
+  for(int k=0;k<firstCut;k++)if(surfaceJoint(s.joints[k].kind)){
+   auto& head=heads[hash32(key(s.joints[k]))%slots];
+   seam[k].layer=head;head=k;
+  }
+  for(int k=0;k<firstCut;k++){
+   auto c=s.joints[k];if(!c.kind||surfaceJoint(c.kind))continue;
+   int pair=key(c);
+   for(int j=heads[hash32(pair)%slots];j>=0;j=seam[j].layer)
+    if(key(s.joints[j])==pair){seam[k].layer=j;break;}
+  }
+ }
 
  bool prepare(const Scene& s,const Pose* pose,const LoadPath& loads,const FrameRest& rest,
               const MemberMesh* mesh=nullptr,float unit=1){
@@ -44,7 +63,7 @@ struct Connections {
     // Equal pieces meet midway between their actual (profile) centroids.
     point=(pose[i].p+pose[j].p)*.5f;
    }
-   auto& f=seam[k];f={pose[j].p-pose[i].p,point-pose[i].p,0,rotate(inverseRest[i],site.normal),site.area};
+   auto& f=seam[k];f={pose[j].p-pose[i].p,point-pose[i].p,0,rotate(inverseRest[i],site.normal),site.area,-1};
    // The resting solver cancels gravity for equilibrated stacks. Retain
    // the actual share on this bearing face, not the entire floor weight.
    if(rest.active(i)&&rest.active(j)){
@@ -55,6 +74,7 @@ struct Connections {
    }
    brokenAt[k]=-1;damage[k]=0;plastic[k]={};peak[k]=demand[k]=f.bearing;
   }
+  if(typed)pairLayers(s);
   return true;
  }
 

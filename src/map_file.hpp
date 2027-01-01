@@ -256,24 +256,24 @@ struct MapFile {
   SolidSweep sweep;
   static constexpr u32 slots=1u<<18;
   static_assert(slots>=2*MAX_CONNECTIONS);
-  // Store index + 1 in the two tables. Welds and distributed joints
-  // reserve the whole pair. Point fasteners reserve only their site.
+  // Store index + 1. Keep the layer as the pair representative once
+  // present. Its nominal U,V never reserve a point fastener's site.
   u32 pairs[slots],sites[slots];
   static u32 pairKey(Connection c){return minv(c.a,c.b)*MAX_N+maxv(c.a,c.b);}
-  static bool wholeFace(Connection c){return c.kind==WELD||surfaceJoint(c.kind);}
   bool claim(int k){
    auto c=s.joints[k];
    u32 key=pairKey(c),pos=hash32(key)&(slots-1);
    while(pairs[pos]){
     auto other=s.joints[pairs[pos]-1];
     if(pairKey(other)==key){
-     if(wholeFace(c)||wholeFace(other))return false;
+     if(c.kind==WELD||other.kind==WELD)return false;
+     if(surfaceJoint(c.kind)&&surfaceJoint(other.kind))return false;
      break;
     }
     pos=(pos+1)&(slots-1);
    }
-   pairs[pos]=k+1;
-   if(wholeFace(c))return true;
+   if(!pairs[pos]||surfaceJoint(c.kind))pairs[pos]=k+1;
+   if(c.kind==WELD||surfaceJoint(c.kind))return true;
    pos=hash32(key^hash32(101u*c.u+c.v))&(slots-1);
    while(sites[pos]){
     auto other=s.joints[sites[pos]-1];

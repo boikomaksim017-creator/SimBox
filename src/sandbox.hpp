@@ -510,10 +510,22 @@ inline void Application::studioUI(){
     formatText(s,"U по %s      V по %s",axis(site.u),axis(site.v));
     label(x+15,y+79,s,14,white);
     label(x+15,y+103,"Оси первой детали",13,muted);
-   }else label(x+15,y+82,"Один стык на пару",14,muted);
+   }else label(x+15,y+82,f.kind==WELD?"Жёсткий стык":"По площади контакта",14,muted);
    rect(x+15,y+119,w-30,1,border);
-   label(x+15,y+140,f.kind==HINGE?"Совместите оси петель":f.point()?"Оранжевый маркер":"Прочность в кН",13,white);
-   label(x+15,y+164,f.kind==HINGE?"для поворота двери":f.point()?"показывает точку":"для всего соединения",13,muted);
+   int layer=-1,points=0;
+   for(int k=0;k<scene.jointCount;k++){
+    auto c=scene.joints[k];
+    if(!m.linksPair(c,f.a,f.b))continue;
+    if(pointJoint(c.kind))points++;
+    else layer=k;
+   }
+   if(layer>=0){
+    auto c=scene.joints[layer];
+    formatText(s,"%s    %.5g кН",fastenerName(c.kind),double(c.limit));
+    label(x+15,y+140,s,minv(14.f,14.f*188/maxv(1.f,width(s,14))),0x65efce);
+   }else label(x+15,y+140,f.kind==HINGE?"Совместите оси петель":"Без сплошного слоя",13,muted);
+   formatText(s,"Точечных креплений    %d",points);
+   label(x+15,y+164,s,13,white);
   }else{
    label(x+15,y+59,"Для крепежа нужен",14,muted);
    label(x+15,y+85,"контакт граней.",14,muted);
@@ -847,7 +859,9 @@ inline void Application::studioUI(){
   m.groupTool==COAT?"ЛКМ   Покрасить     Enter   Покрасить всё     9   К выделению":"ЛКМ   Залить соседей     Enter   Залить всё     9   К выделению";
  if(meter.loads)tip="ЛКМ   Закрепить показания      ПКМ   Обзор      U   К строительству";
  else if(meter.ruler)tip="ЛКМ    Измерить      ПКМ    Обзор      L    Закрыть линейку";
- else if(fastener.open)tip="ПКМ    Обзор      Z    Отмена      Y    Повтор      Esc    К выделению";
+ else if(fastener.open)tip=fastener.index>=0&&scene.joints[fastener.index].kind!=WELD?
+  "«+ Ещё»    Добавить крепление      Z    Отмена      Esc    К выделению":
+  "ПКМ    Обзор      Z    Отмена      Y    Повтор      Esc    К выделению";
  else if(m.dock.mode){
   if(m.dock.error)tip=m.dock.error;
   else if(m.dock.mode==m.SPAN_DOCK)tip=m.dock.source.valid()?"ЛКМ   Вторая опора      Esc   Отмена":"ЛКМ   Первая опора      Esc   Отмена";

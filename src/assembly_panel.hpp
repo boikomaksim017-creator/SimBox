@@ -1,13 +1,52 @@
 #pragma once
+// A new draft never replaces the selected fastener. Prefer mirrored
+// positions, then other free sites. Keep hinges on the same axis.
+inline bool Application::FastenerEdit::another(const Scene& scene){
+ read(scene,index);
+ if(kind==WELD)return false;
+ bool occupied[101][101]={};
+ for(int k=0;k<scene.jointCount;k++){
+  auto c=scene.joints[k];
+  if(MapEditor::linksPair(c,a,b)&&pointJoint(c.kind))occupied[c.u][c.v]=true;
+ }
+ auto take=[&](int x,int y){
+  if(occupied[x][y])return false;
+  if(surfaceJoint(kind))kind=BOLT;
+  u=x;v=y;index=-1;return true;
+ };
+ if(kind==HINGE){
+  JointSite site;
+  if(!jointSite(scene,draft(),site))return false;
+  V pin=rotate(scene.rotation(a),directionOf(axis));
+  bool horizontal=ab(dot(site.u,pin))>.99f;
+  bool vertical=ab(dot(site.v,pin))>.99f;
+  if(horizontal||vertical){
+   auto along=[&](int t){return horizontal?take(t,v):take(u,t);};
+   int t=horizontal?u:v;
+   if(along(t==50?80:100-t)||along(50))return true;
+   for(int i=10;i<100;i+=10)if(along(i))return true;
+   for(int i=0;i<=100;i++)if(along(i))return true;
+   return false;
+  }
+ }
+ if(point()&&(take(u,v==50?80:100-v)||take(100-u,v)||take(100-u,100-v)))return true;
+ const int positions[]={20,80,50};
+ for(int x:positions)for(int y:positions)if(take(x,y))return true;
+ for(int x=0;x<=100;x++)for(int y=0;y<=100;y++)if(take(x,y))return true;
+ return false;
+}
+
 inline void Application::fastenerPanel(int links){
  auto& f=fastener;
  const float x=W-304,y=75;
  char text[164];
  // Walk only the connectors carried by these two parts, preserving
  // endpoint order because percentages and the hinge axis are local to A.
+ bool installed[FASTENER_COUNT]={};
  int first=-1,last=-1,previous=-1,next=-1,position=0;
  for(int k=0;k<scene.jointCount;k++){
   if(!map.linksPair(scene.joints[k],f.a,f.b))continue;
+  installed[scene.joints[k].kind]=true;
   if(first<0)first=k;
   last=k;
   if(k<f.index)previous=k;
@@ -30,25 +69,18 @@ inline void Application::fastenerPanel(int links){
  if(btn(x+140,y+69,34,29,">",0,15)&&links)f.read(scene,next<0?first:next);
  if(f.index<0)formatText(text,"Новое");else formatText(text,"%d из %d",position,links);
  label(x+93,y+83,text,minv(14.f,14.f*89/maxv(1.f,width(text,14))),white,1);
- if(btn(x+180,y+69,96,29,"+ Ещё",0,13)){
+ bool canAdd=f.index>=0&&scene.joints[f.index].kind!=WELD;
+ if(btn(x+180,y+69,96,29,"+ Ещё",canAdd?1:0,14)){
   if(!links||f.index<0)notify("Сначала установите крепление");
-  else if(!scene.joints[f.index].kind||surfaceJoint(scene.joints[f.index].kind))
-   notify("Сплошной стык занимает всю пару. Сначала измените тип");
-  else{
-   f.read(scene,f.index);f.index=-1;
-   // For a second hinge mirror the height, keeping the axis collinear.
-   JointSite site;
-   if(f.kind==HINGE&&jointSite(scene,f.draft(),site)&&
-      ab(dot(site.u,rotate(scene.rotation(f.a),directionOf(f.axis))))>.99f)
-    f.u=f.u==50?80:100-f.u;
-   else f.v=f.v==50?80:100-f.v;
-   notice=nullptr;
-  }
+  else if(!canAdd)notify("Смените тип стыка и нажмите «Изменить»");
+  else if(!f.another(scene))notify("Нет свободной точки. Выберите другое крепление");
+  else notice=nullptr;
  }
  for(int i=0;i<FASTENER_COUNT;i++){
   if(btn(x+12+134*(i%2),y+107+28*(i/2),130,25,fastenerName(i),i==f.kind,13)){
    f.kind=i;notice=nullptr;
   }
+  if(installed[i])circle(x+23+134*(i%2),y+119+28*(i/2),3,0x65efce);
  }
  rect(x+12,y+337,264,1,border);
  JointSite site;
@@ -79,7 +111,7 @@ inline void Application::fastenerPanel(int links){
   }
   for(int k=0;k<scene.jointCount;k++){
    auto c=scene.joints[k];
-   if(k!=f.index&&map.linksPair(c,f.a,f.b)&&c.kind&&!surfaceJoint(c.kind))
+   if(k!=f.index&&map.linksPair(c,f.a,f.b)&&pointJoint(c.kind))
     circle(a+side*c.u*.01f,b+side*(100-c.v)*.01f,3.5f,0x65efce);
   }
   circle(a+side*f.u*.01f,b+side*(100-f.v)*.01f,5,orange);
@@ -94,8 +126,13 @@ inline void Application::fastenerPanel(int links){
   float unit=scene.dims.unit();
   formatText(text,"Общая площадь     %.5g м²",site.area*unit*unit);
   label(x+14,y+399,text,14,0x86e5e8);
-  label(x+14,y+435,"Укажите предельную нагрузку",14,muted);
-  label(x+14,y+458,"для всего соединения.",14,muted);
+  if(f.kind==WELD){
+   label(x+14,y+435,"Стык занимает всю пару.",14,muted);
+   label(x+14,y+458,"Для болтов смените тип.",14,muted);
+  }else{
+   label(x+14,y+435,"Один слой на пару деталей.",14,muted);
+   label(x+14,y+458,"Можно добавить точки крепежа.",14,muted);
+  }
  }
  number(x+14,y+507,260,"Прочность, кН",f.limit,.01f,1.e8f,1,"%.5g");
  bool apply=btn(x+12,y+547,f.index<0?264:158,34,
@@ -110,6 +147,15 @@ inline void Application::fastenerPanel(int links){
  notify(remove?"Крепление снято":"Крепление сохранено");
 }
 
+// A layer can share its centroid with a bolt. Draw it around the point
+// and put its caption on the opposite side to keep both states visible.
+static void layerMark(Point p,u32 color){
+ for(int i=-1;i<=1;i+=2)for(int j=-1;j<=1;j+=2){
+  float x=p.x+i*12,y=p.y+j*12;
+  line(x,y,x-5*i,y,4,0x111921);line(x,y,x,y-5*j,4,0x111921);
+  line(x,y,x-5*i,y,2,color);line(x,y,x,y-5*j,2,color);
+ }
+}
 inline void Application::fastenerPreview(){
  auto& f=fastener;JointSite site;
  if(!jointSite(scene,f.draft(),site))return;
@@ -123,10 +169,11 @@ inline void Application::fastenerPreview(){
   auto a=cam.project(origin-d,W,Ht),b=cam.project(origin+d,W,Ht);
   line(a.x,a.y,b.x,b.y,5,0x111921);line(a.x,a.y,b.x,b.y,2.5f,orange);
  }
- circle(p.x,p.y,11,0x141d29);circle(p.x,p.y,8,orange);circle(p.x,p.y,4,0x141d29);
+ if(surfaceJoint(f.kind))layerMark(p,orange);
+ else{circle(p.x,p.y,11,0x141d29);circle(p.x,p.y,8,orange);circle(p.x,p.y,4,0x141d29);}
  char name[96];formatText(name,"%s    %.5g кН",fastenerName(f.kind),double(f.limit));
  float w=width(name,13)+19,c=clamp(p.x,249+w*.5f,W-316-w*.5f);
- float y=p.y<211?p.y+27:p.y-27;
+ float y=(p.y<211||(surfaceJoint(f.kind)&&p.y<Ht-161))?p.y+30:p.y-27;
  box(c-w*.5f,y-13,w,26,0xfa191e26);label(c,y,name,13,orange,1);
 }
 
@@ -233,7 +280,7 @@ inline void Application::selectionPanel(){
  formatText(s,"%d из %d",links,scene.jointCount);
  label(x+w-15,y+24,s,14,0x86e5e8,2);
  if(id>=0)formatText(s,"%s    %.6g кН",fastenerName(scene.joints[id].kind),double(scene.joints[id].limit));
- else if(links>0)formatText(s,"Выбрано стыков    %d",links);
+ else if(links>0)formatText(s,"Креплений    %d",links);
  else formatText(s,count==1?"Shift + ЛКМ по соседу":"Выберите две детали");
  label(x+15,y+54,s,minv(13.f,13.f*163/maxv(1.f,width(s,13))),muted);
  if(btn(x+185,y+40,91,28,"Крепёж",count==2,14)){
@@ -245,7 +292,7 @@ inline void Application::selectionPanel(){
   }
  }
  number(x+14,y+75,260,"Прочность, кН",m.limitKN,.01f,1.e8f,1,"%.5g");
- bool join=btn(x+12,y+118,146,37,count==2&&links?"Обновить":"Соединить",count>=2?2:0,14);
+ bool join=btn(x+12,y+118,146,37,count==2&&links?(links>1?"Обновить все":"Обновить"):"Соединить",count>=2?2:0,14);
  bool remove=btn(x+164,y+118,112,37,"Разъединить",0,13);
  if(join||remove){
   if(m.dock.mode)m.cancel();
@@ -253,7 +300,7 @@ inline void Application::selectionPanel(){
   if(result>0){
    mapChanged();
    static char answer[128];
-   formatText(answer,remove?"Удалено стыков    %d":"Соединено пар    %d     /     %.6g кН",result,double(m.limitKN));
+   formatText(answer,remove?"Удалено стыков    %d":"Креплений    %d     /     %.6g кН",result,double(m.limitKN));
    notify(answer);
   }else if(result<0)notify("Превышен лимит соединений");
   else if(count<2)notify("Выберите от двух деталей с помощью Shift или рамки");
@@ -314,11 +361,13 @@ inline void Application::connectionOverlay(bool replay){
    Point p=cam.project(poses[i].p+rotate(spin(poses[i].q,unturn(scene.rotation(i))),point-scene.center(i)),W,Ht);
    if(p.x<(replay?16:248)||p.x>W-315||p.y<(replay?125:164)||p.y>Ht-(replay?195:123))continue;
    marks++;
-   circle(p.x,p.y,8,0x111921);
-   if(failed){
+   bool layer=surfaceJoint(c.kind);
+   if(layer)layerMark(p,failed?bad:good);
+   else circle(p.x,p.y,8,0x111921);
+   if(failed&&!layer){
     line(p.x-3,p.y-3,p.x+3,p.y+3,2,bad);
     line(p.x+3,p.y-3,p.x-3,p.y+3,2,bad);
-   }else{
+   }else if(!layer){
     circle(p.x,p.y,5,good);circle(p.x,p.y,2,0x172b33);
    }
    bool showLabel=replay?(!j&&(c.kind||(scene.form[c.a]&&scene.form[c.b]))):
@@ -328,12 +377,13 @@ inline void Application::connectionOverlay(bool replay){
     if(internal)formatText(labelKN,"Излом  №%d    /    %.3f с",sim.mesh.source[c.a]+1,when);
     else if(failed)formatText(labelKN,"%s    %.4g кН  /  предел %.4g",fastenerName(c.kind),double(sim.connections.demand[k]),double(c.limit));
     float size=width(labelKN,13)+18;
+    float captionY=layer&&p.y<Ht-(replay?234:162)?p.y+30:p.y-26;
     bool free=true;
-    for(int q=0;q<labels;q++)if(ab(shown[q].x-p.x)<(size+shown[q].w)*.5f+4&&ab(shown[q].y-p.y)<29)free=false;
+    for(int q=0;q<labels;q++)if(ab(shown[q].x-p.x)<(size+shown[q].w)*.5f+4&&ab(shown[q].y-captionY)<29)free=false;
     if(!free||labels==8)continue;
-    shown[labels++]={p.x,p.y,size};
-    box(p.x-size*.5f,p.y-37,size,25,0xf315202b);
-    label(p.x,p.y-25,labelKN,13,failed?bad:good,1);
+    shown[labels++]={p.x,captionY,size};
+    box(p.x-size*.5f,captionY-12,size,25,0xf315202b);
+    label(p.x,captionY,labelKN,13,failed?bad:good,1);
    }
   }
  }

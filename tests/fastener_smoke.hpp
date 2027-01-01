@@ -45,6 +45,33 @@ static int fastenerSmoke(){
  m.limitKN=42;click(1200,600);
  if(s.jointCount!=2||s.joints[0].limit!=42||s.joints[1].limit!=42||
     s.joints[1].kind!=HINGE||s.joints[1].v!=79)return 660;
+ // Start with just a layer. Adding a point must preserve the layer,
+ // suggest unused sites and allow a different strength for each bolt.
+ click(1360,600);frame();if(s.jointCount)return 661;
+ click(1360,518);frame();click(1200,222);
+ click(1340,594);key('4');key(13);click(1200,637);frame();
+ if(s.jointCount!=1||s.joints[0].kind!=GLUE||s.joints[0].limit!=4)return 662;
+ click(1360,159);frame();
+ if(app.fastener.index!=-1||app.fastener.kind!=BOLT)return 663;
+ click(1340,594);key('2');key('5');key(13);click(1200,637);frame();
+ click(1360,159);click(1200,637);frame();
+ if(s.jointCount!=3||s.joints[0].kind!=GLUE||s.joints[0].limit!=4||
+    s.joints[1].kind!=BOLT||s.joints[2].kind!=BOLT||
+    s.joints[1].limit!=25||s.joints[2].limit!=25||s.joints[1].v==s.joints[2].v)return 664;
+ app.clock+=10;app.mouseX=40;app.mouseY=27;frame();shot("hybrid-fasteners");
+ click(1360,159);click(1200,637);frame();
+ if(s.jointCount!=4||s.joints[3].kind!=BOLT)return 665;
+ undo=m.history.cursor;
+ click(1340,194);click(1200,637);frame(); // second layer
+ if(s.jointCount!=4||s.joints[3].kind!=BOLT||m.history.cursor!=undo)return 666;
+ click(1200,194);click(1200,637);frame(); // legacy weld
+ if(s.jointCount!=4||s.joints[3].kind!=BOLT||m.history.cursor!=undo)return 667;
+ click(1290,159);click(1360,637);frame(); // wrap to the layer and remove it
+ if(s.jointCount!=3||s.joints[0].kind!=BOLT)return 668;
+ key('Z');frame();if(s.jointCount!=4||s.joints[0].kind!=GLUE)return 669;
+ key('Y');frame();if(s.jointCount!=3||s.joints[0].kind!=BOLT)return 670;
+ key(27);
+ puts("Hybrid: create glue, add three bolts, reject conflicting layers, undo and redo layer removal PASS");
  puts("Fasteners: pick two parts, place coaxial hinges, reject duplicates, edit, remove, undo and bulk load PASS");
  return 0;
 }

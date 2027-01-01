@@ -340,7 +340,7 @@ struct Application {
   bool open;
   int a,b,index,kind,axis,u,v;
   float limit;
-  bool point()const{return kind!=WELD&&!surfaceJoint(kind);}
+  bool point()const{return pointJoint(kind);}
   Connection draft()const{
    Connection c={a,b,limit,byte(kind)};
    if(kind!=WELD){
@@ -353,6 +353,7 @@ struct Application {
    a=c.a;b=c.b;index=k;limit=c.limit;kind=c.kind;
    u=point()?c.u:50;v=point()?c.v:50;axis=c.axis?c.axis:2;
   }
+  bool another(const Scene& scene);
  } fastener;
  void fastenerPanel(int links);
  void fastenerPreview();
@@ -558,7 +559,7 @@ struct Application {
    if(btn(W-335,11,139,35,"Экспорт    V",2,14))showVideo();
    if(btn(W-186,11,166,35,"В редактор    Esc"))edit();
   }
-  else{label(W-108,29,"v0.19.0",13,muted,2);if(btn(W-94,12,74,34,"Tab",0,14))hidden=true;}
+  else{label(W-108,29,"v0.19.1",13,muted,2);if(btn(W-94,12,74,34,"Tab",0,14))hidden=true;}
  }
  void sidebar(){
   float x=17,y=76,w=213;
