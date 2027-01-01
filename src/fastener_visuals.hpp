@@ -207,7 +207,7 @@ struct FastenerVisuals {
  }
  void draw(const Scene& s,const Pose* poses,MapEditor* edit,const Connections* links,double time){
   tubes=boxes=visible=0;
-  int count=links?links->firstCut:s.jointCount;
+  int count=links?minv(links->firstCut,s.jointCount):s.jointCount;
   float scale=clamp(1.f/s.dims.unit(),.18f,2.f);
   for(int k=0;k<count;k++){
    auto c=s.joints[k];

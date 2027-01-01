@@ -1169,6 +1169,11 @@ struct Application {
   if(tool==1){e.p=cam.p+dir*entry;e.ball={};e.material=0;e.mass=0;e.speed=0;e.diameter=0;}
   eventIndex=scene.count;scene.events[scene.count++]=e;tab=2;modified=true;
  }
+ // Keep the broken/intact state in the background of modal dialogs.
+ void pausedView(int w,int h){
+  renderer.draw(cam,poses,scene,-1,w,h,nullptr,nullptr,nullptr,t,false,nullptr,nullptr,nullptr,
+                0,-1,nullptr,nullptr,mode==PLAYBACK?&sim.connections:nullptr);
+ }
  void frame(int winW,int winH,double dt){
   widthPx=winW;heightPx=winH;clock+=dt;
   S=minv(winW/1220.f,winH/760.f);S=minv(S,maxv(1.f,winH/900.f));
@@ -1177,7 +1182,7 @@ struct Application {
   auto& p=input.press;auto& k=input.key;
   renderer.air=options.air;
   if(closing){
-   audio.pause();closePanel();renderer.draw(cam,poses,scene,-1,winW,winH);
+   audio.pause();closePanel();pausedView(winW,winH);
    renderer.overlay();input.reset();return;
   }
   if(mode==PLAYBACK&&issue==NO_ISSUE){
@@ -1185,7 +1190,7 @@ struct Application {
    if(exporting!=CLOSED){videoPanel(winW,winH);return;}
   }
   if(offer||issue!=NO_ISSUE){
-   audio.pause();if(offer)recoverPanel();else issuePanel();renderer.draw(cam,poses,scene,-1,winW,winH);
+   audio.pause();if(offer)recoverPanel();else issuePanel();pausedView(winW,winH);
    renderer.overlay();input.reset();return;
   }
   if(fault&&hover(W*.5f+width(fault,14)*.5f-1.5f,building&&mode==EDIT?175.f:75.f,30,30)&&input.click){
@@ -1282,7 +1287,7 @@ struct Application {
   }
   if(mode==BAKE){overlay();input.click=false;}
   if(mode==PLAYBACK&&!readFrame()){
-   audio.pause();renderer.draw(cam,poses,scene,-1,winW,winH);
+   audio.pause();pausedView(winW,winH);
    renderer.overlay();input.reset();return;
   }
   if(mode==PLAYBACK&&playing&&replaySound())

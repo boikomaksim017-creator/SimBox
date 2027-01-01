@@ -619,7 +619,7 @@ inline void Application::connectionOverlay(bool replay){
    if(showLabel&&labels<8&&(!replay||meter.info)){
     char labelKN[128];formatText(labelKN,"%s    %.5g кН",fastenerName(c.kind),double(c.limit));
     if(internal)formatText(labelKN,"Излом  №%d    /    %.3f с",sim.mesh.source[c.a]+1,when);
-    else if(failed)formatText(labelKN,"%s    %.4g кН  /  предел %.4g",fastenerName(c.kind),double(sim.connections.demand[k]),double(c.limit));
+    else if(failed)formatText(labelKN,"%s    %.3f с    %.4g / %.4g кН",fastenerName(c.kind),when,double(sim.connections.demand[k]),double(c.limit));
     float size=width(labelKN,13)+18;
     float captionY=layer&&p.y<Ht-(replay?234:162)?p.y+30:p.y-26;
     bool free=true;
