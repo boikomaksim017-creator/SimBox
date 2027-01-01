@@ -334,6 +334,7 @@ static void sectionGlyph(float x,float y,int k,u32 c){
 }
 
 inline void Application::studioUI(){
+ showingExtension=false;
  MapEditor& m=map;auto& key=input.press;bool ctrl=input.key[17];
  char s[192];
  rect(0,0,W,59,0x11171e);rect(0,58,W,1,border);
@@ -859,6 +860,14 @@ inline void Application::studioUI(){
   m.groupTool==COAT?"ЛКМ   Покрасить     Enter   Покрасить всё     9   К выделению":"ЛКМ   Залить соседей     Enter   Залить всё     9   К выделению";
  if(meter.loads)tip="ЛКМ   Закрепить показания      ПКМ   Обзор      U   К строительству";
  else if(meter.ruler)tip="ЛКМ    Измерить      ПКМ    Обзор      L    Закрыть линейку";
+ else if(showingExtension){
+  if(extension.error)tip=extension.error;
+  else{
+   formatText(s,"Удлинить № %d до № %d     /     +%.4g мм     /     Дальний край останется на месте",
+              extension.first+1,extension.second+1,double(extension.gap*scene.dims.unit()*1000));
+   tip=s;
+  }
+ }
  else if(fastener.open)tip=fastener.index>=0&&scene.joints[fastener.index].kind!=WELD?
   "«+ Ещё»    Добавить крепление      Z    Отмена      Esc    К выделению":
   "ПКМ    Обзор      Z    Отмена      Y    Повтор      Esc    К выделению";
@@ -979,7 +988,8 @@ inline void Application::studioFrame(int w,int h,double dt){
   box(x,y,278,34,panel);label(x+13,y+17,msg,14);
  }
  if(!hidden&&!meter.loads&&!meter.ruler&&building&&!map.transform.active&&!map.dock.mode)connectionOverlay(false);
- if(fastener.open){
+ if(showingExtension&&!hidden&&!meter.loads&&!meter.ruler&&!extension.error)drawExtension();
+ else if(fastener.open){
   if(!hidden&&!meter.loads&&!meter.ruler)fastenerPreview();
  }else if(map.dock.mode)drawDock();else drawHandles();
  if(map.dragging&&map.tool==SELECT&&map.screenMode)drawSelection();

@@ -36,6 +36,69 @@ inline bool Application::FastenerEdit::another(const Scene& scene){
  return false;
 }
 
+inline void Application::extendButton(float x,float y,float w,float h){
+ bool apply=btn(x,y,w,h,"Удлинить до грани",1,13);
+ if(!hover(x,y,w,h))return;
+ showingExtension=true;
+ if(!apply){extension=map.extendPreview(scene);return;}
+ if(const char* issue=map.extendToFace(scene,&extension)){notify(issue);return;}
+ showingExtension=false;
+ mapChanged();
+ static char message[144];
+ formatText(message,"Деталь № %d удлинена на %.4g мм. Можно установить крепёж",
+            extension.first+1,double(extension.gap*scene.dims.unit()*1000));
+ notify(message);
+}
+
+inline void Application::drawExtension(){
+ auto& e=extension;
+ constexpr u32 fixed=0x65efda;
+ V n=e.from.normal;
+ Point a=cam.project(e.contact,W,Ht),b=cam.project(e.contact+n*e.gap,W,Ht);
+ // Use the projected normal even if both contact points round to one pixel.
+ V ray=e.contact-cam.p;
+ V tangent=n*dot(ray,cam.d)-ray*dot(n,cam.d);
+ float dx=dot(tangent,cam.r),dy=-dot(tangent,cam.u);
+ float length=float(sqrt(dx*dx+dy*dy));
+ if(length>.0001f){dx/=length;dy/=length;}else dx=dy=0;
+ float spread=maxv(0.f,2.f-((b.x-a.x)*dx+(b.y-a.y)*dy)*.5f);
+ auto face=[&](MapEditor::PickFace f,u32 color,float shift){
+  Point v[4];
+  for(int j=0;j<4;j++){
+   v[j]=cam.project(f.center+f.u*(j==1||j==2?1.f:-1.f)+f.v*(j<2?-1.f:1.f),W,Ht);
+   v[j].x+=shift*dx;v[j].y+=shift*dy;
+   if(v[j].x<248||v[j].x>W-314||v[j].y<166||v[j].y>Ht-120)return;
+  }
+  tri(v[0],v[1],v[2],0x38000000|color);tri(v[0],v[2],v[3],0x38000000|color);
+  for(int j=0;j<4;j++){
+   Point p=v[j],q=v[(j+1)%4];
+   line(p.x,p.y,q.x,q.y,4,0x95111c27);line(p.x,p.y,q.x,q.y,2,color);
+  }
+ };
+ face(e.from,orange,-spread);face(e.to,fixed,spread);
+ if(length<=.0001f||a.x<0||b.x<0)return;
+ float x=(a.x+b.x)*.5f,y=(a.y+b.y)*.5f;
+ if(x<350||x>W-416||y<246||y>Ht-204)return;
+ auto at=[&](float t,float side=0.f){return Point{x+dx*t-dy*side,y+dy*t+dx*side};};
+ Point p=at(-38),q=at(36);
+ line(p.x,p.y,q.x,q.y,9,0x131a22);line(p.x,p.y,q.x,q.y,4,orange);
+ tri(at(43),at(22,12),at(22,-12),0x131a22);
+ tri(at(38),at(25,7),at(25,-7),orange);
+ auto tag=[&](Point t,int id,u32 color){
+  char text[24];formatText(text,"№ %d",id+1);
+  float w=width(text,14)+16;
+  box(t.x-w*.5f,t.y-13,w,26,0x131a22);label(t.x,t.y,text,14,color,1);
+ };
+ tag(at(-64),e.first,orange);tag(at(64),e.second,fixed);
+ char size[32];formatText(size,"+%.4g мм",double(e.gap*scene.dims.unit()*1000));
+ float w=width(size,15)+20;
+ Point t=ab(dx)>.7f?Point{x,y-39}:Point{x+w*.5f+24,y};
+ if(t.x+w*.5f<W-314){
+  box(t.x-w*.5f,t.y-14,w,28,0x131a22);
+  label(t.x,t.y,size,15,white,1);
+ }
+}
+
 inline void Application::fastenerPanel(int links){
  auto& f=fastener;
  const float x=W-304,y=75;
@@ -89,10 +152,11 @@ inline void Application::fastenerPanel(int links){
   label(x+14,y+360,"Нет контакта граней",15,0xff947f);
   label(x+14,y+391,"Укажите две детали с общей",14,muted);
   label(x+14,y+413,"площадкой на грани.",14,muted);
-  if(btn(x+12,y+438,264,37,"Вплотную",0,14)){
+  if(btn(x+12,y+438,94,37,"Вплотную",0,13)){
    if(map.closeGap(scene)){mapChanged();notify("Зазор закрыт");}
    else notify("Не удалось сблизить грани. Измените выделение");
   }
+  extendButton(x+112,y+438,164,37);
  }else if(f.point()){
   label(x+14,y+355,"Точка на грани",14);
   label(x+276,y+355,"ЛКМ на схеме",13,muted,2);
@@ -215,6 +279,9 @@ inline void Application::selectionPanel(){
    m.cancel();m.beginObject(scene,last);return;
   }
   if(btn(x+167,y+152,109,31,"Материал",0,13)){m.cancel();materialTab=true;}
+ }else if(count==2&&m.screenMode&&!m.dock.mode){
+  if(btn(x+12,y+152,94,31,"Материал",0,13)){m.cancel();materialTab=true;}
+  extendButton(x+112,y+152,164,31);
  }else if(btn(x+12,y+152,264,31,"Изменить материал",0,13)){m.cancel();materialTab=true;}
 
  y=280;
@@ -281,6 +348,10 @@ inline void Application::selectionPanel(){
  label(x+w-15,y+24,s,14,0x86e5e8,2);
  if(id>=0)formatText(s,"%s    %.6g кН",fastenerName(scene.joints[id].kind),double(scene.joints[id].limit));
  else if(links>0)formatText(s,"Креплений    %d",links);
+ else if(count==2){
+  JointSite site;
+  formatText(s,jointSite(scene,{first,last,1,GLUE,2,50,50},site)?"Есть контакт граней":"Нет контакта граней");
+ }
  else formatText(s,count==1?"Shift + ЛКМ по соседу":"Выберите две детали");
  label(x+15,y+54,s,minv(13.f,13.f*163/maxv(1.f,width(s,13))),muted);
  if(btn(x+185,y+40,91,28,"Крепёж",count==2,14)){

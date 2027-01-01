@@ -44,6 +44,7 @@ struct MapEditor {
 #include "placement.hpp"
 #include "span.hpp"
 #include "docking.hpp"
+#include "extend.hpp"
  int object,orientation,wide,tall,depth;
  V propShift;
  void chooseObject(int id){
