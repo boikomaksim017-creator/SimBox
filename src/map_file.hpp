@@ -47,7 +47,7 @@ struct MapFile {
  static bool valid(V v){return range(v.x,-1.e6f,1.e6f)&&range(v.y,-1.e6f,1.e6f)&&range(v.z,-1.e6f,1.e6f);}
  static bool valid(Paint p){
   Surface s=p.surface;
-  if(!valid(p.shift)||(p.form!=CUBOID&&p.shifted()))return false;
+  if(!valid(p.shift))return false;
   return (!p.part||(p.form==BLOCK&&p.part>0&&p.part<2048&&(p.part&15)>=1&&(p.part&15)<=SHELVES))&&s.kind>=0&&s.kind<materialCount&&p.form>=BLOCK&&p.form<=CUBOID&&p.validSpan()&&range(p.kg,.000001f,1.e9f)&&range(s.bond,0,10)
    &&range(s.hardness,.05f,10)&&range(s.friction,0,2)&&range(s.restitution,0,1);
  }
@@ -98,7 +98,7 @@ struct MapFile {
    int slot=b.paint.recipe;
    if(slot&&(!d.recipes.has(slot)||d.recipes.get(slot).surface.kind!=b.paint.surface.kind))return false;
    Paint p=ink(i);
-   if(!valid(p)||(p.form&&d.nodes)||(p.form==CUBOID&&d.version<11))return false;
+   if(!valid(p)||((p.form||p.shifted())&&d.nodes)||(p.form==CUBOID&&d.version<11))return false;
    if(p.form!=CUBOID&&(p.span.x!=0||p.span.y!=0||p.span.z!=0))return false;
    if(!visitCells(b.cell,footprint(p),[&](Cell c){
     auto& flag=used[address(c)];if(flag)return false;flag=1;return true;
@@ -170,12 +170,12 @@ struct MapFile {
   u32 pairs[slots];
   bool valid(){
    bool shifted=false;
-   for(int i=0;i<s.n;i++)if(s.paint(i).shifted()){
+   for(int i=0;i<s.n;i++)if(s.shifted(i)){
     if(!fitsMap(s,i))return false;
     shifted=true;
    }
    if(shifted&&!sweep.pairs(s,[&](int a,int b){
-    return (!s.paint(a).shifted()&&!s.paint(b).shifted())||!solidsOverlap(s,a,b);
+    return (!s.shifted(a)&&!s.shifted(b))||!solidsOverlap(s,a,b);
    }))return false;
    memset(pairs,0,sizeof(pairs));
    for(int k=0;k<s.jointCount;k++){

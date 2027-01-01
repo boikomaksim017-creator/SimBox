@@ -13,7 +13,9 @@ struct Masonry {
  Preload preload;
  Footprint bearing;
  static float cohesion(const Scene& scene,int i,int j){
-  if(scene.form[i]||scene.form[j])return 0;
+  // A shifted piece need not be near its reserved cell. Only original
+  // grid-aligned cubes participate in automatic masonry bonds.
+  if(scene.form[i]||scene.form[j]||scene.shifted(i)||scene.shifted(j))return 0;
   return minv(scene.surface[i].bond,scene.surface[j].bond);
  }
  static float capacity(const Scene& scene,int i,int j){

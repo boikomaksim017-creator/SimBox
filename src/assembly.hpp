@@ -24,7 +24,8 @@
  // actual ray intersection takes precedence over its outer dimensions.
  bool snapToFace(const Scene& s,int hit,int axis,int side,V cursor,Cell& target,Paint& ink){
   Paint base=s.paint(hit);
-  if((base.form!=CUBOID&&base.form!=BLOCK)||base.part||ink.form!=CUBOID)return false;
+  if((base.form!=CUBOID&&base.form!=BLOCK)||ink.form!=CUBOID)return false;
+  base.part=0; // placing on an object's physical collider creates no weld
   auto ref=envelope(s.home[hit],base);
   V half=ink.span*.5f,desired={};
   for(int j=1;j<=3;j++){
@@ -76,7 +77,7 @@
   pruneJoints(s);s.preset=3;dirty=true;return true;
  }
  // Repair a gap in an older map. Move the upper part for a vertical gap,
- // or the later placed part for a horizontal gap. Never move a grid cube.
+ // or the later placed part for a horizontal gap.
  bool closeGap(Scene& s){
   int i=-1,j=-1;
   for(int k=0;k<s.n;k++)if(selected(s,k)){
@@ -93,13 +94,16 @@
   }
   if(dot(delta,delta)==0)return false;
   int moving=j;
-  if(s.form[j]!=CUBOID||(delta.y>0&&s.form[i]==CUBOID)){moving=i;delta=delta*(-1);}
-  if(s.form[moving]!=CUBOID)return false;
+  if(delta.y>0||(!delta.y&&s.form[j]!=CUBOID&&s.form[i]==CUBOID)){moving=i;delta=delta*(-1);}
   int other=moving==i?j:i;
   Paint ink=s.paint(moving);ink.shift+=delta;
+  if(!fitsMap(s,s.home[moving],ink))return false;
+  Paint ref=s.paint(other),body=ink;
+  if(ref.form!=CUBOID&&ref.form!=BLOCK)return false;
+  ref.part=body.part=0;
+  if(body.form!=CUBOID){body.form=CUBOID;body.span=V{1,1,1}*blockSide;}
   V point;
-  if(!fitsMap(s,s.home[moving],ink)||
-     !faceCentroid(s.home[moving],ink,s.home[other],s.paint(other),point))return false;
+  if(!faceCentroid(s.home[moving],body,s.home[other],ref,point))return false;
   for(int k=0;k<s.n;k++)if(k!=moving&&solidsOverlap(s.home[moving],ink,s.home[k],s.paint(k)))return false;
   history.mark(s);s.shift[moving]=ink.shift;pruneJoints(s);s.preset=3;dirty=true;return true;
  }

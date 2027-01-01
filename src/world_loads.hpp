@@ -7,12 +7,13 @@ struct LoadPath {
  struct Reading {
   double own,incoming,sent,ground,mx,mz;
   int begin,end,supports;
-  bool eligible,connected,balanced;
+  bool eligible,connected,balanced,jointSupport;
  };
  struct Link {
   int below;
   float x,z,area;
   double force;
+  float jointY;
  };
  Reading item[MAX_N];
  static constexpr int limit=8*MAX_N;
@@ -22,7 +23,7 @@ struct LoadPath {
  bool overflow;
  static bool available(const Scene& scene){
   if(scene.jointCount)return true;
-  for(int i=0;i<scene.n;i++)if(scene.member[i].kind)return true;
+  for(int i=0;i<scene.n;i++)if(scene.form[i]==CUBOID||scene.shifted(i))return true;
   return false;
  }
 
@@ -38,6 +39,7 @@ struct LoadPath {
  struct Shape {
   Rect bounds,face[4];float bottom,top;
   int base,cap;
+  bool gridCube,point;
   bool floor()const{return bottom>=-.001f&&bottom<=.005f;}
  };
  Shape shapes[MAX_N];
@@ -50,9 +52,33 @@ struct LoadPath {
  }
  static V absolute(V a){return {ab(a.x),ab(a.y),ab(a.z)};}
  static bool shape(Shape& out,const Scene& s,int i,Pose p){
-  if((s.form[i]!=CUBOID&&s.form[i]!=BLOCK)||s.part[i])return false;
+  out.gridCube=false;out.point=s.form[i]==SPHERE;
+  if(out.point){
+   // A sphere transmits weight through its bottom pole, independent of
+   // rotation. A small symmetric patch gives the force solver nonzero area.
+   constexpr float h=.0001f;
+   out.face[0]=out.bounds={p.p.x-h,p.p.x+h,p.p.z-h,p.p.z+h};
+   out.base=1;out.cap=0;
+   out.bottom=p.p.y-.5f*blockSide;out.top=p.p.y+.5f*blockSide;
+   return true;
+  }
   V a=cardinal(rotate(p.q,{1,0,0})),b=cardinal(rotate(p.q,{0,1,0})),c=cardinal(rotate(p.q,{0,0,1}));
   if(dot(a,a)*dot(b,b)*dot(c,c)==0)return false;
+  if(prismForm(s.form[i])){
+   // PRISM and PRISM_X both have a square base. Their centroid is a
+   // third of the way up. The top ridge is not a bearing surface.
+   if(b.y!=1)return false;
+   constexpr float h=.5f*blockSide;
+   out.face[0]=out.bounds={p.p.x-h,p.p.x+h,p.p.z-h,p.p.z+h};
+   out.base=1;out.cap=0;
+   out.bottom=p.p.y-blockSide/3;out.top=p.p.y+2*blockSide/3;
+   return true;
+  }
+  if(s.form[i]!=BLOCK&&s.form[i]!=CUBOID)return false;
+  // Interior pieces use the exact same cube collider and their own mass.
+  // Reserve the legacy mortar clearance for stationary lattice cubes.
+  V offset=p.p-s.home[i];
+  out.gridCube=s.form[i]==BLOCK&&!s.shifted(i)&&dot(offset,offset)<1.e-10f;
   Profile g=s.paint(i).profile();
   if(!g.count){g.count=1;g.boxes[0]={{},s.halfSize(i)};}
   float low[4],high[4];
@@ -79,6 +105,12 @@ struct LoadPath {
    if(j<0){fn(a.face[k]);continue;}
    const auto& b=shapes[j];
    for(int f=0;f<4;f++)if(b.cap&(1<<f)){
+    if(a.point){
+     const auto& t=a.face[k];const auto& support=b.face[f];
+     float x=(t.x0+t.x1)*.5f,z=(t.z0+t.z1)*.5f;
+     if(x>support.x0&&x<support.x1&&z>support.z0&&z<support.z1)fn(t);
+     continue;
+    }
     Rect r=a.face[k].overlap(b.face[f]);
     // Adjacent faces can overlap by a few float ulps at grid boundaries.
     // An edge alone cannot carry a bearing reaction.
@@ -122,12 +154,20 @@ struct LoadPath {
   r.begin=count;
   if(a.floor())r.connected=true;
   bins(a.bounds,[&](int x,int z){
-   for(int y=fl((a.bottom-.001f)*10);y<=fl((a.bottom+.001f)*10);y++)
+   constexpr float clearance=pitch-blockSide;
+   float lowest=a.bottom-.001f-(a.gridCube?clearance:0);
+   for(int y=fl(lowest*10);y<=fl((a.bottom+.001f)*10);y++)
     for(int k=head[key(x,y,z)];k!=-1;k=entries[k].next){
      int j=entries[k].id;if(j==i||seen[j]==i)continue;
      seen[j]=i;
-     if(!a.floor()&&ab(shapes[j].top-a.bottom)<=.001f&&item[j].connected)addContact(i,j);
+     if(a.floor()||!item[j].connected)continue;
+     const auto& b=shapes[j];
+     float gap=a.bottom-b.top;
+     bool lattice=a.gridCube&&b.gridCube&&ab(gap-clearance)<.00001f&&
+      ab(a.bounds.x0-b.bounds.x0)<.00001f&&ab(a.bounds.z0-b.bounds.z0)<.00001f;
+     if(ab(gap)<=.001f||lattice)addContact(i,j);
     }
+   if(!a.cap)return;
    if(used==limit){overflow=true;return;}
    int& h=head[key(x,fl(a.top*10),z)];entries[used]={i,h};h=used++;
   });
@@ -277,6 +317,7 @@ struct LoadPath {
    if(!r.balanced)unbalanced++;
   }
  }
+#include "world_attached_loads.hpp"
 };
 
 // Start a balanced frame under its own weight without making its members

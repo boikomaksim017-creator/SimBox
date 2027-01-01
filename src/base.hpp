@@ -289,7 +289,8 @@ struct Paint {
  const char* shapeTitle()const{return member.kind?memberName(member.kind):formTitle(form);}
  Profile profile()const{return Profile::build(member,span);}
  void yaw(){
-  if(form==CUBOID){span={span.z,span.y,span.x};shift={-shift.z,shift.y,shift.x};member.yaw();}
+  shift={-shift.z,shift.y,shift.x};
+  if(form==CUBOID){span={span.z,span.y,span.x};member.yaw();}
   else if(prismForm(form))form=form==PRISM?PRISM_X:PRISM;
  }
  bool validSpan()const{
@@ -417,7 +418,7 @@ template<class F> bool visitCells(Cell origin,Cell size,F visit){
  return true;
 }
 inline V solidCenter(V anchor,Paint p){
- if(p.form!=CUBOID)return anchor-V{0,prismForm(p.form)?blockSide/6:0,0};
+ if(p.form!=CUBOID)return anchor+p.shift-V{0,prismForm(p.form)?blockSide/6:0,0};
  Cell size=footprint(p);
  V center=anchor+V{(size.x-1)*pitch,p.span.y-blockSide,(size.z-1)*pitch}*.5f+p.shift;
  return p.member.profile()?center+p.profile().centroid:center;
@@ -441,7 +442,8 @@ struct Scene {
  const char* ballTitle(Event e)const{
   return recipes.has(e.ball.recipe)?recipes.get(e.ball.recipe).name:e.material?palette[e.material-1].title:"Свой шар";
  }
- bool freeForms()const{for(int i=0;i<n;i++)if(form[i])return true;return false;}
+ bool shifted(int i)const{return shift[i].x!=0||shift[i].y!=0||shift[i].z!=0;}
+ bool freeForms()const{for(int i=0;i<n;i++)if(form[i]||shifted(i))return true;return false;}
  V center(int i)const{return solidCenter(home[i],paint(i));}
  V halfSize(int i)const{return form[i]==CUBOID?span[i]*.5f:V{1,1,1}*(blockSide*.5f);}
  float bakeMass(int i,const Options& settings)const{
@@ -459,7 +461,7 @@ struct Scene {
  int preset,n,count,phase; V home[MAX_N];float kg[MAX_N];Surface surface[MAX_N];Event events[MAX_SHOTS];
  Paint paint(int i)const{return {surface[i],kg[i],form[i],recipe[i],part[i],span[i],member[i],shift[i]};}
  void set(int i,Paint m){
-  shift[i]=m.form==CUBOID?m.shift:V{};span[i]=m.form==CUBOID?m.span:V{};
+  shift[i]=m.shift;span[i]=m.form==CUBOID?m.span:V{};
   member[i]=m.member;part[i]=m.part;recipe[i]=m.recipe;
   form[i]=m.form;surface[i]=m.surface;kg[i]=m.kg;
  }

@@ -1,9 +1,10 @@
 #pragma once
+#include "world_bearing.hpp"
 // A statics view computed from the current poses. Seeking in a disk or GPU
 // replay must not read the final solver state or modify the cached probes.
 inline void Application::loadPanel(int hoverId,bool canvas){
  auto& l=sim.loads;auto& m=meter;
- l.solve(scene,poses,options.gravity);
+ l.solveAttached(scene,poses,options.gravity,mode==PLAYBACK?sim.connections.brokenAt:nullptr,t);
  if(canvas&&input.click)m.locked=hoverId==m.locked?-1:hoverId;
  if(m.locked>=scene.n)m.locked=-1;
  int id=m.focus=m.locked>=0?m.locked:canvas?hoverId:-1;
@@ -37,10 +38,16 @@ inline void Application::loadPanel(int hoverId,bool canvas){
  box(x,y,w,180,panel,9);
  if(id<0){
   label(x+16,y+25,"Путь нагрузки",17);
-  label(x+16,y+60,"Наведите на деталь.",14,white);
-  label(x+16,y+88,"ЛКМ закрепляет показания.",14,muted);
-  label(x+16,y+125,"Стрелки показывают, куда",14,cyan);
-  label(x+16,y+149,"передаётся вес.",14,cyan);
+  label(x+16,y+57,"ЛКМ по детали закрепляет вес",14,white);
+  label(x+16,y+81,"и нагрузку от других деталей.",14,white);
+  if(l.unbalanced){
+   if(btn(x+14,y+106,w-28,38,"Показать проблему",1,14)){
+    for(int i=0;i<scene.n;i++)if(l.item[i].eligible&&!l.item[i].balanced){m.locked=i;break;}
+   }
+  }else{
+   label(x+16,y+122,"Стрелки показывают, куда",14,cyan);
+   label(x+16,y+146,"передаётся вес.",14,cyan);
+  }
  }else{
   const auto& r=l.item[id];
   formatText(s,"%s   № %d",scene.paint(id).shapeTitle(),id+1);
@@ -51,16 +58,44 @@ inline void Application::loadPanel(int hoverId,bool canvas){
    label(x+16,y+94,"или поворота детали",14,muted);
   }else{
    row(y+56,"Свой вес",r.own,white);
-   row(y+83,"Принято сверху",r.incoming,white);
-   row(y+110,r.ground>0?"На основание":"На опоры",r.ground+r.sent,orange);
+   row(y+83,"От других деталей",r.incoming,white);
+   row(y+110,r.ground>0?"На основание":r.jointSupport?"Через стык":"На опоры",r.ground+r.sent,orange);
    rect(x+16,y+131,w-32,1,border);
-   if(!r.balanced)formatText(s,r.connected?"Вне равновесия":"Нет опоры до основания");
+   if(!r.connected&&!r.balanced){
+    BearingGap gap=BearingGap::find(l,scene.n,id);
+    double mm=gap.distance*1000.*scene.dims.unit();
+    if(gap.touching)formatText(s,"У № %d нет пути к основанию",gap.below+1);
+    else if(gap.below>=0)formatText(s,"Зазор до № %d    %.4g мм",gap.below+1,mm);
+    else formatText(s,"До основания    %.5g мм",mm);
+   }else if(!r.balanced)formatText(s,r.sent?"Дисбаланс опор ниже":"Нагрузка за краем опоры");
    else if(r.ground>0)formatText(s,"Доля нагрузки    %.1f %%",100*r.ground/l.ground);
    else formatText(s,"Нагружено опор    %d",r.supports);
-   label(x+16,y+154,s,14,r.balanced?cyan:red);
+   label(x+16,y+154,s,minv(14.f,14.f*256/maxv(1.f,width(s,14))),r.balanced?cyan:red);
   }
  }
  y+=188;
+ if(id>=0&&l.item[id].eligible&&!l.item[id].balanced){
+  auto& r=l.item[id];
+  BearingGap gap=r.connected?BearingGap{-1,0,false}:BearingGap::find(l,scene.n,id);
+  bool pair=studio&&gap.below>=0&&!gap.touching&&gap.distance<=pitch+.00001f;
+  bool trace=gap.touching;
+  box(x,y,w,104,panel,9);
+  if(btn(x+12,y+10,264,36,pair?"Выбрать пару для стыковки":trace?"Перейти к детали под ней":"Следующая проблема",1,13)){
+   if(pair){
+    m.reset();changeTool(SELECT);
+    map.selectMatching(scene,[&](int i){return i==id||i==gap.below;});
+    notify("Нажмите «Вплотную», затем U для проверки");return;
+   }
+   if(trace)m.locked=gap.below;
+   else for(int k=1;k<=scene.n;k++){
+    int i=(id+k)%scene.n;
+    if(l.item[i].eligible&&!l.item[i].balanced){m.locked=i;break;}
+   }
+  }
+  label(x+14,y+67,pair?"Затем нажмите «Вплотную».":trace?"Проверьте опору ниже.":r.connected?"Проверьте положение опор.":"Снизу нет подходящей опоры.",13,muted);
+  label(x+14,y+87,"ЛКМ по фону снимает выбор.",13,muted);
+  y+=112;
+ }
  // Show the strongest outgoing reactions, or the largest foundation loads.
  const bool outgoing=id>=0&&l.item[id].supports>0;
  int ids[5],size=0,total=0;double strongest[5];
@@ -76,7 +111,7 @@ inline void Application::loadPanel(int hoverId,bool canvas){
  if(outgoing){
   for(int j=l.item[id].begin;j<l.item[id].end;j++)rank(l.links[j].below,l.links[j].force);
  }else for(int i=0;i<scene.n;i++)rank(i,l.item[i].ground);
- size=minv(size,mode==PLAYBACK?4:5);
+ size=minv(size,y>430?2:mode==PLAYBACK?4:5);
  if(size){
   box(x,y,w,49+size*38,panel,9);
   label(x+16,y+21,outgoing?"Передано опорам":"Реакции основания",16,white);
@@ -107,7 +142,7 @@ inline void Application::loadPanel(int hoverId,bool canvas){
   int drawn=0;
   for(int j=l.item[id].begin;j<l.item[id].end&&drawn<32;j++){
    const auto& e=l.links[j];if(e.force<=0)continue;
-   Point p=cam.project({e.x,l.shapes[id].bottom,e.z},W,Ht);
+   Point p=cam.project({e.x,l.item[id].jointSupport?e.jointY:l.shapes[id].bottom,e.z},W,Ht);
    arrow(p,22+26*float(e.force/l.item[id].sent),orange);drawn++;
   }
  }
@@ -125,7 +160,12 @@ inline void Application::loadPanel(int hoverId,bool canvas){
   tags[shown++]=p;u32 c=r.balanced?(i==id?orange:cyan):red;
   if(r.ground)arrow({p.x,p.y-19},34+38*float(r.ground/l.ground),c);
   char value[160];force(value,r.ground);
-  formatText(s,"№%d   %s",i+1,r.balanced?value:r.connected?"Дисбаланс":"Нет опоры");
+  if(!r.balanced&&!r.connected){
+   auto gap=BearingGap::find(l,scene.n,i);
+   if(gap.touching)formatText(s,"№%d  Опора №%d",i+1,gap.below+1);
+   else if(gap.below>=0)formatText(s,"№%d  Зазор %.4g мм",i+1,double(gap.distance*1000*scene.dims.unit()));
+   else formatText(s,"№%d  Нет опоры",i+1);
+  }else formatText(s,"№%d   %s",i+1,r.balanced?value:"Дисбаланс");
   box(p.x-59,p.y-14,118,28,0xf20c1924,6);
   label(p.x,p.y,s,minv(13.f,13.f*108/maxv(1.f,width(s,13))),c,1);
  }

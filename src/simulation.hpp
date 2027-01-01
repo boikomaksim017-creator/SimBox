@@ -256,7 +256,7 @@ struct Simulation {
    opt.threads<1||opt.threads>MAX_THREADS)return fail("Проверьте параметры расчёта");
   for(int i=0;i<n;++i)if(scene.surface[i].kind<0||scene.surface[i].kind>=materialCount||!(scene.surface[i].hardness>0)||!(scene.kg[i]>0&&scene.kg[i]<1.e12f))return fail("Проверьте массу блока");
   for(int i=0;i<n;i++)if(scene.form[i]<0||scene.form[i]>CUBOID||!scene.paint(i).validSpan()||
-    (scene.form[i]&&opt.nodes))return fail("Проверьте габариты. Для свободных тел выберите Блоки");
+    ((scene.form[i]||scene.shifted(i))&&opt.nodes))return fail("Проверьте габариты. Для свободных тел выберите Блоки");
   if(opt.adaptive()&&opt.impact.byDensity)
    for(int i=0;i<n;i++)scene.kg[i]=src.bakeMass(i,opt);
   if(!test&&!opt.disk&&!opt.video&&opt.bytes(n)>u64(opt.ramMB)*1048576)return fail("Кэш больше лимита RAM");
@@ -283,7 +283,7 @@ struct Simulation {
    if(scene.form[i]==CUBOID)width=maxv(width,2*len(vector3(body[i].radii)));
    body[i].form=scene.form[i];body[i].kg=scene.kg[i];
    body[i].mu=scene.surface[i].friction;body[i].bounce=scene.surface[i].restitution;
-   body[i].pinned=!scene.form[i]&&p.y<pitch&&scene.surface[i].bond>0;
+   body[i].pinned=!scene.form[i]&&!scene.shifted(i)&&p.y<pitch&&scene.surface[i].bond>0;
    body[i].x=p.x;body[i].y=p.y;body[i].z=p.z;now[i]={p,{0,0,0,1}};orient(body[i],now[i].q);}
   float scale=width>0?1.f/(maxv(1.04f,width)+.026f):1.f;
   for(int i=0;i<n;i++)body[i].cellScale=scale;

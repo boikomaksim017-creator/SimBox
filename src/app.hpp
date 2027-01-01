@@ -1009,7 +1009,7 @@ struct Application {
   }
   if(e.projectile){
    float advance=maxv(2.f,e.diameter*5/scene.dims.unit());
-   if(index>=0)advance=clamp((scene.form[index]==CUBOID?entry-.01f:dot(scene.home[index]-cam.p,dir)-.53f)
+   if(index>=0)advance=clamp((scene.form[index]==CUBOID?entry-.01f:dot(scene.center(index)-cam.p,dir)-.53f)
       -e.ballRadius()/scene.dims.unit(),0.f,advance);
    e.p=cam.p+dir*advance;
   }

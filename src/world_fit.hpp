@@ -5,7 +5,8 @@
 inline ProfileBox envelope(V anchor,Paint p){
  V center=solidCenter(anchor,p);
  if(p.form==CUBOID)return {center-p.profile().centroid,p.span*.5f};
- return {anchor,V{1,1,1}*(blockSide*.5f)};
+ // A prism's centre of mass is below its geometric bounding centre.
+ return {anchor+p.shift,V{1,1,1}*(blockSide*.5f)};
 }
 inline Profile occupiedBoxes(V anchor,Paint p){
  Profile parts=p.profile();

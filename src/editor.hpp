@@ -32,6 +32,7 @@ enum FillMode {FACE_FILL,VOLUME_FILL,EMPTY_FILL};
 struct MapEditor {
 #include "assembly.hpp"
  int object,orientation,wide,tall,depth;
+ V propShift;
  void chooseObject(int id){
   cancel();tool=FIXTURE;selection.active=false;object=id;
   wide=id==0?1:id<=2?3:id<=4?2:1;
@@ -56,6 +57,7 @@ struct MapEditor {
    Paint ink={};
    if(type&&layer==0){
     ink=palette[mat].paint;
+    if(object>=5)ink.shift=propShift;
     // The thin glass and its supporting frame share one solver cell.
     // Use the frame joint and effective section strength for this assembly.
     if(type==PANEL||type==WINDOW_PANE){
@@ -174,17 +176,17 @@ struct MapEditor {
   });
  }
  Paint repaint(const Scene& s,int i)const{
-  Paint p=brush;
+  Paint p=brush;p.shift=s.shift[i];
   if(s.form[i]==CUBOID||p.form==CUBOID){
    float rho=p.kg/paintVolume(p,s.dims.edge);
-   p.form=s.form[i];p.part=s.part[i];p.span=s.span[i];p.member=s.member[i];p.shift=s.shift[i];
+   p.form=s.form[i];p.part=s.part[i];p.span=s.span[i];p.member=s.member[i];
    p.kg=clamp(rho*paintVolume(p,s.dims.edge),.000001f,1.e9f);
   }
   return p;
  }
  void defaults(){
   meters={2.4f,.3f,.3f};brush=palette[1].paint;tool=BRUSH;radius=0;height=1;slot=1;
-  round=true;onSurface=true;fullHeight=true;screenMode=true;fineMM=10;limitKN=100;
+  round=true;onSurface=true;fullHeight=true;screenMode=true;propShift={};fineMM=10;limitKN=100;
  }
  void clearPlan(){
   for(int i=0;i<amount;i++)planned[address(plan[i])]=0;
@@ -198,7 +200,7 @@ struct MapEditor {
   dragging=false;strokeChanged=false;clearPlan();
  }
  void reset(const Scene& s){
-  cancel();clearSelection();level=0;slice=false;
+  cancel();clearSelection();level=0;slice=false;propShift={};
   memset(grid,0,sizeof(grid));
   for(int i=0;i<s.n;i++)indexBlock(s,i,i+1);
  }
@@ -297,7 +299,7 @@ struct MapEditor {
   for(int i=0;i<s.n;i++){
    if(moving&&selected(s,i))continue;
    indices[obstacles++]=i;
-   if(s.paint(i).shifted()){
+   if(s.shifted(i)){
     indices[obstacles-1]=indices[shiftedObstacles];
     indices[shiftedObstacles++]=i;
    }
@@ -340,8 +342,8 @@ struct MapEditor {
    if(tool==ERASE)continue;
    // Never attach a copied joint to an existing piece skipped by the stamp.
    if(tool==STAMP&&copiedJoints&&id>=0){blocked=true;break;}
+   if(id>=0&&(tool==COAT||tool==FILL)){inks[k]=repaint(s,id);continue;}
    if(id>=0&&s.form[id]==CUBOID){
-    if(tool==COAT||tool==FILL){inks[k]=repaint(s,id);continue;}
     if(!(replace&&placingBar()&&equal(plan[k],gridCell(s.home[id],s.phase))))
      blocked=true;
    }

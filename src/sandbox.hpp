@@ -4,9 +4,9 @@
 inline void Application::mapFocus(bool top){
  V a={},b={};
  if(scene.n){
-  a=b=scene.home[0];
+  a=b=scene.center(0);
   for(int i=0;i<scene.n;i++){
-   V p=scene.home[i],q=p;
+   V p=scene.center(i),q=p;
    if(scene.form[i]==CUBOID){p=scene.center(i)-scene.halfSize(i)-scene.paint(i).profile().centroid;q=p+scene.span[i];}
    a={minv(a.x,p.x),minv(a.y,p.y),minv(a.z,p.z)};
    b={maxv(b.x,q.x),maxv(b.y,q.y),maxv(b.z,q.z)};
@@ -101,7 +101,7 @@ static bool planeCell(const Scene& scene,V p,V ray,Cell origin,int axis,Cell& ou
  return inside(out);
 }
 inline void Application::studioPointer(){
- MapEditor& m=map;mapHover=-1;m.clearPlan();m.aligned=false;
+ MapEditor& m=map;mapHover=-1;m.clearPlan();m.aligned=false;m.propShift={};
  bool over=hidden||(input.y>63&&input.y<Ht-71&&input.x>247&&input.x<W-315&&
    !hover(W*.5f-222,73,400,44)&&!hover(W*.5f-306,Ht-122,560,39));
  bool marquee=m.dragging&&m.tool==SELECT&&m.screenMode;
@@ -154,17 +154,23 @@ inline void Application::studioPointer(){
     }
     if(hit.axis==0)target.x+=hit.side;else if(hit.axis==1)target.y+=hit.side;else target.z+=hit.side;
    }
-   if(m.placingBar()&&m.replace&&scene.form[hit.index]==CUBOID)proposed.shift=scene.shift[hit.index];
-   // A single cube on an off-grid member is a full-size cube-shaped
-   // rigid body. It must not be welded to its logical cell neighbours.
-   bool cubeOnMember=m.tool==BRUSH&&!proposed.form&&!proposed.part&&scene.form[hit.index]==CUBOID&&
-      !m.radius&&m.height==1&&!m.mirrorX&&!m.mirrorZ&&adjacent;
-   if(cubeOnMember){
-    proposed.form=CUBOID;proposed.span=V{1,1,1}*blockSide;stroke=false;point=true;
-   }
-   if((m.placingBar()||cubeOnMember)&&adjacent){
-    m.aligned=m.snapToFace(scene,hit.index,hit.axis,hit.side,cam.p+ray*hit.distance,target,proposed);
-    missFace=!m.aligned&&(scene.form[hit.index]==CUBOID||(!scene.form[hit.index]&&!scene.part[hit.index]));
+   if(m.replace&&m.tool==BRUSH&&(m.placingBar()||(!m.radius&&m.height==1&&!m.mirrorX&&!m.mirrorZ)))
+    proposed.shift=scene.shift[hit.index];
+   bool seat=scene.form[hit.index]==CUBOID||scene.shifted(hit.index);
+   bool single=m.tool==BRUSH&&!m.radius&&m.height==1&&!m.mirrorX&&!m.mirrorZ;
+   bool furniture=m.tool==FIXTURE&&m.object>=5;
+   if(adjacent&&(m.placingBar()||(seat&&(single||furniture)))){
+    Paint proxy=proposed;
+    if(!m.placingBar()){
+     // Single-cell colliders keep their shape, material and mass. Only
+     // their offset comes from the same face fit as a rectangular part.
+     proxy=palette[0].paint;proxy.form=CUBOID;proxy.span=V{1,1,1}*blockSide;
+     stroke=false;point=true;
+    }
+    m.aligned=m.snapToFace(scene,hit.index,hit.axis,hit.side,cam.p+ray*hit.distance,target,proxy);
+    if(furniture)m.propShift=proxy.shift;
+    else proposed.shift=proxy.shift;
+    missFace=!m.aligned&&(scene.form[hit.index]==CUBOID||scene.form[hit.index]==BLOCK);
    }
    if(m.tool==STAMP||m.tool==SELECT){
     if(hit.axis!=1&&ab(ray.y)>.00001f){
@@ -195,7 +201,7 @@ inline void Application::studioPointer(){
   if(m.dragging)m.select(a,target);
  }else{
   Paint original=m.brush;
-  m.brush=proposed;m.preview(scene,a,target);m.brush=original;
+  m.brush=proposed;m.preview(scene,a,target);m.brush=original;m.propShift={};
   if(missFace)m.blocked=true;
   int count=m.changes(scene);
   if(m.dragging&&(stroke||point||!input.hold)){
@@ -574,7 +580,7 @@ inline void Application::studioUI(){
  if(btn(x+272,y+16,85,36,"Чтение",0,13))fileCommand(false,true);
  const char* tip=m.framing()?(m.brush.member.profile()?"ЛКМ   Поставить      R   Повернуть      J   Повернуть сечение      K   Кисти":
   "ЛКМ   Поставить      R   Повернуть      K   Кисти"):m.placingBar()?"ЛКМ   Поставить брус      R   Повернуть      Куб   Обычная кисть":catalog?"ЛКМ   Установить      R   Повернуть      O   Инструменты":m.tool==STAMP?"ЛКМ   Вставить      R   Повернуть      9   Выделение":
-  m.aligned&&m.tool==BRUSH&&!m.brush.form?"Куб встык    /    Свободное тело      Слой    По сетке":
+  m.aligned&&m.tool==BRUSH&&!m.brush.form?"Встык    /    Свободное тело      Слой    По сетке":
   m.tool==SELECT?"ЛКМ   Рамка       Shift   Изменить выбор       Del   Удалить       Z   Отменить":
   m.tool==LINE||m.tool==BOX||m.tool==FRAME?"ЛКМ   Потянуть и отпустить      ПКМ   Отменить      Z   Назад":
   "ЛКМ   Рисовать      ПКМ   Обзор      WASD   Полёт      Колесо   Зум";

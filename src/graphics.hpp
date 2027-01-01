@@ -885,7 +885,7 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
   }
   if(edit&&edit->tool==FIXTURE&&!edit->overflow)for(int k=0;k<edit->amount;k++){
    auto ink=edit->inks[k];if(!ink.part||(!edit->action(scene,k)&&edit->object>=5))continue;
-   Pose at={position(edit->plan[k],scene.phase),{0,0,0,1}};
+   Pose at={solidCenter(position(edit->plan[k],scene.phase),ink),{0,0,0,1}};
    drawFixture(all,n,panes,glass,ink.part,at,nullptr,2);
   }
   all[n]={{{},{0,0,0,1}},0,1,0,-1};
@@ -933,14 +933,14 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
     if(id>=0&&scene.form[id]==CUBOID&&(edit->tool==ERASE||edit->tool==COAT||edit->tool==FILL))
      p=scene.home[id];
     float highlight=(edit->removeAt(k)||edit->blocked||edit->overflow)?4.f:3.f;
+    p=solidCenter(p,ink);
     if(ink.member.profile()){
-     pending+=drawProfile(ink,{solidCenter(p,ink),{0,0,0,1}},highlight,n+1+pending);
+     pending+=drawProfile(ink,{p,{0,0,0,1}},highlight,n+1+pending);
     }else if(ink.form==SPHERE){
      auto& obj=balls[shots+ghosts++];
      obj={{p,{0,0,0,1}},.299f,1.f,highlight,float(9+ink.surface.kind)};
      obj.tint=tint(ink.recipe);
     }else{
-     p=solidCenter(p,ink);
      all[n+1+pending++]={{p,{0,0,0,1}},.299f,1.f,highlight,float(ink.surface.kind)};
      if(ink.form==CUBOID)all[n+pending].nodes[0]=ink.span*.5f;
      all[n+pending].detail.z=float(ink.form);all[n+pending].tint=tint(ink.recipe);
