@@ -35,7 +35,13 @@ static int smokeTest(){
  auto key=[&](int k){input.press[k]=true;frame();};
  frame();shot("edit");click(1259,141);frame();shot("device");
  if(app.tab!=1)return 3;
- key(32);if(app.mode!=BAKE)return 4;app.work();frame();shot("bake");key(27);if(app.mode!=EDIT||app.sim.busy)return 5;
+ key(32);if(app.mode!=BAKE)return 4;app.work();frame();shot("bake");
+ if(!app.options.nodes){
+  int x=app.recovery.enabled?918:1177;
+  click(x,798);if(!app.sim.sleepDisabled)return 801;
+  click(x,798);if(app.sim.sleepDisabled)return 802;
+ }
+ key(27);if(app.mode!=EDIT||app.sim.busy)return 5;
  key(32);int budget=10000;
  while(app.mode==BAKE&&--budget)app.work();
  if(app.mode!=PLAYBACK)return 6;

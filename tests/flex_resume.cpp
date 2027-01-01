@@ -116,7 +116,25 @@ static void resume(bool overload){
  save.discard();
 }
 
+static void sleepingCheckpoint(){
+ options.defaults();options.flex=1;options.duration=4;options.rate=37;
+ source.make(3);source.dims.edge=blockSide;
+ source.add(0,0,0,1500);source.form[0]=CUBOID;source.span[0]={.5f,1.8f,.5f};
+ source.member[0].kind=COLUMN;source.member[0].align(2);
+ source.events[source.count++]={{.1f,1.6f,0},{},30.f,1.f,3.f,0,0,0};
+ Recovery save={};save.inspect(true);save.discard();
+ assert(sim.begin(source,options));
+ while(sim.tick<60)assert(sim.step());
+ assert(sim.sleeping()&&save.save(sim,file,source,options));
+ while(sim.busy)assert(sim.step());
+ u32 expected=snapshot();
+ sim.stop();memset(&sim.quiet,0,sizeof(sim.quiet));memset(&sim.probe,0,sizeof(sim.probe));
+ assert(save.restore(sim,file,source,options)&&sim.sleeping());
+ while(sim.busy)assert(sim.step());
+ assert(sim.fired[0]&&snapshot()==expected);
+ save.discard();sim.stop();
+}
 int main(){
- sim.detect();maps();resume(false);resume(true);
+ sim.detect();maps();resume(false);resume(true);sleepingCheckpoint();
  puts("SBX14 opt-in, legacy maps and exact flex checkpoint replay PASS");
 }

@@ -525,13 +525,16 @@ struct Application {
    if(!sim.begin(scene,options,measure)){failedBake();return;}
    started=true;recovery.savedAt=seconds();return;
   }
-  double end=seconds()+.012;
+  double end=seconds()+.012;int first=sim.tick;
   while(sim.busy&&seconds()<end){
-   bool scan=sim.scanning;
+   bool scan=sim.scanning,asleep=sim.sleeping();
    if(!sim.step()){failedBake();return;}
    if(sim.busy&&!measure&&recovery.enabled&&
       (seconds()-recovery.savedAt>=30||scan!=sim.scanning||
        (!recovery.pending&&!recovery.warning&&sim.tick>=maxv(1,sim.endTick/10))))checkpoint();
+   // Present transitions and bound the preview stride on cheap stretches.
+   if(scan!=sim.scanning||asleep!=sim.sleeping()||
+      sim.tick-first>=maxv(1,sim.opt.hz*sim.opt.sub/3))break;
   }
   if(!sim.busy){
    if(measure){mode=EDIT;notify("Проба завершена. Оценка указана внизу");}
@@ -591,7 +594,7 @@ struct Application {
    if(btn(W-335,11,139,35,"Экспорт    V",2,14))showVideo();
    if(btn(W-186,11,166,35,"В редактор    Esc"))edit();
   }
-  else{label(W-108,29,"v0.22.0",13,muted,2);if(btn(W-94,12,74,34,"Tab",0,14))hidden=true;}
+  else{label(W-108,29,"v0.23.0",13,muted,2);if(btn(W-94,12,74,34,"Tab",0,14))hidden=true;}
  }
  void sidebar(){
   float x=17,y=76,w=213;
@@ -1122,33 +1125,77 @@ struct Application {
   tri({z-7,y+85},{z+7,y+85},{z,y+93},orange);rect(z-1,y+87,2,32,orange);
  }
  void overlay(){
-  rect(0,0,W,Ht,0x8109121b);float x=W*.5f-255,y=Ht*.5f-122;box(x,y,510,244,0x151d27,10);
-  label(x+25,y+35,measure?"Пробный расчёт":options.survey()?(!started||sim.scanning?"1 / 2     Поиск зон разрушения":"2 / 2     Детальный расчёт"):"Запекание симуляции",21);
-  char msg[100];float f=started?float(sim.tick)/sim.endTick:0;
-  if(options.survey()&&started)f=(f+(sim.scanning?0:1))*.5f;
-  formatText(msg,"%d%%",int(f*100));label(x+485,y+35,msg,21,orange,2);
-  box(x+25,y+78,460,8,border);if(f>0)box(x+25,y+78,f*460,8,orange);
-  formatText(msg,"Шаг    %d / %d",started?sim.tick:0,measure?minv(45,options.steps()):options.steps());
-  label(x+25,y+115,msg,15);formatText(msg,"%.2f с",started?sim.elapsed:0.);label(x+485,y+115,msg,15,muted,2);
-  formatText(msg,"В движении    %d    /    %s",started?sim.moving:0,backend(sim.compute.devices.list[options.device].kind));
-  if(started&&options.fine()){
-   auto& d=sim.lattice.debris;
-   if(sim.scanning)formatText(msg,"Без записи    /    Анализ %d блоков",scene.n);
-   else formatText(msg,"Зоны риска    %d    /    Осколки    %d из %d",d.refined,d.live,options.detail.limit);
+  const bool survey=options.survey(),scan=survey&&(!started||sim.scanning);
+  int tick=started?sim.tick:0,total=started?sim.endTick:measure?minv(45,options.steps()):options.steps();
+  int hz=options.hz*options.sub;
+  double time=double(tick)/hz;
+  float fraction=float(tick)/total;
+  if(survey)fraction=(fraction+(scan?0:1))*.5f;
+  char msg[196];
+  rect(0,0,W,68,0x11171e);
+  cube(32,34,16,orange);label(61,33,"SimBox",26);rect(175,15,1,38,border);
+  label(198,22,measure?"ПРОБНЫЙ РАСЧЁТ":scan?"ЗАПЕКАНИЕ    1 / 2":survey?"ЗАПЕКАНИЕ    2 / 2":"ЗАПЕКАНИЕ",13,orange);
+  int air=0,pending=0;
+  if(started)for(int i=0;i<sim.scene.count;i++){
+   auto& f=sim.flights[i];
+   if(!sim.fired[i])pending++;
+   if(f.count&&!f.keys[f.count-1].resting)air++;
   }
+  bool rest=started&&sim.sleepingBodies()>0;
+  const char* phase=!started?"Подготовка модели":scan?"Поиск зон разрушения":
+   options.nodes?(options.fine()?"Деформация и осколки":"Деформация узлов"):
+   air?"Полёт и проверка контактов":rest?(pending?"Ожидание события":"Равновесие · запись кадров"):
+   sim.quiet.risky?"Проверка прочности связей":options.flex?"Опоры, изгиб и крепёж":"Контакты и связи";
+  label(198,45,phase,17);
+  auto counter=[&](float x,const char* title,int value,u32 color){
+   rect(x-17,16,1,36,border);label(x,21,title,13,muted);
+   if(started)formatText(msg,"%d",value);else formatText(msg,"—");
+   label(x,45,msg,20,color);
+  };
+  counter(W-590,"Активные тела",started?sim.activeBodies():0,white);
+  counter(W-436,"Спящие тела",started?sim.sleepingBodies():0,0x83e3d6);
+  int failures=started?sim.structure.broken+sim.connections.broken:0;
+  counter(W-290,"Разрывы связей",failures,failures?orange:white);
+  counter(W-130,"В полёте",air,white);
+  float y=Ht-145;
+  rect(0,y,W,145,0x11171e);
+  formatText(msg,"%d%%",int(100*fraction));label(24,y+31,msg,26,orange);
+  formatText(msg,"Шаг    %d / %d",tick,total);label(118,y+31,msg,16);
+  formatText(msg,"В модели    %.2f / %.2f с",time,double(total)/hz);label(360,y+31,msg,16);
+  if(scan||measure)formatText(msg,"Без записи");
+  else formatText(msg,"Кадры    %d / %d",started?sim.cache.frames:0,options.frames());
+  label(637,y+31,msg,15,muted);
+  formatText(msg,"Прошло    %.2f с",started?sim.elapsed:0.);label(W-24,y+31,msg,16,white,2);
+  box(24,y+57,W-48,7,border,3);
+  if(fraction>0)box(24,y+57,(W-48)*fraction,7,orange,3);
+  int rate=started&&options.nodes?sim.lattice.options.baseHz():options.baseHz();
+  formatText(msg,"%s    /    %s    /    %d Гц    /    %d событий впереди",
+   backend(sim.compute.devices.list[options.device].kind),options.quality==2?"Точно":options.quality?"Баланс":"Быстро",rate,pending);
+  label(24,y+92,msg,15);
   if(started&&options.adaptive()){
-   auto& balance=sim.lattice.debris.energy;
-   formatText(msg,"%s   /   Пик %d Гц   /   Шагов %d   /   Отсечек %d",options.local()?"Узлы++":"Узлы+",balance.peakHz,balance.steps,balance.clamps);
+   auto& e=sim.lattice.debris.energy;
+   formatText(msg,"Пик %d Гц    /    Подшагов %d    /    Отсечек %d    /    Осколков %d",e.peakHz,e.steps,e.clamps,sim.lattice.debris.live);
+  }else if(started&&options.fine()){
+   auto& d=sim.lattice.debris;
+   formatText(msg,"Зоны риска    %d    /    Осколки    %d из %d",d.refined,d.live,options.detail.limit);
+  }else if(options.nodes||measure)formatText(msg,"Непрерывный расчёт без сна");
+  else if(sim.sleepDisabled)formatText(msg,"Сон отключён    /    Все шаги рассчитываются полностью");
+  else if(rest)formatText(msg,"Нагрузки сохранены    /    Контроль ударов и событий");
+  else if(started&&sim.quiet.risky)formatText(msg,"Сон отложен    /    Нагрузка или повреждения связей");
+  else formatText(msg,"Проверка покоя    %.2f / 0.50 с",started?double(sim.quiet.stable)/hz:0.);
+  label(24,y+119,msg,14,muted);
+  bool pause=!measure&&recovery.enabled;
+  float x=W-(pause?441:182);
+  if(started&&!measure&&!options.nodes&&btn(x-151,y+84,141,41,sim.sleepDisabled?"Сон выкл.":"Сон вкл.",!sim.sleepDisabled,14)){
+   sim.wakeBodies();sim.sleepDisabled=!sim.sleepDisabled;
   }
-  label(x+25,y+150,msg,15,muted);
-  if(measure||!recovery.enabled){
-   if(btn(x+25,y+183,460,40,"Отменить     Esc"))edit();
-  }else{
-   if(recovery.pending)formatText(msg,"На диске   /   шаг %d",recovery.last.tick);
+  if(btn(x,y+84,158,41,"Отменить    Esc",0,14))edit();
+  if(pause&&started&&mode==BAKE){
+   if(recovery.pending)formatText(msg,"На диске    /    шаг %d",recovery.last.tick);
    else formatText(msg,"Автосохранение каждые 30 с");
-   label(x+25,y+171,msg,12,muted);
-   if(btn(x+25,y+193,166,36,"Отменить    Esc",0,14))edit();
-   if(started&&mode==BAKE&&btn(x+201,y+193,284,36,"Сохранить и приостановить",1,14)){
+   float w=width(msg,13)+28;
+   box(W-w-16,y-46,w,30,panel);label(W-30,y-31,msg,13,muted,2);
+   if(btn(x+168,y+84,249,41,"Сохранить и приостановить",1,14)){
     checkpoint();if(!recovery.warning)edit();
    }
   }
@@ -1269,6 +1316,8 @@ struct Application {
     }
     firstReplayFrame=false;
    }
+  }else if(p['F']){if(scene.preset==3)mapFocus();else cam.frame(scene.preset);}
+  {
    if(input.right){
     cam.yaw+=input.dx*.004f;cam.tilt=clamp(cam.tilt-input.dy*.004f,-1.535f,1.535f);
     cam.basis();
@@ -1317,6 +1366,12 @@ struct Application {
   if(modified){sim.estimate=0;map.dirty=true;}
   if(notice&&clock<noticeUntil){float w=width(notice,15)+52;box((W-w)*.5f,120,w,43,panel);label(W*.5f,141,notice,15,orange,1);}
   faultBanner();
+  if(mode==BAKE&&started&&sim.busy){
+   renderer.draw(cam,sim.now,sim.scene,-1,winW,winH,nullptr,sim.opt.nodes?sim.lattice.shape:nullptr,
+    sim.opt.nodes?&sim.lattice.debris:nullptr,double(sim.tick)/(sim.opt.hz*sim.opt.sub),!options.detail.grid,
+    sim.flights,&sim.opt,&sim.structure,0,-1,nullptr,nullptr,&sim.connections,true);
+   renderer.overlay();input.reset();return;
+  }
   renderer.draw(cam,poses,scene,meter.loads?meter.focus:selected,winW,winH,nullptr,mode==PLAYBACK&&options.nodes?recorded:nullptr,
    mode==PLAYBACK&&options.nodes?&sim.lattice.debris:nullptr,t,!options.detail.grid,
    mode==PLAYBACK?sim.flights:nullptr,&options,&sim.structure,0,mode==PLAYBACK&&!meter.loads?selectedShot:-1,

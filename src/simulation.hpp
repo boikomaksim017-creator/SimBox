@@ -189,6 +189,7 @@ struct Simulation {
  Pose now[MAX_N],last[MAX_N],snap[MAX_N],released[MAX_N];
  double startTime,elapsed,estimate;int endTick;
  const char* error;
+ #include "world_sleep.hpp"
  MassFrame heaviest()const{
   if(largest<0){MassFrame m={};m.struts=opt.nodes?lattice.fractures:0;m.total=structure.count+scene.jointCount;m.failed=structure.broken+connections.broken;return m;}
   MassProperties measured={};float angle=0,peak=0;int guided=0;bool supported=grounded[largest];
@@ -347,6 +348,7 @@ struct Simulation {
  bool resetStage(bool retain){
   local.reset();for(auto& path:flights)path.reset();
   moving=tick=0;memset(fired,0,sizeof(fired));memset(damage,0,sizeof(damage));
+  quiet.remaining=quiet.stable=0;quiet.risky=false;
   pieceCount=linksLost=0;awake=false;recheck=true;
   // A contact can span the whole diagonal of the largest body. Use the
   // same hash width for CPU, accelerator and the final projection pass.
@@ -408,6 +410,7 @@ struct Simulation {
   for(int i=0;i<n;i++)if(body[i].part==id)body[i].part=0;
  }
  void release(int i,V v){
+  wakeBodies();
   auto& a=body[i];dropGuide(a.part);
   structure.separate(i,scene);a.pinned=0;
   a.vx+=v.x;a.vy+=v.y;a.vz+=v.z;recheck=awake=true;
@@ -464,6 +467,7 @@ struct Simulation {
   recheck=false;
  }
  void impact(const Event& e,V center){
+  wakeBodies();
   if(opt.nodes){
    EnergyBalance before={},after={};
    if(opt.adaptive())lattice.measure(before);
@@ -622,6 +626,7 @@ struct Simulation {
  // momentum applied to the support, loose body, fragment or nodal face.
  void ballResponse(const Event& e,FlightPoint& ball,BallHit& hit,bool child=false){
   V nrm=hit.normal;int id=hit.id;
+  if(id>=0&&!opt.nodes)wakeBodies();
   Surface mat=id<0?palette[0].paint.surface:scene.surface[id];
   float inv=0;V at={},arm={};float weight[8]={};
   auto& shards=lattice.debris;
@@ -1047,6 +1052,7 @@ struct Simulation {
   if(save)memcpy(last,now,n*sizeof(Pose));
   memset(lattice.debris.normalImpulse,0,n*sizeof(float));
   // Align the variable population and the source lattice to the same clock.
+  int heldSlices=0;
   triggers(float(tick)/frequency);
   if(opt.nodes){
    int before=structure.broken;
@@ -1088,20 +1094,28 @@ struct Simulation {
    }
    linksLost+=structure.broken-before;labelComponents();
   }else{
+   if(recheck||sleepDisabled)wakeBodies();
+   // Periodically re-solve even a quiet structure, retaining its original
+   // reference poses so that creep across audits also invalidates rest.
+   if(quiet.remaining==1)wakeBodies(true);
+   else if(sleeping())--quiet.remaining;
    if(recheck)supports();
-   int slices=opt.slices();
+   int slices=opt.slices(),before=linksLost;bool unsafe=false;
    for(int s=0;s<slices;s++){
     if(!fly(s,slices,frequency))return flightFailure();
+    if(sleeping()){++heldSlices;continue;}
     if(!awake)continue;
     if(!integrate(dt/slices,s+1==slices?opt.iterations:1,s))
      return fail("Ошибка вычислителя. Расчёт прерван");
+    if(!sleepDisabled&&!unsafe&&s+1<slices)unsafe=nearLimit();
     if(recheck)supports();
    }
-   if(awake)projectContacts();
+   if(awake&&!sleeping())projectContacts();
+   observeRest(frequency,unsafe||linksLost!=before);
   }
   MassFrame measured=heaviest();
   float f=save?float(cache.frames*frequency-tick*opt.rate)/opt.rate:1;
-  if(!scanning&&!trial)probe.forces(scene,opt,structure,body,lattice,dt,f,save);
+  if(!scanning&&!trial)probe.forces(scene,opt,structure,body,lattice,dt,f,save,heldSlices?float(heldSlices)/opt.slices():0);
   if(save){
    probe.capture(scene,opt,body,lattice,flights,cache.frames);
    for(int i=0;i<n;++i)snap[i]=blend(last[i],now[i],f);

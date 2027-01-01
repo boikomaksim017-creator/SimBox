@@ -834,7 +834,7 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
  }
  void draw(Camera& cam,Pose* pose,const Scene& scene,int selected,int w,int h,MapEditor* edit=nullptr,const NodeShape* cells=nullptr,const ShardWorld* d=nullptr,double time=0,bool hideGrid=false,
            const Flight* flights=nullptr,const Options* settings=nullptr,const Masonry* graph=nullptr,u32 target=0,
-           int selectedShot=-1,const Q* bodyColors=nullptr,const Q* shotColors=nullptr,const Connections* links=nullptr){
+           int selectedShot=-1,const Q* bodyColors=nullptr,const Q* shotColors=nullptr,const Connections* links=nullptr,bool live=false){
   auto tint=[&](int slot)->Q{
    if(!scene.recipes.has(slot))return {};
    u32 c=scene.recipes.get(slot).color;
@@ -848,9 +848,9 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
   if(joined)stitch(*graph,cells,d->log,time,scene.n,scene,hideGrid);
   int shots=0,ghosts=0,woodEnds=0;rimCount=wedges=0;
   if(settings)for(int k=0;k<scene.count;k++){
-   auto e=scene.inWorld(scene.events[k]);if(!e.projectile)continue;
+   auto e=live?scene.events[k]:scene.inWorld(scene.events[k]);if(!e.projectile)continue;
    if(flights&&(!flights[k].count||time<e.delay))continue;
-   V center=flights?flights[k].sample(time,scene.inWorld(*settings)).p:launch(e).p;
+   V center=flights?flights[k].sample(time,live?*settings:scene.inWorld(*settings)).p:launch(e).p;
    balls[shots++]={{center,{0,0,0,1}},e.ballRadius(),1,k==selectedShot?1.f:0.f,float(8+e.material)};
    if(scene.recipes.has(e.ball.recipe)){
     balls[shots-1].mode=float(9+scene.recipes.get(e.ball.recipe).surface.kind);
@@ -975,7 +975,12 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
    }
   };
   if(d&&d->enabled){
-   for(int k=0;k<d->track.visible;k++){
+   if(live){
+    for(int k=0;k<d->used;k++){
+     const auto& a=d->parts[k];
+     if(!a.dead)piece(a.owner,a.pose,a.half,u32(a.seed)*97,a.cornerBit);
+    }
+   }else for(int k=0;k<d->track.visible;k++){
     const auto& sample=d->track.view[k];auto& a=d->parts[sample.id];
     piece(a.owner,sample.pose,a.half,u32(a.seed)*97,a.cornerBit);
    }

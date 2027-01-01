@@ -39,7 +39,7 @@ struct Recovery {
  const char* framesPath()const{return testing?"Test-Frames.sbd":"SimBox-Frames.sbd";}
  const char* scratchPath()const{return testing?"Test-Resume.tmp":"SimBox-Resume.tmp";}
  bool testing;
- static constexpr u32 magic=0x52425853,version=910;
+ static constexpr u32 magic=0x52425853,version=911;
  static constexpr u32 layout=sizeof(Particle)*127+sizeof(Options)*13+sizeof(ShardWorld::Fragment)*31+
                              sizeof(Scene)+sizeof(MapFile::Data)*3+sizeof(Joint)*17;
  bool inspect(bool test=false){
@@ -90,6 +90,15 @@ struct Recovery {
   f.many(s.grounded,n);f.one(s.awake);f.one(s.previous);f.one(s.fired);f.one(s.recheck);
   f.many(s.damage,n);f.many(s.body,n);f.many(s.now,n);f.many(s.released,n);
   auto& c=s.connections;int joints=s.scene.jointCount;
+  auto& q=s.quiet;
+  f.one(s.sleepDisabled);f.one(q.stable);f.one(q.remaining);f.one(q.risky);
+  int hz=s.opt.hz*s.opt.sub;
+  if(!f.ok||q.stable<0||q.stable>(hz+1)/2+1||q.remaining<0||q.remaining>2*hz||
+     (q.remaining&&(!q.stable||s.opt.nodes||s.sleepDisabled)))return false;
+  if(q.stable){
+   f.many(q.start,n);f.many(q.face,g.count);f.many(q.joint,joints);
+  }
+  if(q.remaining){f.many(q.resume,n);f.many(s.probe.held,n);}
   f.one(c.broken);f.many(c.brokenAt,joints);f.many(c.peak,joints);f.many(c.demand,joints);
   f.many(c.damage,joints);f.many(c.plastic,joints);
   if(!f.ok||c.broken<0||c.broken>joints)return false;

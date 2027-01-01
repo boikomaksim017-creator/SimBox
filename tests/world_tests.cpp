@@ -304,10 +304,57 @@ static void longReplay(){
 }
 #include "mitre_fit.hpp"
 #include "section_pressure.hpp"
+static void sleepTests(){
+ Options o;o.defaults();o.duration=3;o.flex=1;
+ auto& s=bridge;
+ for(int shot=0;shot<2;shot++){
+  s.make(3);s.dims.edge=blockSide;
+  s.add(0,0,0,1500);s.form[0]=CUBOID;s.span[0]={.5f,1.8f,.5f};
+  s.member[0].kind=COLUMN;s.member[0].align(2);
+  if(shot)s.events[s.count++]={{-3,1,0},{1,0,0},0,0,1.5f,100,20,1,.2f};
+  else s.events[s.count++]={{.1f,1.6f,0},{},30.f,1.f,1.5f,0,0,0};
+  assert(world.begin(s,o));
+  while(world.tick<90){
+   assert(world.step());
+   assert(world.activeBodies()+world.sleepingBodies()==world.n);
+   if(world.tick<30)assert(!world.sleeping());
+  }
+  assert(world.n==3&&world.sleeping()&&!world.activeBodies());
+  auto p=world.cache.readings(world.cache.at(90));
+  assert(p[0].joules==0&&p[0].pascals>50000);
+  assert(world.step());
+  if(shot){
+   assert(world.sleeping()&&world.flights[0].count);
+   while(world.tick<115&&world.flights[0].first<0)assert(world.step());
+   assert(world.flights[0].first>=0);
+  }else assert(world.fired[0]);
+  assert(!world.sleeping()&&world.activeBodies()==3);
+  world.stop();
+ }
+ // An eccentric load takes more than a second to exhaust this face.
+ // A velocity-only gate could freeze it before its damage reaches one.
+ s.make(3);s.add(0,0,0);s.add(-1,1,0);s.add(0,1,0);s.add(1,1,0,3.25f*blockKg);
+ s.surface[0].bond=.14f;o.defaults();o.duration=3;
+ int first=0;
+ for(int pass=0;pass<2;pass++){
+  world.sleepDisabled=pass!=0;
+  assert(world.begin(s,o));
+  auto& face=world.structure.joints[world.structure.link[2][3]];
+  while(world.busy&&!face.broken){
+   assert(world.step()&&!world.sleeping());
+   if(world.tick==60)assert(face.damage>0&&face.damage<1);
+  }
+  assert(face.broken&&world.tick>60);
+  if(!pass)first=world.tick;else assert(world.tick==first);
+  world.stop();
+ }
+ world.sleepDisabled=false;
+ printf("Sleep: pressure, charge, CCD and delayed failure at tick %d PASS\n",first);
+}
 int main(){
  mitreFitTests();
  contacts();bearingContacts();tetherMasonry();
- world.detect();longReplay();localImpact();atmosphere();Options opt;opt.defaults();opt.duration=4;
+ world.detect();sleepTests();longReplay();localImpact();atmosphere();Options opt;opt.defaults();opt.duration=4;
  bridge.make(2);run(opt);
  assert(world.moving==0);
  float initial=eastHeight(0);
