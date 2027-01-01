@@ -427,9 +427,26 @@ inline V solidCenter(V anchor,Paint p){
 }
 constexpr int MAX_CONNECTIONS=MAX_N*3;
 struct Connection {int a,b;float limit;}; // Unordered pair of scene indices, strength in kN.
+// Names belong to scene objects, never to the paint used for a new brush.
+// Use the printable ASCII and two-byte Cyrillic supported by the editor.
+struct ObjectName {
+ char value[48];
+ int length()const{
+  for(int i=0;i<int(sizeof(value));i++){
+   byte c=value[i];
+   if(!c)return i;
+   if(c==208||c==209){
+    if(++i>=int(sizeof(value))||(byte(value[i])&192)!=128)return -1;
+   }else if(c<32||c>126)return -1;
+  }
+  return -1;
+ }
+ bool valid()const{return length()>=0;}
+};
 struct Scene {
  int jointCount;
  Connection joints[MAX_CONNECTIONS];
+ ObjectName name[MAX_N];
  V shift[MAX_N];
  V span[MAX_N];Member member[MAX_N];
  Dimensions dims;
@@ -441,6 +458,7 @@ struct Scene {
  }
  void fromDensity(int i){kg[i]=referenceDensity(i)*paintVolume(paint(i),dims.edge);}
  const char* title(int i)const{return recipes.has(recipe[i])?recipes.get(recipe[i]).name:palette[surface[i].kind].title;}
+ const char* objectTitle(int i)const{return name[i].value[0]?name[i].value:paint(i).shapeTitle();}
  const char* ballTitle(Event e)const{
   return recipes.has(e.ball.recipe)?recipes.get(e.ball.recipe).name:e.material?palette[e.material-1].title:"Свой шар";
  }
@@ -468,9 +486,9 @@ struct Scene {
   member[i]=m.member;part[i]=m.part;recipe[i]=m.recipe;
   form[i]=m.form;surface[i]=m.surface;kg[i]=m.kg;
  }
- void add(float x,float y,float z,float mass=blockKg){if(!limits.blocks)limits=Limits::standard();if(n>=limits.blocks)return;if(!n&&!dims.edge)dims=Dimensions::standard();set(n,palette[0].paint);kg[n]=mass;home[n++]={x*pitch,(y+.5f)*pitch,z*pitch};}
+ void add(float x,float y,float z,float mass=blockKg){if(!limits.blocks)limits=Limits::standard();if(n>=limits.blocks)return;if(!n&&!dims.edge)dims=Dimensions::standard();name[n]={};set(n,palette[0].paint);kg[n]=mass;home[n++]={x*pitch,(y+.5f)*pitch,z*pitch};}
  void erase(int i){
-  --n;home[i]=home[n];set(i,paint(n));
+  --n;home[i]=home[n];set(i,paint(n));name[i]=name[n];name[n]={};
   // Remove incident connections and follow the last piece into its new slot.
   int out=0;
   for(int k=0;k<jointCount;k++){
@@ -483,6 +501,7 @@ struct Scene {
   jointCount=out;
  }
  void make(int type){
+  memset(name,0,sizeof(name));
   limits=Limits::standard();recipes={};dims=Dimensions::standard();n=count=jointCount=0;preset=type;phase=type==2?1:type==0?2:0;
   if(type==3)return;
   if(type==4){apartments();return;}

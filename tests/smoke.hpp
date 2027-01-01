@@ -14,6 +14,10 @@ static void shot(const char* name){
 #include "joints_smoke.hpp"
 #include "bending_smoke.hpp"
 #include "bearing_smoke.hpp"
+#include "inspect_smoke.hpp"
+#include "move_smoke.hpp"
+#include "precision_smoke.hpp"
+#include "visible_smoke.hpp"
 static int smokeTest(){
  app.audio.muteDevice=true;
  auto frame=[](){app.frame(1440,840,.016);if(glGetError()!=0){report("GL error");exit(2);} };
@@ -529,14 +533,14 @@ static int smokeTest(){
  click(1335,180);click(1215,98);
  if(app.map.brush.form!=SPHERE||app.map.brush.surface.kind!=3)return 154;
  if(!app.meter.densityInput)return 155;click(1350,348);enter("2700");key(13);
- if(!app.meter.densityInput||ab(app.map.brush.kg/volume(SPHERE,blockSide)-2700)>.01f)return 155;
+ if(!app.meter.densityInput||ab(app.map.brush.kg/volume(SPHERE,app.scene.dims.edge)-2700)>.01f)return 155;
  click(660,403);if(app.scene.n!=1||app.scene.form[0]!=SPHERE)return 156;
  float originalKg=app.scene.kg[0];
  click(494,141);click(820,236);enter("0,5");key(13);
  click(820,275);enter("0.25");key(13);
  frame();shot("dimensions");click(800,442);
  if(app.scene.dims.edge!=.5f||app.scene.dims.grid!=.25f||ab(app.scene.density(0)-2700)>.01f)return 157;
- key('Z');if(app.scene.dims.edge!=blockSide||app.scene.kg[0]!=originalKg)return 158;
+ key('Z');if(app.scene.dims.edge!=1.f||app.scene.dims.grid!=1.f||app.scene.kg[0]!=originalKg)return 158;
  key('Y');if(app.scene.dims.edge!=.5f)return 159;
  auto& lab=app.scene;lab.make(3);lab.phase=1;lab.dims={.5f,1};
  for(int k=0;k<8;k++)for(int j=0;j<3;j++){
@@ -781,6 +785,10 @@ static int smokeTest(){
  int bearingResult=bearingSmoke();if(bearingResult)return bearingResult;
  int jointResult=jointsSmoke();if(jointResult)return jointResult;
  int flexResult=bendingSmoke();if(flexResult)return flexResult;
+ if(int result=inspectSmoke())return result;
+ if(int result=moveSmoke())return result;
+ if(int result=precisionSmoke())return result;
+ if(int result=visibleSmoke())return result;
  printf("Panel house, density brush, material authoring, map limits, custom ball and undo PASS\n");
  printf("Rendering, input, edit, cancel, playback, event tools, Nodes+ and energy: PASS\n");
  return 0;

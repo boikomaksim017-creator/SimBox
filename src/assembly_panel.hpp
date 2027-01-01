@@ -19,7 +19,7 @@ inline void Application::selectionPanel(){
  label(x+15,y+23,"Выделение",17);
  formatText(s,"%d из %d",count,scene.n);
  label(x+w-15,y+23,s,14,0x86e5e8,2);
- if(count==1)formatText(s,"%s    /    %s",scene.paint(last).shapeTitle(),scene.title(last));
+ if(count==1)formatText(s,"%s    /    %s",scene.objectTitle(last),scene.title(last));
  else if(count)formatText(s,"Общая масса    %.6g кг",mass);
  else formatText(s,"Щёлкните или обведите детали");
  label(x+15,y+52,s,minv(14.f,252*14/maxv(1.f,width(s,14))),muted);
@@ -29,13 +29,27 @@ inline void Application::selectionPanel(){
   if(m.copy(scene))changeTool(STAMP);else notify("Сначала выберите детали");
  }
  if(btn(x+147,y+114,129,32,"Удалить   Del",count?1:0,13))input.press[46]=true;
- if(btn(x+12,y+152,264,31,"Изменить материал",0,13))materialTab=true;
+ if(count==1){
+  if(btn(x+12,y+152,151,31,"Инспектор  Enter",1,14)||(!m.dragging&&input.press[13])){
+   m.beginObject(scene,last);return;
+  }
+  if(btn(x+167,y+152,109,31,"Материал",0,13))materialTab=true;
+ }else if(btn(x+12,y+152,264,31,"Изменить материал",0,13))materialTab=true;
 
  y=280;
  box(x,y,w,174,panel,9);
- label(x+15,y+23,"Перемещение",17);
- label(x+15,y+52,"Стрелки   X / Z       PgUp / PgDn   Y",13,muted);
- number(x+14,y+73,260,"Шаг с Shift, мм",m.fineMM,1,1000,1,"%.1f");
+ if(count>1){
+  int ref=m.reference>0&&m.reference<=scene.n&&m.selected(scene,m.reference-1)?m.reference-1:last;
+  formatText(s,"По высоте детали № %d",ref+1);label(x+14,y+20,s,15);
+  for(int mode=-1;mode<=1;mode++)if(btn(x+12+89*(mode+1),y+39,85,29,mode<0?"Низ":mode>0?"Верх":"Центр",0,13)){
+   if(m.alignY(scene,mode,ref)){mapChanged();notify("Выровнено по высоте");}
+   else notify("Уже выровнено, пересечение или выход за границу");
+  }
+ }else{
+  label(x+15,y+23,"Перемещение",17);
+  label(x+15,y+52,"Стрелки   X / Z       PgUp / PgDn   Y",13,muted);
+ }
+ number(x+14,y+77,260,"Шаг с Shift, мм",m.fineMM,1,1000,1,"%.1f");
  if(btn(x+12,y+119,264,40,"Вплотную    /    2 детали",0,14)){
   if(m.closeGap(scene)){mapChanged();notify("Зазор закрыт");}
   else notify(count!=2?"Выберите две детали":"Нужны две грани с зазором до одной ячейки");

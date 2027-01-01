@@ -1,80 +1,36 @@
-// Part of MapEditor. Precise placement leaves the cell reservation intact so
-// old tools (layers, stamps, flood fill) still have an unambiguous owner.
+// Part of MapEditor. Use real surfaces for attachment and movement.
  int alignMode;
  float limitKN,fineMM;
  bool aligned;
  V snapMark;
- bool freeAnchor(Cell c,Cell size)const{
-  return visitCells(c,size,[&](Cell atCell){return at(atCell)<0;});
- }
- // Draw and install the very same paint. A rounded cell envelope can overlap
- // a neighbour even when the real solids meet exactly. Find a nearby free
- // reservation without displacing the part on screen.
- Cell reserveNear(Cell base,Cell size)const{
-  if(freeAnchor(base,size))return base;
-  for(int r=1;r<=4;r++)for(int dy=-2;dy<=2;dy++)
-   for(int dz=-2;dz<=2;dz++)for(int dx=-2;dx<=2;dx++){
-    if(dx*dx+dy*dy+dz*dz!=r)continue;
-    Cell c={base.x+dx,base.y+dy,base.z+dz};
-    if(freeAnchor(c,size))return c;
-   }
-  return base;
- }
  // axis = 0,1,2. A picked profile may have recessed surfaces, so its
  // actual ray intersection takes precedence over its outer dimensions.
  bool snapToFace(const Scene& s,int hit,int axis,int side,V cursor,Cell& target,Paint& ink){
   Paint base=s.paint(hit);
   if((base.form!=CUBOID&&base.form!=BLOCK)||ink.form!=CUBOID)return false;
   base.part=0; // placing on an object's physical collider creates no weld
-  auto ref=envelope(s.home[hit],base);
-  V half=ink.span*.5f,desired={};
-  for(int j=1;j<=3;j++){
-   float center=component(ref.center,j),a=component(ref.half,j),b=component(half,j);
-   float mouse=component(cursor,j),value=center;
-   if(j==axis+1){
-    float plane=base.member.profile()?mouse:center+a*side;
-    value=plane+side*b;
-   }else if(alignMode==2)value=mouse;
-   else if(!alignMode){
-    // Magnetic edges and centre lines. Between these use centimetre
-    // increments relative to the reference face, independent of cell pitch.
-    float diff=mouse-center;
-    if(ab(diff)>.22f*a){
-     if(a>b&&a-ab(diff)<=b+.12f)value=center+(diff>0?a-b:b-a);
-     else if(a<=b&&ab(diff)>.76f*a)value=center+(diff>0?a-b:b-a);
-     else if(a>b+.12f){
-      float step=.01f/s.dims.unit();
-      value=center+rounded(diff/step)*step;
-     }
-    }
-   }
-   desired+=directionOf(j)*value;
-  }
-  // An upright wall or column next to an existing one should share the
-  // floor even when the two heights differ.
-  if(axis!=1&&alignMode==0&&desired.y<half.y)desired.y=ref.center.y-ref.half.y+half.y;
-  Cell size=footprint(ink);
-  V anchor=desired-envelope({},ink).center;
-  Cell atFace=gridCell(anchor,s.phase);
-  // For a stack of thin parts prefer successive indexed layers.
-  if(axis==0)atFace.x=target.x;
-  if(axis==1)atFace.y=target.y;
-  if(axis==2)atFace.z=target.z;
-  target=reserveNear(atFace,size);
-  if(!inside(target))return false;
-  ink.shift+=desired-envelope(position(target,s.phase),ink).center;
+  V desired=facePosition(s,hit,axis,side,cursor,ink,true);
+  if(!freePosition(s,desired,ink,target))return false;
   return faceCentroid(s.home[hit],base,position(target,s.phase),ink,snapMark);
  }
- bool fineMove(Scene& s,V delta){
-  if(!selection.active||dot(delta,delta)<1.e-12f)return false;
+ bool canShift(const Scene& s,V delta){
+  if(!selection.active)return false;
   gatherObstacles(s,true);
   for(int i=0;i<s.n;i++)if(selected(s,i)){
    Paint ink=s.paint(i);ink.shift+=delta;
-   if(ink.form!=CUBOID||!physicallyFree(s,gridCell(s.home[i],s.phase),ink))return false;
+   if(!fitsMap(s,s.home[i],ink))return false;
+   for(int k=0;k<obstacles;k++){
+    int j=indices[k];
+    if(solidsOverlap(s.home[i],ink,s.home[j],s.paint(j))){obstruction=j;return false;}
+   }
   }
+  return true;
+ }
+ bool fineMove(Scene& s,V delta){
+  if(dot(delta,delta)<1.e-12f||!canShift(s,delta))return false;
   history.mark(s);
   for(int i=0;i<s.n;i++)if(selected(s,i))s.shift[i]+=delta;
-  pruneJoints(s);s.preset=3;dirty=true;return true;
+  reindex(s);pruneJoints(s);s.preset=3;dirty=true;return true;
  }
  // Repair a gap in an older map. Move the upper part for a vertical gap,
  // or the later placed part for a horizontal gap.
@@ -105,7 +61,7 @@
   V point;
   if(!faceCentroid(s.home[moving],body,s.home[other],ref,point))return false;
   for(int k=0;k<s.n;k++)if(k!=moving&&solidsOverlap(s.home[moving],ink,s.home[k],s.paint(k)))return false;
-  history.mark(s);s.shift[moving]=ink.shift;pruneJoints(s);s.preset=3;dirty=true;return true;
+  history.mark(s);s.shift[moving]=ink.shift;reindex(s);pruneJoints(s);s.preset=3;dirty=true;return true;
  }
  SolidSweep sweep;
  int firstJoint[MAX_N],nextJoint[MAX_CONNECTIONS];

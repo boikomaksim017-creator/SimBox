@@ -3,20 +3,38 @@
 inline void Application::screenSelect(){
  auto& m=map;
  if(input.blurred){m.cancel();return;}
+ V ray=cam.ray(input.x,input.y,W,Ht);
+ if(m.movingXZ){
+  // Keep the grab point under the cursor on its original horizontal plane.
+  float t=ab(ray.y)>.00001f?(m.grip.y-cam.p.y)/ray.y:-1.f;
+  if(t<=0||t>300){m.cancel();return;}
+  m.moveDelta=cam.p+ray*t-m.grip;m.moveDelta.y=0;
+  m.blocked=!m.canShift(scene,m.moveDelta);
+  if(!input.hold){
+   m.movingXZ=false;
+   if(m.blocked)notify("Перемещение отменено. Место занято или достигнут край карты");
+   else if(m.fineMove(scene,m.moveDelta))mapChanged();
+  }
+  return;
+ }
  if(!m.dragging){
-  mapHover=hitCell(scene,m,cam.p,cam.ray(input.x,input.y,W,Ht)).index;
+  auto hit=hitCell(scene,m,cam.p,ray);
+  mapHover=hit.index;
   if(mapHover>=0)m.tip=gridCell(scene.home[mapHover],scene.phase);
   if(!input.click)return;
+  if(input.key[17]&&mapHover>=0&&input.hold){
+   if(!m.selected(scene,mapHover)){m.additive=false;m.screenClick(scene,mapHover);}
+   m.grip=cam.p+ray*hit.distance;m.moveDelta={};m.movingXZ=true;
+   notice=fault=nullptr;return;
+  }
   m.pressX=input.x;m.pressY=input.y;
   m.beginScreen(scene,input.key[16]);m.screenClick(scene,mapHover);
   notice=fault=nullptr;
  }
  float dx=(input.x-m.pressX)*S,dy=(input.y-m.pressY)*S;
  if(m.paintedDrag||dx*dx+dy*dy>=16){
-  float x=W*(.5f+.5f*cam.xoff),y=Ht*.5f,f=Ht*cam.focal;
-  ScreenMarquee area(cam.p,cam.r,cam.u,cam.d,(m.pressX-x)/f,(input.x-x)/f,
-                      (y-m.pressY)/f,(y-input.y)/f);
-  m.screenDrag(scene,[&](int i){return area.hits(scene,i);});
+  renderer.pickVisible(scene,m,cam,widthPx,heightPx,m.pressX,m.pressY,input.x,input.y);
+  m.screenDrag(scene,[&](int i){return renderer.visible[i];});
  }
  if(!input.hold)m.dragging=false;
 }

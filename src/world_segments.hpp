@@ -110,7 +110,7 @@ struct MemberMesh {
    if(c.count()==1)continue;
    for(int k=0;k<c.count();k++){
     int body=id(i,k);
-    s.set(body,tiles.paint);s.home[body]=tiles.home(k);
+    s.set(body,tiles.paint);s.home[body]=tiles.home(k);s.name[body]=s.name[i];
     auto join=[&](int previous,int along){
      axis[s.jointCount]=along;
      // Section properties set the real limit in the solver.

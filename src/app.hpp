@@ -234,13 +234,13 @@ struct Application {
   void finish(bool apply){
    if(!active())return;
    if(apply&&changed&&count){
-    double v=0,factor=0;
-    for(int k=0;k<count;k++){
+    double v=0,factor=0;bool negative=buf[0]=='-';
+    for(int k=negative;k<count;k++){
      if(buf[k]=='.')factor=.1;
      else if(factor){v+=(buf[k]-'0')*factor;factor*=.1;}
      else v=v*10+(buf[k]-'0');
     }
-    set(float(v));
+    if(count>int(negative))set(float(negative?-v:v));
    }
    if(!apply&&drag)set(initial);
    *this={};
@@ -249,10 +249,12 @@ struct Application {
    if(c==8||c==46){
     if(!changed||c==46)count=0;
     else if(count)count--;
+   }else if((c==189||c==109)&&low<0&&!count){
+    buf[count++]='-';
    }else if(c==190||c==188||c==110||c==191){
     if(whole||count>=10)return;
     for(int j=0;j<count;j++)if(buf[j]=='.')return;
-    if(!count)buf[count++]='0';
+    if(!count||(count==1&&buf[0]=='-'))buf[count++]='0';
     buf[count++]='.';
    }else if(c>='0'&&c<='9'&&count<11)buf[count++]=char(c);
    else return;
@@ -305,6 +307,9 @@ struct Application {
  bool building;int mapHover;double confirmUntil;int confirmSlot;
  void studioFrame(int w,int h,double dt);
  void studioUI();
+ void objectFrame(int w,int h);
+ void continuousPointer(V ray,int hit,int axis,int side,float distance);
+
  struct Instruments {
   bool ruler,info,dialog,keepDensity,densityInput,loads,canLoad;
   int locked,focus;
@@ -497,7 +502,7 @@ struct Application {
    if(btn(W-335,11,139,35,"Экспорт    V",2,14))showVideo();
    if(btn(W-186,11,166,35,"В редактор    Esc"))edit();
   }
-  else{label(W-108,29,"v0.14.0",13,muted,2);if(btn(W-94,12,74,34,"Tab",0,14))hidden=true;}
+  else{label(W-108,29,"v0.15.0",13,muted,2);if(btn(W-94,12,74,34,"Tab",0,14))hidden=true;}
  }
  void sidebar(){
   float x=17,y=76,w=213;
@@ -1079,6 +1084,7 @@ struct Application {
   }
   options.unitScale=scene.dims.unit();
   editDigits();
+  if(mode==EDIT&&building&&map.itemEdit.open){objectFrame(winW,winH);return;}
   if(mode==EDIT&&!workshop.page&&!meter.dialog&&!environment.open&&!hidden&&!k[17]){
    if(building&&(p['M']||clicked(W*.5f-361,75,133,41)))openWorkshop(1);
    else if(p['P']||(building?clicked(9,Ht-60,130,52):clicked(W-433,11,115,35)))openWorkshop(2);
@@ -1210,5 +1216,6 @@ inline void Application::recoverPanel(){
 #include "environment.hpp"
 #include "sandbox.hpp"
 #include "load_panel.hpp"
+#include "object_panel.hpp"
 #include "instruments.hpp"
 static Application app;

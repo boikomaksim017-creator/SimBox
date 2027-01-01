@@ -39,7 +39,7 @@ struct Recovery {
  const char* framesPath()const{return testing?"Test-Frames.sbd":"SimBox-Frames.sbd";}
  const char* scratchPath()const{return testing?"Test-Resume.tmp":"SimBox-Resume.tmp";}
  bool testing;
- static constexpr u32 magic=0x52425853,version=905;
+ static constexpr u32 magic=0x52425853,version=906;
  static constexpr u32 layout=sizeof(Particle)*127+sizeof(Options)*13+sizeof(ShardWorld::Fragment)*31+sizeof(Scene);
  bool inspect(bool test=false){
   testing=test;enabled=true;pending=warning=false;last={};savedAt=seconds();
@@ -180,7 +180,7 @@ struct Recovery {
   for(u32 i=0;i<sizeof(h);i++)state.digest=(state.digest^((byte*)&h)[i])*16777619u;
   state.one(file.data);state.one(settings);
   if(!state.ok||file.data.n!=h.blocks||!file.verify(file.size())||
-     settings.flex!=int(file.data.version==14)||file.jointCount()>h.joints)return false;
+     settings.flex!=file.flexFlag()||file.jointCount()>h.joints)return false;
   if(settings.device<0||settings.device>=s.compute.devices.n||settings.ramMB<1||settings.ramMB>1048576)return false;
   file.unpack(source,settings);
   if(h.end!=settings.steps()||h.frames!=(h.scan?0:1+int((long long)h.tick*settings.rate/(settings.hz*settings.sub)))||

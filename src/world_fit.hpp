@@ -26,16 +26,52 @@ inline bool fitsMap(const Scene& s,V anchor,Paint p){
         b.x>=-.00001f&&b.y>=-.00001f&&b.z>=-.00001f;
 }
 inline bool fitsMap(const Scene& s,int i){return fitsMap(s,s.home[i],s.paint(i));}
+constexpr float fitTolerance=.00001f; // roundoff near coplanar faces
 inline bool boxesOverlap(ProfileBox a,ProfileBox b){
  V d=a.center-b.center,h=a.half+b.half;
- return ab(d.x)<h.x-.00001f&&ab(d.y)<h.y-.00001f&&ab(d.z)<h.z-.00001f;
+ return ab(d.x)<h.x-fitTolerance&&ab(d.y)<h.y-fitTolerance&&ab(d.z)<h.z-fitTolerance;
+}
+inline bool sphereOverlap(ProfileBox sphere,ProfileBox b,int form){
+ V d=sphere.center-b.center;
+ float r=sphere.half.x-fitTolerance;
+ if(form==SPHERE)r+=b.half.x;
+ else if(prismForm(form)){
+  // Nearest point on the triangular cross-section and extrusion axis.
+  // In the positive half-plane the edge runs from (0,h) to (h,-h).
+  float x=ab(form==PRISM?d.x:d.z),y=d.y,z=ab(form==PRISM?d.z:d.x);
+  float h=b.half.y;
+  if(y< -h){x=maxv(0.f,x-h);y+=h;}
+  else if(2*x+y>h){
+   float t=clamp((x+2*(h-y))*.2f,0.f,h);
+   x-=t;y-=h-2*t;
+  }else x=y=0;
+  d={x,y,maxv(0.f,z-h)};
+ }else d={maxv(0.f,ab(d.x)-b.half.x),maxv(0.f,ab(d.y)-b.half.y),maxv(0.f,ab(d.z)-b.half.z)};
+ return dot(d,d)<r*r;
+}
+inline bool partsOverlap(ProfileBox a,int formA,ProfileBox b,int formB){
+ if(formA==SPHERE)return sphereOverlap(a,b,formB);
+ if(formB==SPHERE)return sphereOverlap(b,a,formA);
+ if(prismForm(formA)||prismForm(formB)){
+  // Editor prisms are upright. Their horizontal slices only shrink
+  // with height, so the lowest common slice is the widest possible.
+  float y=maxv(a.center.y-a.half.y,b.center.y-b.half.y);
+  auto slice=[&](ProfileBox& p,int form){
+   float width=(p.center.y+p.half.y-y)*.5f;
+   if(form==PRISM)p.half.x=width;
+   if(form==PRISM_X)p.half.z=width;
+  };
+  slice(a,formA);slice(b,formB);
+ }
+ return boxesOverlap(a,b);
 }
 inline bool solidsOverlap(V a,Paint pa,V b,Paint pb){
- if(!boxesOverlap(envelope(a,pa),envelope(b,pb)))return false;
- if(!pa.member.profile()&&!pb.member.profile())return true;
+ auto ea=envelope(a,pa),eb=envelope(b,pb);
+ if(!pa.member.profile()&&!pb.member.profile())return partsOverlap(ea,pa.form,eb,pb.form);
+ if(!boxesOverlap(ea,eb))return false;
  Profile x=occupiedBoxes(a,pa),y=occupiedBoxes(b,pb);
  for(int i=0;i<x.count;i++)for(int j=0;j<y.count;j++)
-  if(boxesOverlap(x.boxes[i],y.boxes[j]))return true;
+  if(partsOverlap(x.boxes[i],pa.form,y.boxes[j],pb.form))return true;
  return false;
 }
 inline bool solidsOverlap(const Scene& s,int a,int b){

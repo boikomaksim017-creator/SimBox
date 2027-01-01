@@ -15,7 +15,7 @@ static int membersSmoke(){
  key('K');if(!m.framing()||m.brush.member.kind!=BEAM)return 290;
  click(94,226);if(m.brush.member.kind!=I_BEAM||m.brush.surface.kind!=3)return 291;
  click(155,435);key('1');key('2');key(13);
- if(ab(m.brush.member.wall-.012f)>.00001f)return 292;
+ if(ab(m.brush.member.wall*s.dims.unit()-.012f)>.00001f)return 292;
  click(199,394);if(m.brush.member.axis()!=3)return 293;
  float kg=m.brush.kg;key('J');if(ab(kg-m.brush.kg)>.01f||ab(m.meters.x-.6f)>.001f)return 294;
  key('R');click(625,401);

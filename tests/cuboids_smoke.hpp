@@ -15,10 +15,10 @@ static int cuboidSmoke(){
  click(1335,180);click(1255,98);frame();
  if(!m.placingBar())return 270;
  enter(529,"3,17");enter(567,"0.24");enter(604,"0.41");
- if(len(m.brush.span-V{3.17f,.24f,.41f})>.0001f||
+ if(len(m.brush.span*s.dims.unit()-V{3.17f,.24f,.41f})>.0001f||
     ab(m.brush.kg-3.17f*.24f*.41f*7850.f)>.01f)return 271;
  key('R');click(660,403);
- if(s.n!=1||s.form[0]!=CUBOID||app.options.nodes||ab(s.span[0].z-3.17f)>.0001f)return 272;
+ if(s.n!=1||s.form[0]!=CUBOID||app.options.nodes||ab(s.span[0].z*s.dims.unit()-3.17f)>.0001f)return 272;
  key('Z');if(s.n)return 273;
  key('Y');if(s.n!=1||s.form[0]!=CUBOID)return 274;
  click(1160,98);if(m.brush.form!=BLOCK)return 275;

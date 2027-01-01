@@ -14,8 +14,11 @@ def conflicts(text):
 
 if not conflicts("float noise3(vec3 p) { return p.x; }") or conflicts("float sbStoneHash(vec3 p) { return p.x; }"):
     raise RuntimeError("Broken built-in function name check")
+picker = Path(__file__).resolve().parents[1] / "src/visible_selection.hpp"
+[selection] = re.findall(r'R"GL\((.*?)\)GL"', picker.read_text(encoding="utf-8"), re.S)
+blocks.extend((blocks[0], selection))
 with tempfile.TemporaryDirectory() as output:
-    for label, vert, frag in zip(("scene", "interface", "sky"), blocks[::2], blocks[1::2]):
+    for label, vert, frag in zip(("scene", "interface", "sky", "selection"), blocks[::2], blocks[1::2]):
         paths = []
         for ext, shader in (("vert", vert), ("frag", frag)):
             if conflicts(shader):

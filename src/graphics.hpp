@@ -5,7 +5,7 @@
 void* glAddress(const char*);
 void report(const char*);
 #define FUNCTIONS(X) \
- X(void,DepthMask,byte) X(void,Clear,u32) X(void,ClearColor,float,float,float,float) X(void,Viewport,int,int,int,int) \
+ X(void,ClearBufferuiv,u32,int,const u32*) X(void,DepthMask,byte) X(void,Clear,u32) X(void,ClearColor,float,float,float,float) X(void,Viewport,int,int,int,int) \
  X(void,Enable,u32) X(void,Disable,u32) X(void,BlendFunc,u32,u32) X(u32,GetError) \
  X(u32,CreateShader,u32) X(void,ShaderSource,u32,int,const char**,int*) X(void,CompileShader,u32) \
  X(void,GetShaderiv,u32,u32,int*) X(void,GetShaderInfoLog,u32,int,int*,char*) \
@@ -377,7 +377,7 @@ void main(){
    if(rim<40.){
     vec2 gap=abs(fract(cells+.5)-.5)/max(fwidth(cells),vec2(.0001));
     float guides=1.-min(1.,min(gap.x,gap.y));
-    c=mix(c,vec3(.22,.37,.45),.30*guides);
+    if(workspace.w<1.5)c=mix(c,vec3(.22,.37,.45),.30*guides);
     c=mix(c,vec3(.88,.96,1.),(.21*grid+.12*thick)*(1.-smoothstep(.26,1.,max(scale.x,scale.y))));
     c=mix(c,vec3(1.,.29,.17),.68*max(0.,1.-axis.y*.65));
     c=mix(c,vec3(.10,.51,.84),.68*max(0.,1.-axis.x*.65));
@@ -637,6 +637,7 @@ struct Renderer {
  u32 sky,main,shadow,flat,vao,buffer,depth,fb,ui,vertices,font;
  Instance balls[2*MAX_N+MAX_SHOTS];
  Instance all[12*MAX_N+maxLeaves+10002],rims[MAX_N],panes[MAX_N+1024];int rimCount,wedges;
+#include "visible_selection.hpp"
  bool init(){
 #define LOAD(ret,name,...) if(!(gl##name=(decltype(gl##name))glAddress("gl"#name))){report("OpenGL 3.3 required: gl"#name);return false;}
   FUNCTIONS(LOAD)
@@ -670,6 +671,7 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
   glGenFramebuffers(1,&fb);glBindFramebuffer(0x8d40,fb);
   glFramebufferTexture2D(0x8d40,0x8d00,3553,depth,0);glDrawBuffer(0);glReadBuffer(0);
   if(glCheckFramebufferStatus(0x8d40)!=0x8cd5){report("Depth buffer unavailable");return false;}
+  if(!initPicking()){report("Selection buffer unavailable");return false;}
   glBindFramebuffer(0x8d40,0);
   glGenVertexArrays(1,&ui);glBindVertexArray(ui);glGenBuffers(1,&vertices);glBindBuffer(0x8892,vertices);
   for(int i=0;i<3;i++){glEnableVertexAttribArray(i);glVertexAttribPointer(i,i==2?4:2,i==2?0x1401:0x1406,i==2,sizeof(Vertex),i*8);}
@@ -817,8 +819,8 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
    float highlight=selected==i?1.f:0.f;
    if(edit){
     Cell c=gridCell(scene.home[i],scene.phase);
-    if(edit->slice&&c.y>edit->level)continue;
-    if(edit->selected(scene,i))highlight=2.f;
+    if(!edit->inSlice(scene,i))continue;
+    if(edit->selected(scene,i))highlight=edit->movingXZ&&edit->blocked?4.f:2.f;
     if(edit->tool==FIXTURE&&!edit->blocked&&!edit->overflow&&edit->object<5&&inside(c)&&edit->planned[address(c)])continue;
    }
    if(scene.member[i].profile()){
@@ -976,7 +978,7 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
   glBindTexture(3553,depth);vec(main,"eye",cam.p,cam.xoff);vec(main,"forward",cam.d,0);
   vec(main,"rightAxis",cam.r,2.f*cam.focal*h/w);vec(main,"upAxis",cam.u,2.f*cam.focal);
   vec(main,"mist",{air.start/scene.dims.unit(),air.end/scene.dims.unit(),float(air.fog)},0);
-  V shift=lattice(scene.phase);vec(main,"workspace",{shift.x,shift.z,scene.dims.grid/scene.dims.unit()},edit?1.f:0.f);
+  V shift=lattice(scene.phase);vec(main,"workspace",{shift.x,shift.z,scene.dims.grid/scene.dims.unit()},edit?(edit->continuous()||edit->tool==SELECT?2.f:1.f):0.f);
   glDrawArraysInstanced(4,0,36,n+1);drawDetails();
   if(glass){
    glEnable(0x0be2);glBlendFunc(0x0302,0x0303);glDepthMask(0);

@@ -6,7 +6,7 @@ struct Region {
  void set(Cell p,Cell q){a=lower(p,q);b=upper(p,q);active=true;}
  bool has(Cell c)const{return active&&c.x>=a.x&&c.x<=b.x&&c.y>=a.y&&c.y<=b.y&&c.z>=a.z&&c.z<=b.z;}
 };
-struct ClipboardBlock {Cell offset;Paint ink;};
+struct ClipboardBlock {Cell offset;Paint ink;ObjectName name;};
 struct MapHistory {
  static constexpr int limit=32;
  struct Snapshot {Scene data;Options physics;bool withSettings;};
@@ -31,6 +31,8 @@ enum MapTool {BRUSH,LINE,BOX,FRAME,COAT,ERASE,FILL,PICK,SELECT,STAMP,FIXTURE};
 enum FillMode {FACE_FILL,VOLUME_FILL,EMPTY_FILL};
 struct MapEditor {
 #include "assembly.hpp"
+#include "editor_free.hpp"
+#include "placement.hpp"
  int object,orientation,wide,tall,depth;
  V propShift;
  void chooseObject(int id){
@@ -112,7 +114,7 @@ struct MapEditor {
   meters=directionOf(r.axis())*l+directionOf(axisIndex(r.u))*w+directionOf(axisIndex(r.v))*h;
   cancel();
  }
- bool blocked;
+ bool blocked,appendStamp;
  bool placingBar()const{return tool==BRUSH&&brush.form==CUBOID;}
  void resizeBar(const Scene& s,bool keepDensity,float prev=0){
   if(keepDensity&&prev==0)prev=paintVolume(brush,s.dims.edge);
@@ -127,14 +129,19 @@ struct MapEditor {
    brush.kg=clamp(brush.kg/prev*paintVolume(brush,s.dims.edge),.000001f,1.e9f);
  }
  void indexBlock(const Scene& s,int i,int value){
-  visitCells(gridCell(s.home[i],s.phase),footprint(s.paint(i)),[&](Cell c){
-   grid[address(c)]=value;return true;
+  Cell origin=gridCell(s.home[i],s.phase);
+  if(!inside(origin))return;
+  anchors[address(origin)]=value;
+  if(s.shifted(i))return;
+  visitCells(origin,footprint(s.paint(i)),[&](Cell c){
+   if(value||grid[address(c)]==i+1)grid[address(c)]=value;
+   return true;
   });
  }
  // Logical regions select whole objects through either end. Screen selections
  // can have holes, so their bounding cells alone cannot describe membership.
  Region selection,beforeDrag;
- bool screenMode,explicitSet,wasExplicit,additive;
+ bool screenMode,explicitSet,wasExplicit,additive;int reference;
  byte picked[MAX_N],savedPick[MAX_N];
  bool selected(const Scene& s,int i)const{
   if(!selection.active)return false;
@@ -143,9 +150,9 @@ struct MapEditor {
   return c.x<=selection.b.x&&end.x>=selection.a.x&&
    c.y<=selection.b.y&&end.y>=selection.a.y&&c.z<=selection.b.z&&end.z>=selection.a.z;
  }
- void clearSelection(){selection.active=explicitSet=false;}
+ void clearSelection(){selection.active=explicitSet=false;reference=0;}
  template<class Match> void selectMatching(const Scene& s,Match match){
-  Cell lo={39,63,39},hi={-40,0,-40};
+  Cell lo={39,63,39},hi={-40,0,-40};reference=0;
   for(int i=0;i<s.n;i++){
    picked[i]=match(i);
    if(!picked[i])continue;
@@ -157,7 +164,7 @@ struct MapEditor {
  }
  void selectAll(const Scene& s){
   cancel();screenMode=true;
-  selectMatching(s,[&](int i){return !slice||s.home[i].y<=(level+1)*pitch;});
+  selectMatching(s,[&](int i){return inSlice(s,i);});
  }
  void beginScreen(const Scene& s,bool adding){
   beforeDrag=selection;wasExplicit=explicitSet;additive=adding;
@@ -166,13 +173,14 @@ struct MapEditor {
  }
  void screenClick(const Scene& s,int hit){
   selectMatching(s,[&](int i){return (i==hit)!=(additive&&savedPick[i]);});
+  reference=hit+1;
  }
  template<class Match> void screenDrag(const Scene& s,Match match){
   paintedDrag=true;
   // Rebuild against the original set on every frame, including when a
   // growing marquee is pulled back or dragged over the press position.
   selectMatching(s,[&](int i){
-   return (additive&&savedPick[i])||((!slice||s.home[i].y<=(level+1)*pitch)&&match(i));
+   return (additive&&savedPick[i])||(inSlice(s,i)&&match(i));
   });
  }
  Paint repaint(const Scene& s,int i)const{
@@ -185,26 +193,29 @@ struct MapEditor {
   return p;
  }
  void defaults(){
+  autoHeight=true;atHeight=false;heightM=0;
   meters={2.4f,.3f,.3f};brush=palette[1].paint;tool=BRUSH;radius=0;height=1;slot=1;
   round=true;onSurface=true;fullHeight=true;screenMode=true;propShift={};fineMM=10;limitKN=100;
  }
  void clearPlan(){
   for(int i=0;i<amount;i++)planned[address(plan[i])]=0;
-  amount=0;overflow=openContour=blocked=false;
+  amount=0;overflow=openContour=blocked=freePlan=appendStamp=false;obstruction=replacement=-1;
  }
  void cancel(){
   if(dragging&&tool==SELECT&&screenMode){
    selection=beforeDrag;explicitSet=wasExplicit;
    if(explicitSet)memcpy(picked,savedPick,sizeof(picked));
   }
-  dragging=false;strokeChanged=false;clearPlan();
+  movingXZ=dragging=placingFree=false;strokeChanged=false;clearPlan();
  }
  void reset(const Scene& s){
-  cancel();clearSelection();level=0;slice=false;propShift={};
-  memset(grid,0,sizeof(grid));
-  for(int i=0;i<s.n;i++)indexBlock(s,i,i+1);
+  cancel();clearSelection();level=0;slice=false;propShift={};atHeight=false;
+  reindex(s);
  }
- int at(Cell c)const{return inside(c)?grid[address(c)]-1:-1;}
+ int at(Cell c)const{
+  if(!inside(c))return -1;
+  int i=address(c);return (anchors[i]?anchors[i]:grid[i])-1;
+ }
  void erase(Scene& s,int i){
   indexBlock(s,i,0);
   s.erase(i);
@@ -212,8 +223,8 @@ struct MapEditor {
  }
  void put(Scene& s,Cell c,Paint ink){
   int i=at(c);
-  if(i<0){i=s.n++;s.home[i]=position(c,s.phase);picked[i]=0;}
-  else indexBlock(s,i,0);
+  if(i<0){append(s,c,ink);return;}
+  indexBlock(s,i,0);
   s.set(i,ink);indexBlock(s,i,i+1);
  }
  bool undo(Scene& s,bool redo,Options& options){
@@ -292,14 +303,14 @@ struct MapEditor {
    add(p,brush);
   }
  }
- // Two unshifted bodies cannot overlap if their grid reservations are
- // disjoint. Only compare actual shapes when one has a subcell offset.
+ // The single grid entry for a cell cannot represent every object if
+ // rounded reservations overlap, even for an unshifted open profile.
  void gatherObstacles(const Scene& s,bool moving){
   obstacles=shiftedObstacles=0;
   for(int i=0;i<s.n;i++){
    if(moving&&selected(s,i))continue;
    indices[obstacles++]=i;
-   if(s.shifted(i)){
+   if(s.shifted(i)||s.form[i]==CUBOID){
     indices[obstacles-1]=indices[shiftedObstacles];
     indices[shiftedObstacles++]=i;
    }
@@ -315,34 +326,76 @@ struct MapEditor {
   }
   return true;
  }
- void preview(const Scene& s,Cell a,Cell b){
+ // Check the final shapes together, before changing history. Repainting
+ // can expand a sphere into a cube at the very same fractional position.
+ void beginGeometry(const Scene& s){
+  Scene& d=history.temp;d.n=s.n;
+  for(int i=0;i<s.n;i++){d.home[i]=s.home[i];d.set(i,s.paint(i));indices[i]=0;}
+ }
+ bool checkGeometry(int existing){
+  const Scene& d=history.temp;
+  bool fits=sweep.pairs(d,[&](int a,int b){
+   if((!indices[a]&&!indices[b])||!solidsOverlap(d,a,b))return true;
+   obstruction=a>=existing?-1:indices[a]&&b<existing?b:a;
+   return false;
+  });
+  if(!fits)blocked=true;
+  return fits;
+ }
+ void checkPlanGeometry(const Scene& s){
+  beginGeometry(s);Scene& d=history.temp;
+  for(int k=0;k<amount;k++)if(action(s,k)){
+   int i=appendStamp?-1:at(plan[k]);
+   if(i<0){
+    if(d.n>=s.limits.blocks){overflow=true;return;}
+    i=d.n++;d.home[i]=position(plan[k],s.phase);
+   }
+   indices[i]=1;d.set(i,inks[k]);
+  }
+  checkGeometry(s.n);
+ }
+ void preview(const Scene& s,Cell a,Cell b,const V* cursor=nullptr){
   clearPlan();
+  if(placingBar()&&!replace&&brush.shifted()){previewFree(s,b,brush);return;}
   if(placingBar())add(b,brush);
   else if(tool==FIXTURE)placeObject(s,b);
   else if(tool==STAMP){
    if(s.jointCount+copiedJoints>MAX_CONNECTIONS){overflow=true;return;}
+   appendStamp=floatingStamp();
+   V delta=appendStamp&&cursor?stampShift(s,b,*cursor):V{};
    for(int i=0;i<copied;i++){
-    Cell p=clipboard[i].offset;
-    Paint ink=clipboard[i].ink;ink.part=rotatedPart(ink.part,turns);
-    for(int r=0;r<turns;r++){
-     p={-p.z-footprint(ink).z+1,p.y,p.x};
-     ink.yaw();
+    Cell dst;Paint ink;stampItem(i,b,dst,ink);
+    ink.shift+=delta;
+    if(appendStamp){
+     V home=position(dst,s.phase);
+     if(!ink.validSpan()||!fitsMap(s,home,ink)){overflow=true;return;}
+     // Keep the entire stamp rigid. Move only the storage address if
+     // rotation or a neighbouring object has taken the preferred one.
+     if(!inside(dst)||ownerAt(dst)>=0||planned[address(dst)]){
+      V center=envelope(home,ink).center;
+      if(!freePosition(s,center,ink,dst)){overflow=true;return;}
+     }
     }
-    add({b.x+p.x,b.y+p.y,b.z+p.z},ink);
+    add(dst,ink);
    }
+   if(overflow||amount!=copied){overflow=true;return;}
+   if(appendStamp){checkPlanGeometry(s);return;}
   }else if(tool==BOX||tool==FRAME)rectangle(a,b,s.phase);
   else if(tool==FILL)fill(s,b);
   else if(tool!=PICK&&tool!=SELECT)path(a,b,s.phase);
   // A cuboid is indivisible, including under a multi-cell erase or coat.
   // Reserve every cell before changing history or mutating the scene.
   bool placing=tool!=ERASE&&tool!=COAT&&(tool!=FILL||fillMode==EMPTY_FILL);
+  bool checkShapes=tool==STAMP&&replace;
   if(placing&&amount)gatherObstacles(s,false);
   for(int k=0;k<amount&&!overflow;k++){
    int id=at(plan[k]);
    if(tool==ERASE)continue;
    // Never attach a copied joint to an existing piece skipped by the stamp.
    if(tool==STAMP&&copiedJoints&&id>=0){blocked=true;break;}
-   if(id>=0&&(tool==COAT||tool==FILL)){inks[k]=repaint(s,id);continue;}
+   if(id>=0&&(tool==COAT||tool==FILL)){
+    inks[k]=repaint(s,id);checkShapes|=inks[k].form!=s.form[id];continue;
+   }
    if(id>=0&&s.form[id]==CUBOID){
     if(!(replace&&placingBar()&&equal(plan[k],gridCell(s.home[id],s.phase))))
      blocked=true;
@@ -358,8 +411,11 @@ struct MapEditor {
    });
    if(!fits)blocked=true;
   }
+  if(checkShapes&&!overflow&&!blocked)checkPlanGeometry(s);
  }
  bool action(const Scene& s,int k)const{
+  if(appendStamp)return true;
+  if(freePlan)return replacement<0||!samePaint(s.paint(replacement),inks[k]);
   int i=at(plan[k]);
   if(removeAt(k))return i>=0;
   if(tool==FIXTURE)return i<0||((object<5||replace)&&!samePaint(s.paint(i),inks[k]));
@@ -369,7 +425,11 @@ struct MapEditor {
  }
  int changes(const Scene& s){
   int edits=0,extra=0;
-  for(int k=0;k<amount;k++)if(action(s,k)){edits++;if(at(plan[k])<0)extra++;else if(removeAt(k))extra--;}
+  for(int k=0;k<amount;k++)if(action(s,k)){
+   edits++;
+   if(appendStamp||(freePlan?replacement<0:at(plan[k])<0))extra++;
+   else if(removeAt(k))extra--;
+  }
   if(tool!=ERASE&&s.n+extra>s.limits.blocks)overflow=true;
   return edits;
  }
@@ -378,13 +438,22 @@ struct MapEditor {
   if(overflow||blocked||!edits)return false;
   if(!strokeChanged)history.mark(s);
   strokeChanged=dirty=true;s.preset=3;
+  if(freePlan){
+   if(replacement<0)append(s,plan[0],inks[0]);
+   else{
+    s.set(replacement,inks[0]);reindex(s);pruneJoints(s);
+   }
+   return true;
+  }
   for(int k=0;k<amount;k++)if(action(s,k)){
    if(removeAt(k))erase(s,at(plan[k]));
   }
   for(int k=0;k<amount;k++)if(!removeAt(k)&&action(s,k)){
    int i=at(plan[k]);
-   if(i>=0&&s.form[i]==CUBOID&&(tool==COAT||tool==FILL))s.set(i,inks[k]);
+   if(appendStamp)append(s,plan[k],inks[k]);
+   else if(i>=0&&s.form[i]==CUBOID&&(tool==COAT||tool==FILL))s.set(i,inks[k]);
    else put(s,plan[k],inks[k]);
+   if(tool==STAMP&&k<copied)s.name[at(plan[k])]=clipboard[k].name;
   }
   if(s.jointCount)pruneJoints(s);
   if(tool==STAMP&&amount==copied)for(int k=0;k<copiedJoints;k++){
@@ -412,7 +481,7 @@ struct MapEditor {
    int n=0;
    for(int i=0;i<s.n;i++){
     if(selected(s,i)){indices[i]=-1;continue;}
-    if(n!=i){s.home[n]=s.home[i];s.set(n,s.paint(i));}
+    if(n!=i){s.home[n]=s.home[i];s.set(n,s.paint(i));s.name[n]=s.name[i];}
     indices[i]=n++;
    }
    int count=0;
@@ -421,11 +490,19 @@ struct MapEditor {
     if(a>=0&&b>=0)s.joints[count++]={a,b,c.limit};
    }
    s.jointCount=count;s.n=n;
-   memset(grid,0,sizeof(grid));
-   for(int i=0;i<s.n;i++)indexBlock(s,i,i+1);
+   reindex(s);
    clearSelection();dragging=false;dirty=true;s.preset=3;
    return true;
   }
+  blocked=false;obstruction=-1;
+  bool checkShapes=false;
+  if(!bondOnly)for(int i=0;i<s.n;i++)if(selected(s,i)){
+   Paint p=repaint(s,i);
+   if(p.form==s.form[i])continue;
+   if(!checkShapes)beginGeometry(s);
+   checkShapes=true;indices[i]=1;history.temp.set(i,p);
+  }
+  if(checkShapes&&!checkGeometry(s.n))return false;
   bool changed=false;
   for(int i=s.n-1;i>=0;i--)if(selected(s,i)){
    Paint ink=repaint(s,i);
@@ -471,7 +548,7 @@ struct MapEditor {
   for(int i=0;i<s.n;i++){
    if(!selected(s,i)){indices[i]=-1;continue;}
    Cell c=gridCell(s.home[i],s.phase);indices[i]=copied;
-   origin=lower(origin,c);end=upper(end,lastCell(c,footprint(s.paint(i))));clipboard[copied++]={c,s.paint(i)};
+   origin=lower(origin,c);end=upper(end,lastCell(c,footprint(s.paint(i))));clipboard[copied++]={c,s.paint(i),s.name[i]};
   }
   for(int k=0;k<s.jointCount;k++){
    Connection c=s.joints[k];int a=indices[c.a],b=indices[c.b];
@@ -483,6 +560,7 @@ struct MapEditor {
   }
   return true;
  }
+#include "object_tools.hpp"
 };
 
 // A marquee is a rectangle in perspective, not a region on the ground.
