@@ -359,6 +359,27 @@ struct Application {
   // must never turn into two invalid face numbers on the flexible tab.
   int faceA,faceB,slack,alternate;
   HingeStop stop;bool tune;
+  struct Anchor {
+   float u,v;
+   int part;
+   bool picked;
+   TetherPoint point()const{
+    if(!picked&&u==50&&v==50)return {};
+    return TetherPoint::at(rounded(u*100),rounded(v*100),part);
+   }
+   void read(TetherPoint p){u=p.u()*.01f;v=p.v()*.01f;part=p.part();picked=p.manual();}
+  } anchors[2];
+  int activeEnd,dragEnd;
+  int resolved(const Scene& scene,int end)const{
+   int i=end?b:a,j=end?a:b;
+   Paint p=scene.paint(i);
+   V d=scene.paint(j).stock(scene.home[j])-p.stock(scene.home[i]);
+   return tetherFace(p,d,end?faceB:faceA);
+  }
+  void pinFaces(const Scene& scene){
+   if(!faceA&&anchors[0].point().manual())faceA=resolved(scene,0);
+   if(!faceB&&anchors[1].point().manual())faceB=resolved(scene,1);
+  }
   bool point()const{return pointJoint(kind);}
   bool flexible()const{return tetherJoint(kind);}
   void switchTab(){int prev=kind;kind=alternate;alternate=prev;}
@@ -366,6 +387,7 @@ struct Application {
    Connection c={a,b,limit,byte(kind)};
    if(flexible()){
     c.u=faceA;c.v=faceB;c.axis=slack;
+    c.pointA=anchors[0].point();c.pointB=anchors[1].point();
    }else if(kind!=WELD){
     c.u=point()?u:50;c.v=point()?v:50;c.axis=kind==HINGE?axis:2;if(kind==HINGE)c.stop=stop;
    }
@@ -376,10 +398,13 @@ struct Application {
    stop=c.stop;tune=false;a=c.a;b=c.b;index=k;limit=c.limit;kind=c.kind;
    u=point()?c.u:50;v=point()?c.v:50;axis=kind==HINGE?c.axis:2;
    faceA=flexible()?c.u:0;faceB=flexible()?c.v:0;slack=flexible()?c.axis:0;
+   anchors[0].read(c.pointA);anchors[1].read(c.pointB);dragEnd=0;
    alternate=flexible()?BOLT:ROPE;
   }
   bool another(const Scene& scene);
  } fastener;
+ void tetherPointer();
+ void anchorControls(float x,float y,float w);
  bool tetherControls(float x,float y,const bool* installed);
  bool contactControls(float x,float y,const bool* installed);
  void fastenerPanel(int links);
@@ -597,7 +622,7 @@ struct Application {
    if(btn(W-335,11,139,35,"Экспорт    V",2,14))showVideo();
    if(btn(W-186,11,166,35,"В редактор    Esc"))edit();
   }
-  else{label(W-108,29,"v0.24.0",13,muted,2);if(btn(W-94,12,74,34,"Tab",0,14))hidden=true;}
+  else{label(W-108,29,"v0.25.0",13,muted,2);if(btn(W-94,12,74,34,"Tab",0,14))hidden=true;}
  }
  void sidebar(){
   float x=17,y=76,w=213;

@@ -72,7 +72,7 @@
   return (a==c.a&&b==c.b)||(a==c.b&&b==c.a);
  }
  static bool tetherOccupied(const Scene& s,Connection c,int except=-1){
-  int key=tetherSiteKey(s,c);
+  auto key=tetherSiteKey(s,c);
   for(int k=0;k<s.jointCount;k++){
    auto other=s.joints[k];
    if(k!=except&&tetherJoint(other.kind)&&linksPair(other,c.a,c.b)&&
@@ -101,7 +101,7 @@
     Paint a=s.paint(c.a),b=s.paint(c.b);
     V d=b.stock(s.home[c.b])-a.stock(s.home[c.a]);
     c.u=tetherFace(a,d,c.u);c.v=tetherFace(b,d*(-1),c.v);
-    if(tetherOccupied(s,c,index))return "Эти две точки уже соединены. Измените грань А или Б";
+    if(tetherOccupied(s,c,index))return "Эти две точки уже соединены. Переместите точку А или Б";
    }
    for(int k=0;k<s.jointCount;k++){
     auto other=s.joints[k];
@@ -115,7 +115,8 @@
    }
    if(index>=0){
     auto prev=s.joints[index];
-    if(prev.a==c.a&&prev.kind==c.kind&&prev.u==c.u&&prev.v==c.v&&prev.axis==c.axis&&prev.limit==c.limit&&prev.stop==c.stop)
+    if(prev.a==c.a&&prev.kind==c.kind&&prev.u==c.u&&prev.v==c.v&&prev.axis==c.axis&&prev.limit==c.limit&&prev.stop==c.stop&&
+       prev.pointA==c.pointA&&prev.pointB==c.pointB)
      return "Параметры уже совпадают";
    }
   }

@@ -5,6 +5,7 @@ inline bool Application::FastenerEdit::another(const Scene& scene){
  read(scene,index);
  if(kind==WELD)return false;
  if(flexible()){
+  if(draft().manual()){index=-1;return true;}
   // Try parallel runs across the same two faces first. Auto can alias
   // an explicit face, so compare the resolved pair at both ends.
   auto take=[&](int x,int y){
@@ -17,7 +18,8 @@ inline bool Application::FastenerEdit::another(const Scene& scene){
   const int faces[]={3,4,5,6,1,2};
   for(int x:faces)if(take(x,x))return true;
   for(int x:faces)for(int y:faces)if(x!=y&&take(x,y))return true;
-  return false;
+  // Even when every face centre is taken, allow a custom site.
+  index=-1;return true;
  }
  bool occupied[101][101]={};
  for(int k=0;k<scene.jointCount;k++){
@@ -114,6 +116,52 @@ inline void Application::drawExtension(){
  }
 }
 
+inline void Application::tetherPointer(){
+ auto& f=fastener;
+ if(!input.hold||input.click)f.dragEnd=0;
+ if(!f.flexible()||f.a<0||f.b<0||f.a>=scene.n||f.b>=scene.n)return;
+ f.pinFaces(scene);
+ if(hidden||input.right||input.blurred||meter.loads||meter.ruler||field.active()||
+    overInstruments()||input.x<=247||input.x>=W-315||input.y<170||input.y>Ht-122){
+  f.dragEnd=0;return;
+ }
+ if(!input.click&&!f.dragEnd)return;
+ V ray=cam.ray(input.x,input.y,W,Ht);
+ RayCell h=hitCell(scene,map,cam.p,ray,true);
+ if(h.index!=f.a&&h.index!=f.b){
+  if(input.click)notify("Щёлкните по одной из двух выделенных деталей");
+  return;
+ }
+ int end=h.index==f.b;
+ if(f.dragEnd&&f.dragEnd!=end+1)return;
+ Paint p=scene.paint(h.index);
+ if(p.part||(p.form!=BLOCK&&p.form!=CUBOID)){notify("Выберите плоскую грань детали");return;}
+ int face=2*h.localAxis+(h.localSide>0?1:2);
+ V local=rotate(unturn(p.rotation()),cam.p+ray*h.distance-p.stock(scene.home[h.index]));
+ f.anchors[end].read(tetherPick(p,face,h.part,local));
+ (end?f.faceB:f.faceA)=face;f.activeEnd=end;f.dragEnd=end+1;notice=nullptr;
+}
+
+inline void Application::anchorControls(float x,float y,float w){
+ auto& f=fastener;
+ if(f.a<0||f.b<0||f.a>=scene.n||f.b>=scene.n)return;
+ for(int i=0;i<2;i++){
+  if(btn(x+10+102*i,y+37,96,28,i?"Точка Б":"Точка А",f.activeEnd==i,13))f.activeEnd=i;
+ }
+ int end=f.activeEnd,face=f.resolved(scene,end);
+ auto& a=f.anchors[end];
+ if(scene.member[end?f.b:f.a].profile()&&!a.picked){
+  label(x+12,y+91,"Щёлкните по полке",14,white);
+  label(x+12,y+114,"или стенке профиля",14,muted);
+ }else{
+  const char* names[]={"","X, %","Y, %","Z, %"};
+  number(x+10,y+72,w-20,names[tetherU(face)],a.u,0,100,1,"%.2f");
+  number(x+10,y+105,w-20,names[tetherV(face)],a.v,0,100,1,"%.2f");
+  f.pinFaces(scene);
+ }
+ if(btn(x+10,y+143,w-20,32,"Сбросить точку",0,13)){a.read({});notice=nullptr;}
+}
+
 inline bool Application::tetherControls(float x,float y,const bool* installed){
  auto& f=fastener;
  char text[96];
@@ -124,21 +172,22 @@ inline bool Application::tetherControls(float x,float y,const bool* installed){
   }
   if(installed[i])circle(x+24,top+14,3,0x65efce);
  }
- auto end=[&](float top,const char* name,int id,int other,int& face,u32 color){
+ auto end=[&](float top,const char* name,int id,int side,int& face,u32 color){
   const char* names[]={"Авто","+X","-X","+Y","-Y","+Z","-Z"};
-  Paint p=scene.paint(id);
-  V d=scene.paint(other).stock(scene.home[other])-p.stock(scene.home[id]);
+  auto& anchor=f.anchors[side];
   formatText(text,"%s    Деталь № %d",name,id+1);
   label(x+14,top,text,14,color);
-  formatText(text,"Грань %s",names[tetherFace(p,d,face)]);
+  formatText(text,anchor.point().manual()?"Вручную %s":"Грань %s",names[f.resolved(scene,side)]);
   label(x+274,top,text,13,muted,2);
   for(int j=0;j<=6;j++){
    float left=x+12+(j?54+(j-1)*35:0);
-   if(btn(left,top+14,j?32:51,29,names[j],j==face,13)){face=j;notice=nullptr;}
+   if(btn(left,top+14,j?32:51,29,names[j],j==face,13)){
+    face=j;anchor.read({});f.activeEnd=side;notice=nullptr;
+   }
   }
  };
- end(y+219,"А",f.a,f.b,f.faceA,orange);
- end(y+282,"Б",f.b,f.a,f.faceB,0x65efce);
+ end(y+219,"А",f.a,0,f.faceA,orange);
+ end(y+282,"Б",f.b,1,f.faceB,0x65efce);
  integer(x+14,y+340,260,"Запас длины, %",f.slack,0,100);
  box(x+12,y+380,264,76,0x0d151e,6);
  V a,b;
@@ -483,6 +532,7 @@ inline void Application::selectionPanel(){
   bool reverse=m.reference==first+1;
   m.cancel();notice=nullptr;
   fastener={true,reverse?last:first,reverse?first:last,-2,BOLT,2,50,50,m.limitKN,0,0,0,ROPE};
+  for(auto& anchor:fastener.anchors)anchor.read({});
   if(flexible)fastener.switchTab();
  };
  if(btn(x+185,y+40,91,28,"Крепёж",count==2,14)){

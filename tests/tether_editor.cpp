@@ -77,7 +77,50 @@ static void movement(){
  assert(s.jointCount==1&&s.joints[0].a==0&&s.joints[0].b==1);
 }
 
+static void manual(){
+ reset();
+ m.put(s,{0,0,0},palette[0].paint);
+ m.put(s,{4,0,0},palette[2].paint);m.selectAll(s);
+ Connection c={0,1,16,ROPE,0,3,4};
+ c.pointA=TetherPoint::at(0,10000);c.pointB=TetherPoint::at(8300,2000);
+ assert(!m.editFastener(s,c,-1));
+ Connection reverse={1,0,20,BUNGEE,15,4,3};
+ reverse.pointA=c.pointB;reverse.pointB=c.pointA;
+ assert(m.editFastener(s,reverse,-1));
+ reverse.v=2;reverse.pointB=TetherPoint::at(10000,10000); // The same corner on the adjacent face.
+ assert(m.editFastener(s,reverse,-1));
+ reverse.pointB=TetherPoint::at(5000,7000);
+ assert(!m.editFastener(s,reverse,-1));
+ c.pointA=TetherPoint::at(1800,7600);
+ assert(!m.editFastener(s,c,0));
+ assert(m.undo(s,false,options)&&s.joints[0].pointA.u()==0);
+ assert(m.undo(s,true,options)&&s.joints[0].pointA==c.pointA);
+ assert(m.copy(s)&&m.copiedJoints==2);
+ m.tool=STAMP;m.turns=1;m.preview(s,{10,2,10},{10,2,10});assert(m.apply(s));
+ assert(s.joints[2].pointA==TetherPoint::at(2400,1800));
+ assert(s.joints[2].pointB==TetherPoint::at(8000,8300));
+ Paint p=palette[2].paint;p.form=CUBOID;p.span={2.5f,.5f,.35f};
+ p.member={BEAM,3,2,0};p.mitre={{0,.2f,0},{0,-.8f,.3f}};
+ p.orientation=axisTurn({0,0,1},.6f);
+ for(int shape=0;shape<3;shape++){
+  if(shape){p.mitre={};p.member={shape==1?TUBE:CHANNEL,3,2,.04f};}
+  int count=shape?p.profile().count:1;
+  for(int part=0;part<count;part++)for(byte side=1;side<=6;side++){
+   Paint q=p;auto t=TetherPoint::at(1375,9620,part);byte face=side;
+   V v=tetherLocal(p,side,t);
+   assert(tetherPick(p,side,part,v)==t);
+   V world=rotate(p.rotation(),v);
+   for(int k=0;k<4;k++){
+    q.yaw();yawTether(face,t,1);world={-world.z,world.y,world.x};
+    assert(len(rotate(q.rotation(),tetherLocal(q,face,t))-world)<.00001f);
+   }
+   assert(face==side&&t==TetherPoint::at(1375,9620,part));
+  }
+ }
+ puts("Manual anchors: edges, undo, stamps, mitres, rotated profiles PASS");
+}
+
 int main(){
- options.defaults();install();movement();
+ options.defaults();install();movement();manual();
  puts("Tether editor: spaced anchors, duplicates, edit, undo, removal, movement and stamps PASS");
 }

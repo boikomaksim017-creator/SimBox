@@ -163,14 +163,55 @@ inline byte yawTetherFace(byte face,int turns){
  for(int k=0;k<turns;k++)axis=yawAxis(axis);
  return byte(2*axisIndex(axis)-(axis>0));
 }
-inline int tetherSiteKey(const Scene& s,Connection c){
- V d=s.paint(c.b).stock(s.home[c.b])-s.paint(c.a).stock(s.home[c.a]);
- int a=tetherFace(s.paint(c.a),d,c.u),b=tetherFace(s.paint(c.b),d*(-1),c.v);
- return c.a<c.b?a*8+b:b*8+a;
+// Coordinates follow the two remaining local axes in X,Y,Z order.
+inline int tetherU(int face){return face<=2?2:1;}
+inline int tetherV(int face){return face<=4?3:2;}
+inline void yawTether(byte& face,TetherPoint& point,int turns){
+ for(int i=0;i<turns;i++){
+  if(point.manual()){
+   int u=point.u(),v=point.v(),p=point.part();
+   point=face<=4?TetherPoint::at(10000-v,u,p):TetherPoint::at(v,u,p);
+  }
+  face=yawTetherFace(face,1);
+ }
 }
-inline V tetherAnchor(V center,Paint p,V towards,int face){
- int pick=tetherFace(p,towards,face);
+inline ProfileBox tetherBox(Paint p,int part){
+ if(p.member.profile()){
+  auto g=p.profile();auto b=g.boxes[part];b.center+=g.centroid;return b;
+ }
+ float h=p.side()*.5f;
+ return {{},p.form==BLOCK?V{h,h,h}:p.span*.5f};
+}
+// A mitred end is a plane whose longitudinal position varies over
+// the section. Parameterise even the side faces between both cut ends.
+inline void tetherCut(Paint p,V& center,V& half,V local){
+ if(!p.mitre.any())return;
+ V axis=directionOf(p.member.axis());
+ float lo=dot(p.mitre.lo,local),hi=dot(p.mitre.hi,local);
+ center+=axis*((lo+hi)*.5f);half+=axis*((hi-lo)*.5f);
+}
+inline TetherPoint tetherPick(Paint p,int face,int part,V local){
+ auto box=tetherBox(p,part);
+ tetherCut(p,box.center,box.half,local);
+ auto coord=[&](int axis){
+  float t=component(local-box.center,axis)/component(box.half,axis);
+  return rounded(clamp(5000.f*(1+t),0.f,10000.f));
+ };
+ return TetherPoint::at(coord(tetherU(face)),coord(tetherV(face)),part);
+}
+inline V tetherLocal(Paint p,int pick,TetherPoint location){
  int axis=(pick+1)/2;float sign=pick%2?1.f:-1.f;
+ if(location.manual()){
+  auto b=tetherBox(p,location.part());
+  int u=tetherU(pick),v=tetherV(pick);
+  auto map=[&](){
+   return b.center+directionOf(axis)*(sign*component(b.half,axis))+
+    directionOf(u)*((location.u()-5000)*.0002f*component(b.half,u))+
+    directionOf(v)*((location.v()-5000)*.0002f*component(b.half,v));
+  };
+  if(p.mitre.any())tetherCut(p,b.center,b.half,map());
+  return map();
+ }
  V point=directionOf(axis)*(sign*.5f*p.side());
  if(p.member.profile()){
   // Use the nearest exposed flange or web instead of the hollow centre.
@@ -189,18 +230,47 @@ inline V tetherAnchor(V center,Paint p,V towards,int face){
   point={};
   for(int i=0;i<8;i++)if(bool(i&(1<<(axis-1)))==(sign>0))point+=p.corner(i)*.25f;
  }
- return center+rotate(p.rotation(),point);
+ return point;
 }
 inline bool tetherEnds(V a,Paint pa,V b,Paint pb,Connection c,V& x,V& y){
  if(!tetherJoint(c.kind)||!c.validFastener()||pa.part||pb.part||
     (pa.form!=BLOCK&&pa.form!=CUBOID)||(pb.form!=BLOCK&&pb.form!=CUBOID))return false;
  V ca=pa.stock(a),cb=pb.stock(b);
- x=tetherAnchor(ca,pa,cb-ca,c.u);y=tetherAnchor(cb,pb,ca-cb,c.v);
+ auto valid=[](Paint p,TetherPoint t){return t.part()<(p.member.profile()?p.profile().count:1);};
+ if(!valid(pa,c.pointA)||!valid(pb,c.pointB))return false;
+ x=ca+rotate(pa.rotation(),tetherLocal(pa,tetherFace(pa,cb-ca,c.u),c.pointA));
+ y=cb+rotate(pb.rotation(),tetherLocal(pb,tetherFace(pb,ca-cb,c.v),c.pointB));
  return len(y-x)>fitTolerance;
 }
 inline bool tetherEnds(const Scene& s,Connection c,V& x,V& y){
  return c.a>=0&&c.a<s.n&&c.b>=0&&c.b<s.n&&c.a!=c.b&&
   tetherEnds(s.home[c.a],s.paint(c.a),s.home[c.b],s.paint(c.b),c,x,y);
+}
+// Canonicalise both ends in local coordinates. Shared edges and the
+// automatic centre alias the same physical site, independent of order.
+struct TetherSite {
+ struct End {
+  int x,y,z;
+  bool operator==(const End&)const=default;
+  u32 hash()const{return hash32(x)^hash32(31u*y)^hash32(101u*z);}
+ };
+ End a,b;
+ bool operator==(const TetherSite&)const=default;
+ u32 hash()const{return hash32(a.hash())^b.hash();}
+};
+inline TetherSite tetherSiteKey(const Scene& s,Connection c){
+ Paint pa=s.paint(c.a),pb=s.paint(c.b);
+ V d=pb.stock(s.home[c.b])-pa.stock(s.home[c.a]);
+ auto end=[](Paint p,V toward,int face,TetherPoint point){
+  V v=tetherLocal(p,tetherFace(p,toward,face),point);
+  auto coord=[&](int a){
+   float span=p.form==BLOCK?p.side():component(p.span,a);
+   return rounded(component(v,a)*100000.f/span);
+  };
+  return TetherSite::End{coord(1),coord(2),coord(3)};
+ };
+ auto a=end(pa,d,c.u,c.pointA),b=end(pb,d*(-1.f),c.v,c.pointB);
+ return c.a<c.b?TetherSite{a,b}:TetherSite{b,a};
 }
 // A fastener must land on material. Work on the actual rectangles of
 // each flange/web, so a tube's bore never becomes a fastening surface.
@@ -250,7 +320,7 @@ inline bool jointSite(const Scene& s,Connection c,JointSite& site){
 inline void yawFastener(const Scene& s,Connection& c,int turns){
  if(!turns||c.kind==WELD)return;
  if(tetherJoint(c.kind)){
-  c.u=yawTetherFace(c.u,turns);c.v=yawTetherFace(c.v,turns);return;
+  yawTether(c.u,c.pointA,turns);yawTether(c.v,c.pointB,turns);return;
  }
  JointSite site;
  if(!jointSite(s,c,site))return;

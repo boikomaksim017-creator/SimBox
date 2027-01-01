@@ -100,7 +100,7 @@ inline void Application::fileCommand(bool save,bool quick){
 }
 
 struct RayCell {int index,axis,side;float distance;int localAxis,localSide,part;};
-static RayCell hitCell(const Scene& scene,const MapEditor& m,V eye,V ray){
+static RayCell hitCell(const Scene& scene,const MapEditor& m,V eye,V ray,bool physical=false){
  float best=300;RayCell hit={-1,1,1};
  for(int i=0;i<scene.n;i++){
   if(!m.inSlice(scene,i))continue;
@@ -110,7 +110,7 @@ static RayCell hitCell(const Scene& scene,const MapEditor& m,V eye,V ray){
   float t=scene.mitre[i].any()?mitreEntry(p,dir,scene.paint(i),axis,sign):
    scene.member[i].profile()?profileEntry(p,dir,scene.paint(i).profile(),axis,sign,&part):
    solidEntry(p,dir,scene.form[i],axis,sign,
-                      scene.form[i]||scene.shifted(i)?scene.side(i)*.5f:pitch*.5f,scene.halfSize(i));
+                      physical||scene.form[i]||scene.shifted(i)?scene.side(i)*.5f:pitch*.5f,scene.halfSize(i));
   if(t>=best)continue;
   int localAxis=axis,localSide=sign;
   if(scene.turned(i)||scene.mitre[i].any()){
@@ -534,13 +534,7 @@ inline void Application::studioUI(){
   auto& f=fastener;
   JointSite site;
   if(f.flexible()){
-   label(x+15,y+51,fastenerName(f.kind),15,white);
-   label(x+15,y+78,"Только на растяжение",14,0x86e5e8);
-   label(x+15,y+102,f.kind==BUNGEE?"Сильно растягивается":f.kind==STEEL_CABLE?
-     "Почти не растягивается":"Слегка растягивается",13,muted);
-   rect(x+15,y+119,w-30,1,border);
-   label(x+15,y+140,"X, Y, Z    Оси детали",13,white);
-   label(x+15,y+164,"Авто    Грань к соседу",13,muted);
+   anchorControls(x,y,w);
   }else if(jointSite(scene,f.draft(),site)){
    float scale=scene.dims.unit();
    formatText(s,"Контакт    %.4g м²",site.area*scale*scale);
@@ -926,6 +920,7 @@ inline void Application::studioUI(){
    tip=s;
   }
  }
+ else if(fastener.open&&fastener.flexible())tip="ЛКМ    Поставить или тянуть точку на детали      ПКМ    Обзор      Esc    Выход";
  else if(fastener.open)tip=fastener.index>=0&&scene.joints[fastener.index].kind!=WELD?
   "«+ Ещё»    Добавить крепление      Z    Отмена      Esc    К выделению":
   "ПКМ    Обзор      Z    Отмена      Y    Повтор      Esc    К выделению";
@@ -1037,7 +1032,7 @@ inline void Application::studioFrame(int w,int h,double dt){
    map.atHeight=true;
   }
  }
- if(!fastener.open)studioPointer();
+ if(!fastener.open)studioPointer();else tetherPointer();
  if(!hidden)studioUI();
  else if(p[32])start(false);
  Scene& shown=map.showTransform()||map.dock.show?map.history.temp:scene;

@@ -53,8 +53,8 @@
   for(int k=0;k<s.jointCount;k++){
    auto& c=s.joints[k];
    if(tetherJoint(c.kind)){
-    if(indices[c.a])c.u=yawTetherFace(c.u,1);
-    if(indices[c.b])c.v=yawTetherFace(c.v,1);
+    if(indices[c.a])yawTether(c.u,c.pointA,1);
+    if(indices[c.b])yawTether(c.v,c.pointB,1);
    }else if(indices[c.a])yawFastener(s,c,1);
   }
   reindex(s);pruneJoints(s);

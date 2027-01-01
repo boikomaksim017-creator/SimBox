@@ -111,6 +111,32 @@ static int tetherSmoke(){
  if(s.jointCount!=1||s.joints[0].kind!=STEEL_CABLE||s.joints[0].axis!=20||
     app.renderer.hardware.visible!=1)return 774;
  app.clock+=10;app.mouseX=40;app.mouseY=27;frame();shot("tethers");
+ // Move both ends on the visible front faces, then type a precise height.
+ auto& f=app.fastener;
+ auto place=[&](int i,float x,float y){
+  Point p=app.cam.project(s.center(i)+V{x,y,.21f},W,Ht);
+  click(p.x,p.y);
+ };
+ input.hold=true;place(f.a,0,.1f);
+ Point drag=app.cam.project(s.center(f.a)+V{-.08f,.6f,.21f},W,Ht);
+ app.mouseX=drag.x*S;app.mouseY=drag.y*S;frame();input.hold=false;frame();
+ place(f.b,.08f,-.5f);frame();
+ auto c=f.draft();
+ if(c.u!=5||c.v!=5||!c.pointA.manual()||!c.pointB.manual()||
+    ab(c.pointA.v()-7500)>40||ab(c.pointB.u()-7000)>120||s.joints[0].manual())return 781;
+ click(170,595);key('3');key('0');key(13);frame();
+ if(f.draft().pointB.v()!=3000)return 782;
+ panel(64,560);frame();
+ if(!s.joints[0].manual()||s.joints[0].pointB.v()!=3000)return 783;
+ app.clock+=10;app.mouseX=40;app.mouseY=27;frame();shot("manual-anchors");
+ panel(217,85);place(f.a,.05f,.3f);panel(64,560);frame();
+ if(s.jointCount!=2||s.joints[0].pointA==s.joints[1].pointA)return 784;
+ panel(216,562);frame();
+ if(s.jointCount!=1)return 785;
+ click(122,636);frame();if(f.draft().pointA.manual())return 787;
+ // Restore the original facing centres before the calibrated break test.
+ panel(28,246);panel(28,309);panel(62,560);frame();
+ if(s.joints[0].manual())return 786;
  key(27);
  // Stretch through the slack, tear once, then seek through the transition.
  s.joints[0].limit=.1f;

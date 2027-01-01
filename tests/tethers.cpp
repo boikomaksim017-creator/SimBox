@@ -167,6 +167,53 @@ static void beamEnds(){
  assert(!sim.connections.broken&&sim.connections.peak[0]>0);
  sim.stop();
 }
+static void manualAnchors(){
+ reset();opt.defaults();opt.duration=2;opt.wear=WearSettings::standard();
+ int beam=box({0,4.18f,0},{6.6f,.36f,.42f},3,1800,{"Балка"});
+ for(int sign=-1;sign<=1;sign+=2){
+  int foot=s.n;s.add(5*sign,0,0);s.fromDensity(foot);
+  int post=box({3.f*sign,2.298f,0},{.5f,3.404f,.5f},0,2042,{"Стойка"});
+  join({foot,post,10000});join({post,beam,10000});
+ }
+ int slab=box({0,1.9f,.45f},{3.6f,.25f,.8f},2,180,{"Подвесная площадка"});
+ for(int sign=-1;sign<=1;sign+=2){
+  Connection link={beam,slab,100,STEEL_CABLE,0,4,3};
+  link.pointA=TetherPoint::at(5000+sign*2000,5000);
+  link.pointB=TetherPoint::at(5000+sign*4000,5000);
+  join(link);
+ }
+ assert(file.encode(s,opt)&&file.data.version==22&&file.verify(file.size()));
+ if(getenv("SIMBOX_PACKAGE_EXAMPLES")){
+  const char* name="Anchors.sbx";int i=0;
+  do{file.path[i]=PathChar(name[i]);}while(name[i++]);
+  assert(!file.exists()&&file.write()&&file.read());
+ }
+ s.make(3);file.unpack(s,opt);
+ V a,b;assert(s.jointCount==6&&tetherEnds(s,s.joints[4],a,b));
+ assert(len(a-V{-1.32f,4,0})<1.e-5f&&len(b-V{-1.44f,2.025f,.45f})<1.e-5f);
+ assert(sim.begin(s,opt));bake();assert(sim.connections.peak[4]>0&&!sim.connections.broken);
+ sim.stop();
+ // Verify the lever arms on the actual children selected during subdivision.
+ s.member[beam].kind=BEAM;s.member[beam].align(1);
+ s.member[slab].kind=SLAB;s.member[slab].align(2);
+ opt.flex=1;
+ assert(sim.begin(s,opt)&&sim.n>s.n);
+ for(int k=4;k<=5;k++){
+  assert(tetherEnds(s,s.joints[k],a,b));
+  auto c=sim.scene.joints[k];auto& anchor=sim.connections.seam[k];
+  assert(len(sim.scene.center(c.a)+anchor.arm-a)<1.e-5f&&len(sim.scene.center(c.b)+anchor.other-b)<1.e-5f);
+  assert(ab(anchor.length-len(b-a))<1.e-5f);
+  assert(ab(anchor.arm.x)<=sim.scene.span[c.a].x*.5f+.0001f);
+  assert(ab(anchor.other.x)<=sim.scene.span[c.b].x*.5f+.0001f);
+ }
+ sim.stop();
+ auto bad=s.joints[4];byte* dest=(byte*)&file.data+file.jointOffset(5);
+ auto reject=[&](){memcpy(dest,&bad,sizeof(bad));file.data.checksum=file.checksum();assert(!file.verify(file.size()));};
+ reject(); // duplicate
+ bad.pointB.second=10001;reject();
+ bad.pointB=TetherPoint::at(9000,2000,3);reject(); // nonexistent flange
+ puts("Manual anchors: parallel cables, SBX 22, load and flex arms PASS");
+}
 int main(){
  sim.detect();
  gantry();
@@ -175,6 +222,6 @@ int main(){
  }
  float rope=extension(ROPE),steel=extension(STEEL_CABLE),elastic=extension(BUNGEE);
  assert(steel<rope&&rope<elastic);
- beamEnds();
+ beamEnds();manualAnchors();
  puts("Tethers: slack, compression, elasticity, rupture, audio, SBX 20 and flex PASS");
 }

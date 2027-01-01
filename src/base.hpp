@@ -513,14 +513,31 @@ struct HingeStop {
  }
  bool operator==(const HingeStop&)const=default;
 };
+// SBX 22. Zero retains the automatic site. Otherwise each axis is in
+// hundredths of a percent. The high two bits identify the picked web/flange.
+struct TetherPoint {
+ unsigned short first,second;
+ bool manual()const{return first||second;}
+ int part()const{return first>>14;}
+ int u()const{return manual()?(first&16383)-1:5000;}
+ int v()const{return manual()?second:5000;}
+ bool valid(int face)const{return !manual()||(face&&u()>=0&&u()<=10000&&v()<=10000);}
+ static TetherPoint at(int u,int v,int part=0){
+  return {static_cast<unsigned short>((part<<14)|(1+u)),static_cast<unsigned short>(v)};
+ }
+ bool operator==(const TetherPoint&)const=default;
+};
 struct Connection {
  int a,b;float limit; // Endpoints and ultimate load in kN
  byte kind,axis,u,v; // Local axis of A (1..3), coordinates on the shared patch (%)
  HingeStop stop;
+ TetherPoint pointA,pointB;
+ bool manual()const{return pointA.manual()||pointB.manual();}
  bool validFastener()const{
   if(kind==HINGE?!stop.valid():!stop.empty())return false;
   // Tethers use two local face selectors and a free-length allowance.
-  if(tetherJoint(kind))return axis<=100&&u<=6&&v<=6;
+  if(tetherJoint(kind))return axis<=100&&u<=6&&v<=6&&pointA.valid(u)&&pointB.valid(v);
+  if(manual())return false;
   return kind==WELD?!(axis||u||v):(kind<FASTENER_COUNT&&axis>=1&&axis<=3&&u<=100&&v<=100);
  }
 };
