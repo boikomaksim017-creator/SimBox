@@ -16,9 +16,10 @@ inline void Application::screenSelect(){
    if(t<=0||t>300){m.cancel();return;}
    m.moveDelta=cam.p+ray*t-m.grip;m.moveDelta.y=0;
   }
+  m.snapMove(scene,input.key[18]);
   m.blocked=!m.canShift(scene,m.moveDelta);
   if(!input.hold){
-   m.movingXZ=false;
+   m.movingXZ=false;m.edgeSnap={};
    if(m.blocked)notify("Перемещение отменено. Место занято или достигнут край карты");
    else if(m.fineMove(scene,m.moveDelta))mapChanged();
   }
@@ -33,7 +34,7 @@ inline void Application::screenSelect(){
      TransformHandles(cam,m,scene).start(m,scene,ray)){
    notice=fault=nullptr;return;
   }
-  m.moveAxis=m.handleMode?0:handleHit();
+  m.edgeSnap={};m.moveAxis=m.handleMode?0:handleHit();
   if(m.moveAxis){
    m.grip=selectionCenter();m.moveDelta={};
    m.movingXZ=input.hold&&axisGrip(cam.p,ray,m.grip,m.moveAxis,m.gripPosition);

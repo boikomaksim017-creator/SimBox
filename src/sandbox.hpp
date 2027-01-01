@@ -879,6 +879,12 @@ inline void Application::studioUI(){
  else if(m.blocked&&m.obstruction>=0){
   formatText(s,"Пересечение     /     %s   № %d",scene.objectTitle(m.obstruction),m.obstruction+1);tip=s;
  }
+ else if(m.showEdges()){
+  formatText(s,"%s      %s      Alt   Свободно",m.edgeSnap.mask==5?"Угол выровнен":"Кромка выровнена",
+             m.movingXZ||m.placingFree?"Отпустите ЛКМ":"ЛКМ   Установить");tip=s;
+ }
+ else if(!m.blocked&&input.key[18]&&(m.movingXZ||(m.placingBar()&&m.freePlan)))
+  tip="Свободно      Отпустите Alt для привязки";
  else if(m.movingXZ&&!m.blocked)tip="Отпустите ЛКМ для перемещения      Esc   Отмена";
  else if(m.transform.active){
   auto& t=m.transform;

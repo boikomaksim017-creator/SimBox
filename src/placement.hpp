@@ -203,7 +203,7 @@
   }else{p.x+=dx;p.z+=dz;}
  }
 
- bool placeFree(const Scene& s,int hit,int axis,int side,V cursor,Cell& target,Paint& ink){
+ bool placeFree(const Scene& s,int hit,int axis,int side,V cursor,Cell& target,Paint& ink,bool allowEdges=true){
   flushRow=aligned=false;
   V half=ink.span*.5f;
   bool face=!atHeight&&hit>=0&&hit<s.n;
@@ -244,6 +244,11 @@
   if(!alignMode&&horizontalSlab(ink)&&!sideSlab&&!oriented&&
      (atHeight||!face||(axis==1&&side>0)||(slab&&axis!=1)))
    dockSlab(s,p,half,ink);
+  if(allowEdges&&!alignMode&&!flushRow){
+   int axes=5;
+   if(face&&axis!=1&&!slab)axes=axis==0?4:1;
+   p+=snapEdges(s,ink,p,axes);
+  }else edgeSnap={};
   if(!freePosition(s,p,ink,target))return false;
   V home=position(target,s.phase);
   if(ink.turned())half=envelope(home,ink).half;

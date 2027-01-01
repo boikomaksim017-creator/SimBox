@@ -385,6 +385,47 @@ inline void Application::selectionPanel(){
  }else label(x+15,y+179,"Разрыв при превышении предела",13,muted);
 }
 
+// Clip each guide to the canvas. At close zoom both endpoints may be
+// outside the window even though the seam is directly under the cursor.
+static void edgeGuides(Camera& camera,const MapEditor::EdgeSnap& e,float unit){
+ constexpr u32 green=0x75ffae,ink=0x10232a;
+ V eye=rotate(unturn(e.frame),camera.p-e.center);
+ for(int axis=1;axis<=3;axis+=2){
+  if(!(e.mask&(1<<(axis-1))))continue;
+  int sides=e.sides[axis/2];
+  bool positive=sides==2||(sides==3&&component(eye,axis)>0);
+  V base=directionOf(axis)*(component(e.half,axis)*(positive?1.f:-1.f));
+  base.y=e.half.y;
+  V reach=directionOf(4-axis)*component(e.half,4-axis);
+  V a=e.center+rotate(e.frame,base-reach),b=e.center+rotate(e.frame,base+reach);
+  float nearA=dot(a-camera.p,camera.d),nearB=dot(b-camera.p,camera.d);
+  if(maxv(nearA,nearB)<.06f)continue;
+  if(nearA<.06f)a+=(b-a)*((.06f-nearA)/(nearB-nearA));
+  else if(nearB<.06f)b+=(a-b)*((.06f-nearB)/(nearA-nearB));
+  Point u=camera.project(a,W,Ht),v=camera.project(b,W,Ht);
+  float dx=v.x-u.x,dy=v.y-u.y,lo=0,hi=1;
+  auto clip=[&](float start,float step,float left,float right){
+   if(ab(step)<.00001f)return start>=left&&start<=right;
+   float t=(left-start)/step,r=(right-start)/step;
+   lo=maxv(lo,minv(t,r));hi=minv(hi,maxv(t,r));return lo<hi;
+  };
+  if(!clip(u.x,dx,250,W-317)||!clip(u.y,dy,170,Ht-122))continue;
+  Point p={u.x+lo*dx,u.y+lo*dy},q={u.x+hi*dx,u.y+hi*dy};
+  line(p.x,p.y,q.x,q.y,6,0xc310232a);line(p.x,p.y,q.x,q.y,3,green);
+  auto marker=[&](Point r){circle(r.x,r.y,6,ink);circle(r.x,r.y,3.8f,green);};
+  if(lo==0)marker(p);
+  if(hi==1)marker(q);
+  float x=(p.x+q.x)*.5f,y=(p.y+q.y)*.5f;
+  float mm=component(e.correction,axis)*unit*1000;
+  char text[56];formatText(text,"%s   %+.1f мм",axis==1?"X":"Z",ab(mm)<.05f?0.:double(mm));
+  float w=width(text,14)+22;
+  if(x-w*.5f>247&&x+w*.5f<W-315&&y>178&&y<Ht-136&&
+     (dx*dx+dy*dy)*(hi-lo)*(hi-lo)>w*w*1.25f){
+   box(x-w*.5f,y-14,w,28,ink);label(x,y,text,14,green,1);
+  }
+ }
+}
+
 // Playback uses the recorded time of each break, never the final state of
 // the solver. Follow the original seam on both pieces after separation.
 inline void Application::connectionOverlay(bool replay){
@@ -396,7 +437,8 @@ inline void Application::connectionOverlay(bool replay){
  struct Caption {float x,y,w;};
  Caption shown[8];int labels=0;
  int manual=replay&&segmented?sim.mesh.firstJoint:scene.jointCount;
- if(!replay&&map.aligned&&!map.blocked&&!map.overflow&&map.amount){
+ if(!replay&&map.showEdges())edgeGuides(cam,map.edgeSnap,scene.dims.unit());
+ else if(!replay&&map.aligned&&!map.blocked&&!map.overflow&&map.amount){
   if(map.flushRow){
    Point a=cam.project(map.seamA,W,Ht),b=cam.project(map.seamB,W,Ht);
    if(minv(a.x,b.x)>248&&maxv(a.x,b.x)<W-315&&minv(a.y,b.y)>164&&maxv(a.y,b.y)<Ht-117){

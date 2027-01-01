@@ -33,13 +33,17 @@ inline void Application::continuousPointer(V ray,int hit,int axis,int side,float
  }
  bool fit=true,box=!furniture&&(ink.form==CUBOID||ink.form==BLOCK);
  if(replacing){
+  m.edgeSnap={};
   auto ref=envelope(scene.home[hit],scene.paint(hit));
   target=gridCell(scene.home[hit],scene.phase);
   V center=ref.center;center.y+=proxy.span.y*.5f-ref.half.y;
   proxy.shift=center-envelope(scene.home[hit],proxy).center;
  }else{
   bool saved=m.atHeight,axes=m.keepAxes;m.atHeight=exact;m.keepAxes=axes||!box;
-  fit=m.placeFree(scene,hit,axis,side,cursor,target,proxy);
+  int mode=m.alignMode;
+  if(input.key[18]&&mode==0)m.alignMode=2;
+  fit=m.placeFree(scene,hit,axis,side,cursor,target,proxy,ink.form==CUBOID);
+  m.alignMode=mode;
   m.atHeight=saved;m.keepAxes=axes;
  }
  if(ink.form==CUBOID)ink=proxy;

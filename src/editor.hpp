@@ -41,6 +41,7 @@ struct MapEditor {
  int groupTool;bool groupStroke;
  bool groupBrush()const{return tool==SELECT&&groupTool>=COAT&&groupTool<=FILL;}
 #include "selected_brush.hpp"
+#include "edge_snap.hpp"
 #include "placement.hpp"
 #include "span.hpp"
 #include "docking.hpp"
@@ -215,7 +216,7 @@ struct MapEditor {
   return p;
  }
  void defaults(){
-  construction=false;workspaces[0]=workspaces[1]={};
+  edgeSnap={};construction=false;workspaces[0]=workspaces[1]={};
   autoHeight=true;atHeight=false;heightM=0;degrees=15.f;percent=125.f;
   meters={2.4f,.3f,.3f};brush=palette[1].paint;tool=BRUSH;radius=0;height=1;slot=1;
   round=true;onSurface=true;fullHeight=true;screenMode=true;propShift={};fineMM=10;limitKN=100;
@@ -229,7 +230,7 @@ struct MapEditor {
    selection=beforeDrag;explicitSet=wasExplicit;
    if(explicitSet)memcpy(picked,savedPick,sizeof(picked));
   }
-  partCount=partSeed=0;dock={};transform.active=false;groupStroke=movingXZ=dragging=placingFree=false;strokeChanged=false;clearPlan();
+  partCount=partSeed=0;edgeSnap={};dock={};transform.active=false;groupStroke=movingXZ=dragging=placingFree=false;strokeChanged=false;clearPlan();
  }
  void reset(const Scene& s){
   cancel();clearSelection();groupTool=handleMode=0;level=0;slice=false;propShift={};atHeight=false;
