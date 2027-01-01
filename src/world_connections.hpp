@@ -1,4 +1,5 @@
 #pragma once
+#include "world_segments.hpp"
 
 // Explicit structural connections are independent of the cell-face bonds.
 // An entry keeps its index throughout a bake. Playback only needs one event
@@ -6,6 +7,7 @@
 struct Connections {
  double brokenAt[MAX_CONNECTIONS];
  float demand[MAX_CONNECTIONS],peak[MAX_CONNECTIONS]; // equivalent kN at the seam
+ float damage[MAX_CONNECTIONS]; // accumulated overload of a member section
  int broken;
 
  struct Seam {
@@ -15,14 +17,23 @@ struct Connections {
  Seam seam[MAX_CONNECTIONS];
  Degrees impulse[MAX_CONNECTIONS];
 
- bool prepare(const Scene& s,const Pose* pose,const LoadPath& loads,const FrameRest& rest){
-  broken=0;
+ bool prepare(const Scene& s,const Pose* pose,const LoadPath& loads,const FrameRest& rest,
+              const MemberMesh* mesh=nullptr,float unit=1){
+  broken=0;firstCut=mesh?mesh->firstJoint:s.jointCount;
   if(s.jointCount<0||s.jointCount>MAX_CONNECTIONS)return false;
+  if(firstCut<0||firstCut>s.jointCount||!(unit>0))return false;
   for(int k=0;k<s.jointCount;k++){
    auto c=s.joints[k];V point;
-   if(c.a<0||c.a>=s.n||c.b<0||c.b>=s.n||c.a==c.b||!(c.limit>=.01f&&c.limit<=1.e8f)||
-      !jointContact(s,c.a,c.b,point))return false;
+   if(c.a<0||c.a>=s.n||c.b<0||c.b>=s.n||c.a==c.b)return false;
    int i=c.a,j=c.b;
+   if(k<firstCut){
+    if(!(c.limit>=.01f&&c.limit<=1.e8f)||!jointContact(s,i,j,point))return false;
+   }else{
+    if(mesh->axis[k]<1||mesh->axis[k]>3||mesh->source[i]!=mesh->source[j])return false;
+    section[k].init(s.paint(i),mesh->axis[k],unit);
+    // Equal pieces meet midway between their actual (profile) centroids.
+    point=(pose[i].p+pose[j].p)*.5f;
+   }
    auto& f=seam[k];f={pose[j].p-pose[i].p,point-pose[i].p,0};
    // The resting solver cancels gravity for equilibrated stacks. Retain
    // the actual share on this bearing face, not the entire floor weight.
@@ -32,7 +43,7 @@ struct Connections {
     for(int t=r.begin;t<r.end;t++)if(loads.links[t].below==j)
      f.bearing=float(loads.links[t].force*.001);
    }
-   brokenAt[k]=-1;peak[k]=demand[k]=f.bearing;
+   brokenAt[k]=-1;damage[k]=0;peak[k]=demand[k]=f.bearing;
   }
   return true;
  }
@@ -98,6 +109,7 @@ struct Connections {
   }
  };
  Tensor inertia[MAX_N];
+#include "world_bending.hpp"
 
  // Solve all six constraints of one pair together. The common rotation
  // follows from angular momentum about the pair centre. The velocity bias
@@ -139,7 +151,8 @@ struct Connections {
   for(int trial=0;trial<=8;trial++){
    for(int i=0;i<s.n;i++)v[i]={vel(body[i]),vector3(body[i].omega)};
    memset(impulse,0,sizeof(Degrees)*s.jointCount);
-   for(int pass=0;pass<opt.passes();pass++)for(int t=0;t<s.jointCount;t++){
+   if(firstCut<s.jointCount)bend(s,opt,poses,body,v,h);
+   else for(int pass=0;pass<opt.passes();pass++)for(int t=0;t<s.jointCount;t++){
     int k=pass&1?s.jointCount-1-t:t;
     if(brokenAt[k]<0)project(k,s.joints[k],v,poses,body,.18f/h);
    }
@@ -149,12 +162,17 @@ struct Connections {
     // Convert the couple to an equivalent force on half a grid pitch.
     // Impulses are in solver units. The limit entered in the UI is in kN.
     float arm=.5f*pitch;
-    float force=root(dot(q.x,q.x)+dot(q.r,q.r)/(arm*arm))*(opt.unitScale*.001f/h);
+    float force=k>=firstCut?section[k].equivalent(q,opt.unitScale,h):
+     root(dot(q.x,q.x)+dot(q.r,q.r)/(arm*arm))*(opt.unitScale*.001f/h);
     if(rest.active(c.a)&&rest.active(c.b))force=maxv(force,seam[k].bearing);
     demand[k]=force;peak[k]=maxv(peak[k],force);
-    if(trial<8&&force>c.limit){brokenAt[k]=time;broken++;}
+    bool fails=k<firstCut?force>c.limit:nextDamage(k,c,opt,h)>=1;
+    if(trial<8&&fails){brokenAt[k]=time;broken++;if(k>=firstCut)damage[k]=1;}
    }
    if(old==broken){
+    // Rejected trials must not age surviving cuts more than once.
+    for(int k=firstCut;k<s.jointCount;k++)if(brokenAt[k]<0)
+     damage[k]=nextDamage(k,s.joints[k],opt,h);
     for(int i=0;i<s.n;i++){
      auto& a=body[i];a.vx=v[i].x.x;a.vy=v[i].x.y;a.vz=v[i].x.z;
      a.omega=axis3(v[i].r);

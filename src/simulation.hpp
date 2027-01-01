@@ -103,7 +103,7 @@ inline V pos(const Particle& a){return {a.x,a.y,a.z};}
 inline V vel(const Particle& a){return {a.vx,a.vy,a.vz};}
 inline V vector3(Axis a){return {a.x,a.y,a.z};}
 inline Axis axis3(V a){return {a.x,a.y,a.z};}
-static_assert(sizeof(Particle)==256&&CUBOID==4);
+static_assert(sizeof(Particle)==272&&CUBOID==4);
 inline void loadProfile(Particle& a,const Profile& g){
  a.sections=g.count;
  for(int k=0;k<g.count;k++){
@@ -159,7 +159,7 @@ struct Piece {
 };
 struct Simulation {
  Flight flights[MAX_SHOTS];
- ProbeTrack probe;LoadPath loads;FrameRest rest;Connections connections;
+ ProbeTrack probe;LoadPath loads;FrameRest rest;Connections connections;MemberMesh mesh;
  LocalTrace local;
  Options opt;Scene scene;Compute compute;Cache cache;
  int n,tick,moving,grid[BUCKETS+MAX_N],pieceCount;
@@ -187,7 +187,7 @@ struct Simulation {
   }
   for(int k=0;k<scene.jointCount;k++){
    auto c=scene.joints[k];
-   if(connections.brokenAt[k]<0&&owner[c.a]==largest)peak=maxv(peak,connections.demand[k]/c.limit);
+   if(connections.brokenAt[k]<0&&owner[c.a]==largest)peak=maxv(peak,connections.demand[k]/connections.limit(k,c,opt));
   }
   MassFrame m={measured.center(),{},float(measured.kg),supported?-1-largest:1+largest,false};
   m.angle=float(acos(clamp(1.-2.*angle,-1.,1.)));m.demand=peak;
@@ -241,6 +241,7 @@ struct Simulation {
   if(!scene.limits.valid()||n>scene.limits.blocks||!scene.recipes.valid())return fail("Проверьте лимиты и материалы");
   if(!scene.dims.valid())return fail("Проверьте размер детали и шаг сетки");
   if(!opts.air.valid()||!(opts.drag>=0&&opts.drag<=3))return fail("Проверьте настройки среды");
+  if(!opts.validFlex())return fail("Для изгиба выберите режим Блоки");
   if(!opts.validSpace()||!opts.impact.valid()||(!opts.nodes&&opts.impact.enabled))return fail("Проверьте параметры Узлов+");
   opt=src.inWorld(opts);
   for(int k=0;k<scene.count;k++){
@@ -259,6 +260,10 @@ struct Simulation {
     ((scene.form[i]||scene.shifted(i))&&opt.nodes))return fail("Проверьте габариты. Для свободных тел выберите Блоки");
   if(opt.adaptive()&&opt.impact.byDensity)
    for(int i=0;i<n;i++)scene.kg[i]=src.bakeMass(i,opt);
+  if(opt.flex){
+   if(!mesh.expand(scene))return fail("Проверьте стыки или уменьшите число деталей для изгиба");
+   n=scene.n;
+  }
   if(!test&&!opt.disk&&!opt.video&&opt.bytes(n)>u64(opt.ramMB)*1048576)return fail("Кэш больше лимита RAM");
   Options budget=opt;
   if(test)for(int i=0;i<scene.count;i++)scene.events[i].delay=0;
@@ -268,6 +273,35 @@ struct Simulation {
   scanning=opt.survey();startTime=seconds();elapsed=0;
   endTick=trial?minv(45,opt.steps()):opt.steps();
   return resetStage(false);
+ }
+ // At most two neighbours along each in-plane direction of a slab.
+ // Refresh both directions before the next Jacobi pass, including on GPU.
+ void refreshSeams(){
+  if(!opt.flex)return;
+  static_assert(MAX_N<=65535);
+  for(int i=0;i<n;i++)memset(body[i].adjacent,0,sizeof(body[i].adjacent));
+  auto add=[&](int i,int j,int from){
+   for(int k=from;k<from+4;k++){
+    auto& x=body[i].adjacent[k];
+    if(x==j+1)break;
+    if(!x){x=static_cast<unsigned short>(j+1);break;}
+   }
+  };
+  for(int k=mesh.firstJoint;k<scene.jointCount;k++)if(connections.brokenAt[k]<0){
+   auto c=scene.joints[k];add(c.a,c.b,0);add(c.b,c.a,0);
+  }
+  // Opposite corners at a plate vertex must not push each other apart
+  // as the plate curves. Stop filtering when both paths have cracked.
+  for(int i=0;i<n;i++)if(scene.member[i].kind==SLAB){
+   auto p=body[i].adjacent;
+   for(int j=0;j<4&&p[j];j++)for(int k=0;k<j;k++){
+    int a=p[j]-1,b=p[k]-1;
+    V d=scene.center(a)-scene.center(b);
+    if((ab(d.x)>.00001f)+(ab(d.y)>.00001f)+(ab(d.z)>.00001f)==2){
+     add(a,b,4);add(b,a,4);
+    }
+   }
+  }
  }
  bool resetStage(bool retain){
   local.reset();for(auto& path:flights)path.reset();
@@ -289,8 +323,11 @@ struct Simulation {
   for(int i=0;i<n;i++)body[i].cellScale=scale;
   structure.build(scene,opt.strength);
   rest.prepare(loads,scene,opt,now,structure.degree);
-  if(!connections.prepare(scene,now,loads,rest))return fail("Проверьте стыки и пределы нагрузок");
-  labelComponents();
+  // Let the entire stack load the elastic sections dynamically. A
+  // pre-balanced stack would cancel the weight that causes deflection.
+  if(opt.flex&&rest.enabled)for(int i=0;i<n;i++)if(scene.member[i].kind)rest.frame[rest.group[i]]=false;
+  if(!connections.prepare(scene,now,loads,rest,opt.flex?&mesh:nullptr,opt.unitScale))return fail("Проверьте стыки и пределы нагрузок");
+  refreshSeams();labelComponents();
   if(opt.nodes){
    Options settings=opt;if(scanning){settings.quality=0;settings.iterations=1;}
    lattice.init(scene,settings,structure.count,scanning,retain);
@@ -771,7 +808,7 @@ struct Simulation {
   if(scene.jointCount){
    double time=(tick+(slice+1.)/opt.slices())/(opt.hz*opt.sub);
    int failed=connections.solve(scene,opt,now,body,rest,structure.velocity,h,time);
-   if(failed){linksLost+=failed;labelComponents();}
+   if(failed){linksLost+=failed;refreshSeams();labelComponents();}
   }
   for(int i=0;i<n;i++)body[i].normalImpulse=0;
   for(int i=0;i<n;i++){
@@ -817,7 +854,7 @@ struct Simulation {
     auto& a=body[i];int ix=bodyCell(a.x,&a),iy=bodyCell(a.y,&a),iz=bodyCell(a.z,&a);
     for(int x=ix-1;x<=ix+1;x++)for(int y=iy-1;y<=iy+1;y++)for(int z=iz-1;z<=iz+1;z++){
      for(int j=grid[bucket(x,y,z)];j>i;j=grid[BUCKETS+j]){
-      auto& b=body[j];if(a.pinned&&b.pinned)continue;
+      auto& b=body[j];if((a.pinned&&b.pinned)||sameSeam(&a,j))continue;
       V d=pos(a)-pos(b);if(!candidate(&a,&b,axis3(d)))continue;
       if(bodyCell(b.x,&b)!=x||bodyCell(b.y,&b)!=y||bodyCell(b.z,&b)!=z)continue;
       Axis normal;float depth;

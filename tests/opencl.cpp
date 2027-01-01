@@ -30,6 +30,14 @@ int main(){
   world.n=2;world.hash(a);world.n=scene.n;
   assert(compute.run({a,b,world.grid,2,0,0,.01f}));
   assert(b[0].y<5&&b[1].y>5.35f);
+  // An intact flex seam has its own constraint. The accelerator must
+  // preserve both neighbour lists and resume contact after a rupture.
+  a[0].adjacent[0]=2;a[1].adjacent[0]=1;
+  assert(compute.run({a,b,world.grid,2,0,0,.01f}));
+  assert(b[0].y==5&&b[1].y==5.35f&&b[0].adjacent[0]==2&&b[1].adjacent[0]==1);
+  b[0].adjacent[0]=b[1].adjacent[0]=0;
+  assert(compute.run({b,a,world.grid,2,0,0,.01f}));
+  assert(a[0].y<5&&a[1].y>5.35f);
  }
  // A block fits into the bore, then touches the inside of the right wall.
  for(float x:{0.f,.31f}){

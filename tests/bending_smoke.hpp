@@ -1,0 +1,66 @@
+#pragma once
+static int bendingSmoke(){
+ auto& s=app.scene;auto& m=app.map;
+ auto frame=[](){app.frame(1440,840,.016);if(glGetError()!=0)exit(2);};
+ auto key=[&](int k){input.press[k]=true;frame();};
+ auto click=[&](int x,int y){app.mouseX=x;app.mouseY=y;input.click=true;frame();};
+ auto view=[](){
+  app.cam.yaw=-.12f;app.cam.tilt=-.21f;app.cam.basis();
+  app.cam.p=V{0,2.2f,0}-app.cam.d*12.7f;
+  app.clock+=10;app.mouseX=40;app.mouseY=29;
+ };
+ app.options.defaults();app.options.duration=2;app.load(0);s.make(3);app.enterStudio();
+ m.replace=false;m.onSurface=true;app.fault=nullptr;
+ // Two identical spans, same falling weight. Only the yield limit and
+ // elastic modulus (via material hardness) differ. Piers stay attached.
+ for(int i=0;i<2;i++){
+  int x=i?5:-5;
+  for(int side=-4;side<=4;side+=8){
+   int id=s.n;Paint base=palette[0].paint;base.kg=500;m.put(s,{x+side,0,0},base);
+   base.form=CUBOID;base.span={.59f,1.8f,.59f};base.shift.y=-.008f;base.kg=1600;
+   m.put(s,{x+side,1,0},base);s.joints[s.jointCount++]={id,id+1,100000};
+  }
+  Paint p=palette[3].paint;p.form=CUBOID;p.span={5.4f,.26f,.57f};p.kg=320;
+  p.member.kind=I_BEAM;p.member.align(1);p.member.wall=.02f;p.shift.y=-.008f;
+  p.surface.hardness=i?5.f:1.75f;m.put(s,{x-4,4,0},p);
+  Paint w=palette[1].paint;w.form=CUBOID;w.kg=250;w.span={.8f,.8f,.8f};
+  w.shift={-.3f,0,-.3f};m.put(s,{x,7,0},w);
+ }
+ app.mapChanged(true);m.chooseMember(s,I_BEAM);view();frame();
+ if(s.n!=12||app.options.flex)return 370;
+ click(1270,384);if(!app.options.flex)return 371;
+ key('Z');if(app.options.flex)return 372;
+ key('Y');if(!app.options.flex)return 373;
+ view();frame();shot("bending-setup");
+ if(!app.file.encode(s,app.options)||app.file.data.version!=14)return 374;
+ if(getenv("SIMBOX_PACKAGE_EXAMPLES")){
+  const char* name="Bending.sbx";int i=0;
+  do{app.file.path[i]=PathChar(name[i]);}while(name[i++]);
+  if(app.file.exists()||!app.file.write()||!app.file.read())return 375;
+ }
+ key(32);while(app.mode==BAKE)app.work();
+ if(app.mode!=PLAYBACK||!app.segmented||s.n!=28||app.mapScene().n!=12)return 376;
+ auto& c=app.sim.connections;auto& mesh=app.sim.mesh;double first=3;
+ for(int k=0;k<s.jointCount;k++)if(c.brokenAt[k]>=0){
+  if(k<mesh.firstJoint||mesh.source[s.joints[k].a]!=4)return 377;
+  first=minv(first,c.brokenAt[k]);
+ }
+ if(first<.59||first>.9)return 378;
+ app.showMass=app.playing=false;app.t=first-.025;view();frame();
+ int weak=mesh.id(4,4),strong=mesh.id(10,4);
+ float sag=app.poses[4].p.y-app.poses[weak].p.y;
+ if(sag<.16f||app.poses[10].p.y-app.poses[strong].p.y<.10f)return 379;
+ shot("bending");
+ app.t=1.18;app.selected=weak;frame();shot("bending-break");
+ if(app.poses[weak].p.y>1.6f||app.poses[strong].p.y<1.8f||app.poses[11].p.y<2.5f)return 380;
+ app.t=0;frame();
+ if(len(app.poses[weak].p-s.center(weak))>.00001f)return 381;
+ key(27);
+ if(app.mode!=EDIT||app.segmented||s.n!=12||s.jointCount!=4||s.span[4].x!=5.4f||
+    !app.file.encode(s,app.options)||app.file.data.version!=14)return 382;
+ key(27);if(app.building)return 383;
+ click(1215,219);if(app.options.flex||s.n!=12)return 384;
+ click(1215,219);if(!app.options.flex)return 385;
+ printf("Bending: two I beams, %.3f m sag, internal break at %.4f s, rewind and SBX14 PASS\n",sag,first);
+ return 0;
+}

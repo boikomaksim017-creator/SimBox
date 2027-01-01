@@ -71,7 +71,10 @@ inline void Application::selectionPanel(){
 // the solver. Follow the original seam on both pieces after separation.
 inline void Application::connectionOverlay(bool replay){
  const u32 good=0x65efce,bad=0xff785c;
- int broken=0,marks=0;
+ int broken=0,marks=0,fractures=0;
+ struct Caption {float x,y,w;};
+ Caption shown[8];int labels=0;
+ int manual=replay&&segmented?sim.mesh.firstJoint:scene.jointCount;
  if(!replay&&map.aligned&&!map.blocked&&!map.overflow&&map.amount){
   Point p=cam.project(map.snapMark,W,Ht);
   if(p.x>248&&p.x<W-315&&p.y>164&&p.y<Ht-117){
@@ -83,7 +86,9 @@ inline void Application::connectionOverlay(bool replay){
   auto c=scene.joints[k];
   double when=replay?sim.connections.brokenAt[k]:-1;
   bool failed=when>=0&&when<=t;
-  if(failed)broken++;
+  bool internal=k>=manual;
+  if(internal&&!failed)continue;
+  if(internal)fractures++;else if(failed)broken++;
   if(marks>=72)continue;
   if(!replay&&((map.slice&&(gridCell(scene.home[c.a],scene.phase).y>map.level||
                             gridCell(scene.home[c.b],scene.phase).y>map.level))||
@@ -105,8 +110,13 @@ inline void Application::connectionOverlay(bool replay){
                           map.selected(scene,c.a)&&map.selected(scene,c.b);
    if(showLabel&&marks<=8){
     char labelKN[90];formatText(labelKN,"%.5g кН",double(c.limit));
-    if(failed)formatText(labelKN,"%.4g кН  /  предел %.4g",double(sim.connections.demand[k]),double(c.limit));
+    if(internal)formatText(labelKN,"Излом  №%d    /    %.3f с",sim.mesh.source[c.a]+1,when);
+    else if(failed)formatText(labelKN,"%.4g кН  /  предел %.4g",double(sim.connections.demand[k]),double(c.limit));
     float size=width(labelKN,13)+18;
+    bool free=true;
+    for(int q=0;q<labels;q++)if(ab(shown[q].x-p.x)<(size+shown[q].w)*.5f+4&&ab(shown[q].y-p.y)<29)free=false;
+    if(!free||labels==8)continue;
+    shown[labels++]={p.x,p.y,size};
     box(p.x-size*.5f,p.y-37,size,25,0xf315202b);
     label(p.x,p.y-25,labelKN,13,failed?bad:good,1);
    }
@@ -114,9 +124,11 @@ inline void Application::connectionOverlay(bool replay){
  }
  if(replay&&!meter.info&&!meter.loads&&!showMass){
   char msg[100];
-  formatText(msg,"Целые стыки    %d       Разрывы    %d",scene.jointCount-broken,broken);
+  if(segmented&&!manual)formatText(msg,"Изломы внутри деталей    %d",fractures);
+  else if(segmented)formatText(msg,"Стыки    %d / %d       Изломы    %d",manual-broken,manual,fractures);
+  else formatText(msg,"Целые стыки    %d       Разрывы    %d",manual-broken,broken);
   float size=width(msg,14)+32;
   box(18,122,size,34,panel);
-  label(34,139,msg,14,broken?bad:good);
+  label(34,139,msg,14,(broken||fractures)?bad:good);
  }
 }

@@ -27,11 +27,19 @@ typedef struct {
  float strike,kg,mu,bounce,normalImpulse;
  Axis radii; // form 4: local half-lengths
  float cellScale;
- // A member is one body. Its disjoint rectangular parts have no separate
+ // Each solid section is one body. Its disjoint rectangular parts have no separate
  // velocities. Offsets and tensor coefficients are in body coordinates.
  int sections;
  Axis centers[4],sizes[4],diagonal,offDiagonal;
+ // One-based neighbours across intact material. These faces transmit
+ // bending and shear through the section solver, not a second contact.
+ unsigned short adjacent[8];
 } Particle;
+FUNC int sameSeam(const Particle* a,int j){
+ if(!a->adjacent[0])return 0;
+ for(int k=0;k<8;k++)if(a->adjacent[k]==j+1)return 1;
+ return 0;
+}
 #define RECT_FORM 4
 #define BUCKETS 16384
 FUNC int cellcoord(float x){float v=x*.96f;return (int)v-(v<(int)v);}
@@ -321,7 +329,7 @@ FUNC void contact(int i,MEM const Particle* state,MEM Particle* out,MEM const in
  float normalSum=0;int touches=0;
  for(int x=ix-1;x<=ix+1;x++)for(int y=iy-1;y<=iy+1;y++)for(int z=iz-1;z<=iz+1;z++){
   for(int j=grid[bucket(x,y,z)];j!=-1;j=grid[BUCKETS+j]){
-   if(j==i)continue;
+   if(j==i||sameSeam(&a,j))continue;
    Particle b=state[j];
    Axis d=ax(a.x-b.x,a.y-b.y,a.z-b.z);
    if(!candidate(&a,&b,d))continue;

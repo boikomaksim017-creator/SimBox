@@ -197,6 +197,8 @@ struct Options{
  Atmosphere air;
  ImpactConfig impact;
  int spatialMM; // Target maximum cell edge for projectile contacts only.
+ int flex; // Expand structural members into deformable sections during baking.
+ bool validFlex()const{return flex==0||(flex==1&&!nodes);}
  bool local()const{return nodes&&impact.enabled==2;}
  bool validSpace()const{return spatialMM>=10&&spatialMM<=500;}
  int localLevel(float edge)const{
@@ -222,7 +224,7 @@ struct Options{
  int minHz()const{return nodes&&!quality?180:120<<quality;}
  int passes()const{return nodes&&!quality?3:2<<quality;}
  int slices()const{return (minHz()+hz*sub-1)/(hz*sub);}
- void defaults(){*this={10,60,60,1,2,1,0,256,9.81f,.12f,.58f,.24f,1.f,false,false,256,false,1,Detail::standard(),1.f,Atmosphere::standard(),ImpactConfig::standard(),40};}
+ void defaults(){*this={10,60,60,1,2,1,0,256,9.81f,.12f,.58f,.24f,1.f,false,false,256,false,1,Detail::standard(),1.f,Atmosphere::standard(),ImpactConfig::standard(),40,0};}
  int frames()const{return duration*rate+1;}
  int steps()const{return duration*hz*sub;}
  u64 bytes(int n)const{return u64(n)*frames()*(sizeof(Pose)+sizeof(Probe)+(nodes?sizeof(NodeShape):0));}
@@ -443,6 +445,7 @@ struct Scene {
   return recipes.has(e.ball.recipe)?recipes.get(e.ball.recipe).name:e.material?palette[e.material-1].title:"Свой шар";
  }
  bool shifted(int i)const{return shift[i].x!=0||shift[i].y!=0||shift[i].z!=0;}
+ bool hasMembers()const{for(int i=0;i<n;i++)if(member[i].kind)return true;return false;}
  bool freeForms()const{for(int i=0;i<n;i++)if(form[i]||shifted(i))return true;return false;}
  V center(int i)const{return solidCenter(home[i],paint(i));}
  V halfSize(int i)const{return form[i]==CUBOID?span[i]*.5f:V{1,1,1}*(blockSide*.5f);}

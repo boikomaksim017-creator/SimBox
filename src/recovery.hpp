@@ -27,10 +27,10 @@ struct TapeIO {
 struct Recovery {
  struct Header {
   u32 magic,version,layout,checksum;
-  int tick,end,scan,frames,blocks;u32 padding;
+  int tick,end,scan,frames,blocks,sections; // editor count and baked body count
   double elapsed;
   u64 length;
-  u32 hash,reserved;
+  u32 hash;int joints; // including internal section links
  } last;
  static_assert(sizeof(Header)==64);
  bool enabled,pending,warning;
@@ -39,7 +39,7 @@ struct Recovery {
  const char* framesPath()const{return testing?"Test-Frames.sbd":"SimBox-Frames.sbd";}
  const char* scratchPath()const{return testing?"Test-Resume.tmp":"SimBox-Resume.tmp";}
  bool testing;
- static constexpr u32 magic=0x52425853,version=904;
+ static constexpr u32 magic=0x52425853,version=905;
  static constexpr u32 layout=sizeof(Particle)*127+sizeof(Options)*13+sizeof(ShardWorld::Fragment)*31+sizeof(Scene);
  bool inspect(bool test=false){
   testing=test;enabled=true;pending=warning=false;last={};savedAt=seconds();
@@ -47,7 +47,8 @@ struct Recovery {
   if(!d.open(statePath(),false))return false;
   if(!d.read(&last,sizeof(last))||last.magic!=magic||last.layout!=layout||last.version!=version||
     last.tick<0||last.tick>=last.end||last.end>480000||last.frames<0||last.frames>60001||
-    last.blocks<1||last.blocks>MAX_N||last.scan<0||last.scan>1){
+    last.blocks<1||last.blocks>last.sections||last.sections>MAX_N||
+    last.joints<0||last.joints>MAX_CONNECTIONS||last.scan<0||last.scan>1){
    warning=true;last={};return false;
   }
   return pending=true;
@@ -89,7 +90,18 @@ struct Recovery {
   f.many(s.damage,n);f.many(s.body,n);f.many(s.now,n);f.many(s.released,n);
   auto& c=s.connections;int joints=s.scene.jointCount;
   f.one(c.broken);f.many(c.brokenAt,joints);f.many(c.peak,joints);f.many(c.demand,joints);
+  f.many(c.damage,joints);
   if(!f.ok||c.broken<0||c.broken>joints)return false;
+  if(f.reading){
+   int broken=0;
+   for(int k=0;k<joints;k++){
+    if(!(c.damage[k]>=0&&c.damage[k]<=1))return false;
+    if(c.brokenAt[k]==-1)continue;
+    if(!(c.brokenAt[k]>=0&&c.brokenAt[k]<=s.opt.duration))return false;
+    ++broken;
+   }
+   if(broken!=c.broken)return false;
+  }
   f.one(g.broken);f.many(g.degree,n);f.many(g.joints,g.count);
   if(!f.ok)return false;
   if(f.reading){
@@ -133,8 +145,12 @@ struct Recovery {
   return f.ok;
  }
  bool save(Simulation& s,MapFile& file,const Scene& source,const Options& options){
-  if(!enabled||!s.busy||s.trial||!file.encode(source,options))return false;
-  Header h={magic,version,layout,0,s.tick,s.endTick,int(s.scanning),s.cache.frames,s.n,0,s.elapsed};
+  if(!enabled||!s.busy||s.trial||options.flex!=s.opt.flex||
+     source.n!=(s.opt.flex?s.mesh.originalN:s.n)||
+     source.jointCount!=(s.opt.flex?s.mesh.firstJoint:s.scene.jointCount)||
+     !file.encode(source,options))return false;
+  Header h={magic,version,layout,0,s.tick,s.endTick,int(s.scanning),s.cache.frames,source.n,s.n,s.elapsed,0,0,s.scene.jointCount};
+  if(pending&&(last.sections!=h.sections||last.blocks!=h.blocks||last.joints!=h.joints))return false;
   int from=pending?last.frames:0;
   if(from>h.frames)return false;
   TapeIO tape={};
@@ -163,11 +179,15 @@ struct Recovery {
   // Include header fields in the checksum without hashing the checksum itself.
   for(u32 i=0;i<sizeof(h);i++)state.digest=(state.digest^((byte*)&h)[i])*16777619u;
   state.one(file.data);state.one(settings);
-  if(!state.ok||file.data.n!=h.blocks||!file.verify(file.size()))return false;
+  if(!state.ok||file.data.n!=h.blocks||!file.verify(file.size())||
+     settings.flex!=int(file.data.version==14)||file.jointCount()>h.joints)return false;
   if(settings.device<0||settings.device>=s.compute.devices.n||settings.ramMB<1||settings.ramMB>1048576)return false;
   file.unpack(source,settings);
   if(h.end!=settings.steps()||h.frames!=(h.scan?0:1+int((long long)h.tick*settings.rate/(settings.hz*settings.sub)))||
      (h.scan&&!settings.survey())||!s.begin(source,settings))return false;
+  // begin rebuilds the member mesh from the editor map. Never decode
+  // solver arrays or frame strides against a different topology.
+  if(s.n!=h.sections||s.scene.jointCount!=h.joints)return false;
   if(!h.scan&&s.scanning){s.scanning=false;if(!s.resetStage(true))return false;}
   // begin/resetStage already wrote the initial pose. Replace it instead
   // of inserting an extra frame at t=0 before the restored prefix.

@@ -28,11 +28,19 @@ typedef struct {
  float strike,kg,mu,bounce,normalImpulse;
  Axis radii; // form 4: local half-lengths
  float cellScale;
- // A member is one body. Its disjoint rectangular parts have no separate
+ // Each solid section is one body. Its disjoint rectangular parts have no separate
  // velocities. Offsets and tensor coefficients are in body coordinates.
  int sections;
  Axis centers[4],sizes[4],diagonal,offDiagonal;
+ // One-based neighbours across intact material. These faces transmit
+ // bending and shear through the section solver, not a second contact.
+ unsigned short adjacent[8];
 } Particle;
+FUNC int sameSeam(const Particle* a,int j){
+ if(!a->adjacent[0])return 0;
+ for(int k=0;k<8;k++)if(a->adjacent[k]==j+1)return 1;
+ return 0;
+}
 #define RECT_FORM 4
 #define BUCKETS 16384
 FUNC int cellcoord(float x){float v=x*.96f;return (int)v-(v<(int)v);}
@@ -273,7 +281,8 @@ FUNC int memberContact(const Particle* a,const Particle* b,Axis d,Axis* normal,f
    if(!primitiveContact(&pa,&pb,delta,&q,&h,skin)||h<best-.000001f)continue;
    if(h>best+.000001f){best=h;n=q;count=0.f;sum=ax(0,0,0);}
    if(product(q,n)<.9999f)continue;
-   if(arm)sum=plus3(sum,plus3(ca,contactArm(&pa,&pb,delta,n,ca,cb)));
+   if(arm)sum=plus3(sum,plus3(ca,contactArm(&pa,&p)SIMBOX"
+R"SIMBOX(b,delta,n,ca,cb)));
    count+=1.f;
   }
  }
@@ -285,8 +294,7 @@ FUNC int memberContact(const Particle* a,const Particle* b,Axis d,Axis* normal,f
 FUNC int solidContact(const Particle* a,const Particle* b,Axis d,Axis* normal,float* depth,float skin){
  return memberContact(a,b,d,normal,depth,skin,0);
 }
-// Inverse principal inertia)SIMBOX"
-R"SIMBOX( times mass, transformed to world coordinates.
+// Inverse principal inertia times mass, transformed to world coordinates.
 FUNC Axis inverseTurn(const Particle* a,Axis v){
  if(a->sections){
   Axis p=a->diagonal,q=a->offDiagonal;
@@ -323,7 +331,7 @@ FUNC void contact(int i,MEM const Particle* state,MEM Particle* out,MEM const in
  float normalSum=0;int touches=0;
  for(int x=ix-1;x<=ix+1;x++)for(int y=iy-1;y<=iy+1;y++)for(int z=iz-1;z<=iz+1;z++){
   for(int j=grid[bucket(x,y,z)];j!=-1;j=grid[BUCKETS+j]){
-   if(j==i)continue;
+   if(j==i||sameSeam(&a,j))continue;
    Particle b=state[j];
    Axis d=ax(a.x-b.x,a.y-b.y,a.z-b.z);
    if(!candidate(&a,&b,d))continue;

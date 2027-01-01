@@ -63,7 +63,7 @@ inline void Application::fileCommand(bool save,bool quick){
    confirmSlot=map.slot;confirmUntil=clock+4;
    notify("В слоте уже есть карта. Повторите сохранение для замены");return;
   }
-  if(!file.encode(scene,options)||!file.write()){fault="Ошибка записи .sbx. Проверьте папку и параметры карты";return;}
+  if(!file.encode(mapScene(),options)||!file.write()){fault="Ошибка записи .sbx. Проверьте папку и параметры карты";return;}
  }else{
   if(!file.read()){fault="Карта не найдена или файл .sbx повреждён";return;}
   map.history.mark(scene,&options);file.unpack(scene,options);map.copied=0;syncTools();setMaterial(map.brush.surface.kind);mapChanged(true);
@@ -205,9 +205,11 @@ inline void Application::studioPointer(){
   if(missFace)m.blocked=true;
   int count=m.changes(scene);
   if(m.dragging&&(stroke||point||!input.hold)){
+   bool firstMember=m.framing()&&!scene.hasMembers();
    if(m.overflow)notify("За границей карты или превышен лимит деталей    P");
    else if(m.blocked)notify(missFace?"Нет контакта с гранью":"Здесь уже есть деталь. Выберите другую точку");
    else if(m.apply(scene)){
+    if(firstMember&&scene.hasMembers())options.flex=1;
     if(m.tool==FILL){
      static char done[100];formatText(done,"Готово    /    %d блоков        Z    Отменить",count);notify(done);
     }
@@ -268,7 +270,7 @@ inline void Application::studioUI(){
  bool open=btn(459,12,95,34,"Открыть",0,14)||(ctrl&&key['O']);
  bool save=btn(560,12,110,34,"Сохранить",0,14)||(ctrl&&key['S']);
  if(fresh||example){
-  m.history.mark(scene);
+  m.history.mark(scene,&options);options.flex=0;
   Limits limits=scene.limits;Recipes previous=scene.recipes;
   if(example)pavilion(scene,m);else scene.make(3);
   scene.recipes=previous;scene.limits=limits;scene.limits.blocks=maxv(scene.n,limits.blocks);
@@ -492,8 +494,9 @@ inline void Application::studioUI(){
  label(x+w-14,y+237,s,13,0x86e5e8,2);
  if(!m.brush.form)number(x+13,y+295,262,"Сцепление",props.bond,0,10,.05f,"%.2f");
  else if(m.framing()){
-  formatText(s,"%s    /    %.5g м³",m.brush.shapeTitle(),double(size));
-  label(x+13,y+309,s,13,orange);
+  if(scene.hasMembers()){
+   if(btn(x+13,y+295,262,28,options.flex?"Изгиб и излом     Вкл":"Изгиб и излом     Выкл",options.flex,14))toggleFlex();
+  }else label(x+13,y+309,"Изгиб и излом    /    Авто",14,orange);
  }else label(x+13,y+309,m.placingBar()?"Соединения    /    Выделение   9":"Свободное тело   /   Без сцепления",13,muted);
  number(x+13,y+332,262,"Прочность",props.hardness,.05f,10,.05f,"%.2f");
  number(x+13,y+369,262,"Трение",props.friction,0,2,.02f,"%.2f");
@@ -573,6 +576,11 @@ inline void Application::studioUI(){
  }else if(btn(458,y+16,111,36,"Замена",m.replace,14))m.replace=!m.replace;
  if(btn(577,y+16,110,36,"Сверху   T",0,13)||key['T'])mapFocus(true);
  if(btn(695,y+16,111,36,"Общий   F",0,13)||key['F'])mapFocus();
+ if(options.flex&&W>=1330){
+  int bodies=MemberMesh::estimate(scene);
+  if(bodies<0)formatText(s,"Лимит превышен");else formatText(s,"%d / %d",bodies,MAX_N);
+  label(827,y+19,"Тел в расчёте",12,muted);label(827,y+44,s,14,bodies<0?orange:white);
+ }
  x=W-373;
  label(x,y+34,"Слот",14,muted);
  integer(x+46,y+19,128,"",m.slot,1,24);

@@ -332,18 +332,32 @@ struct Application {
  void fileCommand(bool save,bool quick);
  void enterStudio();
  ImpactAudio audio;
- Renderer renderer;Simulation sim;Scene scene;Options options;Pose poses[MAX_N];NodeShape recorded[MAX_N];Probe readings[MAX_N];bool wires;
+ Renderer renderer;Simulation sim;Scene scene,design;bool segmented;Options options;Pose poses[MAX_N];NodeShape recorded[MAX_N];Probe readings[MAX_N];bool wires;
  Camera cam;Mode mode;int tool,selected,eventIndex,tab,speedIndex,focusFlight,dragItem,item,threads;
  bool showMass,playing,scrub,hidden,quit,measure,started,modified;double t,clock,noticeUntil;
  const char* notice;float dragX,startValue;Event brush;
  float mouseX,mouseY;int widthPx,heightPx;
  void notify(const char* msg){notice=msg;noticeUntil=clock+4;}
+ // During playback IDs, picks, geometry, export and cache poses must
+ // all use the same expanded scene. Never save those IDs into a map.
+ const Scene& mapScene()const{return segmented?design:scene;}
+ void restoreDesign(){
+  if(segmented){scene=design;segmented=false;}
+ }
+ void toggleFlex(){
+  map.history.mark(scene,&options);
+  options.flex=!options.flex;map.dirty=true;sim.estimate=0;
+  notify(options.flex?"Каркас может гнуться и ломаться":"Каркас из жёстких деталей");
+ }
  void edit(){
+  restoreDesign();
   issue=NO_ISSUE;workshop={};showTrace=showEnergy=false;showImpact=options.adaptive();environment.open=false;meter.reset();audio.pause();sim.stop();mode=EDIT;t=0;playing=scrub=hidden=false;selected=-1;dragItem=0;
   for(int i=0;i<scene.n;i++)poses[i]={scene.center(i),{0,0,0,1}};
  }
  void load(int k){
-  if(scene.n||scene.preset==3)map.history.mark(scene);
+  restoreDesign();
+  if(scene.n||scene.preset==3)map.history.mark(scene,&options);
+  options.flex=0;
   building=false;map.dirty=false;scene.make(k);scene.demo();eventIndex=0;brush=scene.events[0];brush.mass=18;brush.speed=100;brush.diameter=defaultDiameter;
   setMaterial(map.brush.surface.kind);map.copied=0;
   sim.estimate=0;tool=0;tab=0;cam.frame(k);edit();
@@ -378,6 +392,11 @@ struct Application {
   return false;
  }
  void startReplay(bool autoplay){
+  if(sim.opt.flex&&!segmented){
+   design=scene;scene=sim.scene;segmented=true;
+   // Simulation::begin converted shot coordinates into solver units.
+   for(int k=0;k<scene.count;k++)scene.events[k]=design.events[k];
+  }
   issue=NO_ISSUE;mode=PLAYBACK;focusFlight=-1;playing=autoplay;speedIndex=4;
   t=0;selected=-1;showEnergy=showTrace=scrub=false;readFrame();
  }
@@ -478,7 +497,7 @@ struct Application {
    if(btn(W-335,11,139,35,"Экспорт    V",2,14))showVideo();
    if(btn(W-186,11,166,35,"В редактор    Esc"))edit();
   }
-  else{label(W-108,29,"v0.13.0",13,muted,2);if(btn(W-94,12,74,34,"Tab",0,14))hidden=true;}
+  else{label(W-108,29,"v0.14.0",13,muted,2);if(btn(W-94,12,74,34,"Tab",0,14))hidden=true;}
  }
  void sidebar(){
   float x=17,y=76,w=213;
@@ -512,7 +531,7 @@ struct Application {
    label(x,y+12,"Дробление доступно в модели «Узлы»",14,muted);
    if(btn(x,y+38,w,34,"Включить узлы на CPU",2)){
     if(scene.freeForms()){notify("Для узлов оставьте на карте только кубы");return;}
-    options.nodes=true;options.device=0;options.video=false;modified=true;
+    options.nodes=true;options.flex=0;options.device=0;options.video=false;modified=true;
    }
    label(x,y+103,"Точность физики сохранится.",14,white);
    label(x,y+129,"Для записи доступны RAM и диск.",14,muted);
@@ -562,7 +581,7 @@ struct Application {
    for(int i=0;i<4;i++)if(btn(x+i*75,y,71,30,names[i],model==i,13)&&i!=model){
     if(i&&scene.freeForms()){notify("Брусья, шары и призмы работают в модели Блоки");continue;}
     options.nodes=i!=0;options.impact.enabled=i>=2?i-1:0;showImpact=i>=2;
-    if(i){options.device=0;options.video=false;}
+    if(i){options.flex=0;options.device=0;options.video=false;}
     modified=true;
    }
    y+=32;
@@ -570,6 +589,8 @@ struct Application {
     if(btn(x,y,146,26,options.local()?"Точность и масса":"Шаг и масса",showImpact,13))showImpact=true;
     if(btn(x+150,y,146,26,"Общие",!showImpact,13))showImpact=false;
     if(showImpact){impactPanel(x,y+36,w);return;}
+   }else if(!options.nodes&&(options.flex||scene.hasMembers())){
+    if(btn(x,y,w,26,options.flex?"Изгиб и излом     Вкл":"Изгиб и излом     Выкл",options.flex,14))toggleFlex();
    }else label(x,y+11,options.nodes?"8 узлов и 28 связей на блок    /    CPU":"Узлы+    /    Адаптивный шаг при ударе",13,options.nodes?orange:muted);
    y+=30;
    for(int j=0;j<3;j++)if(btn(x+j*100,y,96,29,j==0?"Быстро":j==1?"Баланс":"Точно",options.quality==j,13.5f)){
@@ -694,10 +715,12 @@ struct Application {
   if(options.survey()){Options scan=options;scan.quality=0;steps+=scan.steps()*scan.slices();}
   formatText(v,"%d",steps);label(200,y+25,options.adaptive()?"Мин. шагов":"Шагов решателя",13,muted);label(200,y+57,v,18);
   formatText(v,"%d",options.frames());label(344,y+25,"Снимков",13,muted);label(344,y+57,v,18);
-  u64 bytes=options.bytes(scene.n);
+  int bodies=options.flex?MemberMesh::estimate(scene):scene.n;
+  u64 bytes=options.bytes(maxv(0,bodies));
   bool over=!options.disk&&bytes>u64(options.video?options.videoMB:options.ramMB)*1048576;
   formatText(v,options.fine()?"%.2f МиБ +":"%.2f МиБ",bytes/1048576.);label(482,y+25,options.disk?"Кэш на диске":options.video?"Кэш в VRAM":"Кэш в RAM",13,muted);
-  label(482,y+57,v,18,over?0xff786b:white);
+  if(bodies<0)formatText(v,"Лимит тел");
+  label(482,y+57,v,18,(over||bodies<0)?0xff786b:white);
   if(clicked(462,y,169,94))tab=1;
   if(recovery.pending){
    formatText(v,"Автосохранение     %d / %d",recovery.last.tick,recovery.last.end);
@@ -837,7 +860,8 @@ struct Application {
    formatText(s,"За весь расчёт    /    Сколов   %d",pieces.chips);
    label(x+17,top+68,pieces.blocked?"Лимит достигнут за время записи":s,13,pieces.blocked?orange:muted);
   }
-  box(x,y,282,selected<0?(options.nodes?206:162):(options.nodes?429:319),panel,9);
+  bool section=segmented&&selected>=0&&scene.member[selected].kind;
+  box(x,y,282,selected<0?(options.nodes?206:162):(options.nodes?429:section?364:319),panel,9);
   label(x+17,y+25,sim.partial?"Часть записи":"Запись",18);
   if(!sim.partial&&options.local()){
    if(btn(x+100,y+11,71,28,"Удар",1,14))showTrace=true;
@@ -854,7 +878,22 @@ struct Application {
    formatText(s,"Разрывы внутри блоков    %d",broken);label(x+17,y+184,s,13,muted);
   }
   if(selected>=0){
-   rect(x+15,y+155,250,1,border);formatText(s,"№ %d    %s    %.1f кг",selected+1,scene.title(selected),double(scene.bakeMass(selected,options)));label(x+17,y+182,s,16);
+   rect(x+15,y+155,250,1,border);
+   if(section){
+    int id=sim.mesh.source[selected],cuts=0;double first=-1;
+    for(int k=sim.mesh.firstJoint;k<scene.jointCount;k++)if(sim.mesh.source[scene.joints[k].a]==id){
+     double when=sim.connections.brokenAt[k];
+     if(when>=0&&when<=t){cuts++;if(first<0||when<first)first=when;}
+    }
+    formatText(s,"№ %d    %s    /    секция",id+1,scene.paint(selected).shapeTitle());label(x+17,y+182,s,15);
+    formatText(s,"Секция    %.3g кг     /     Вся деталь    %.3g кг",double(scene.kg[selected]),double(design.kg[id]));
+    label(x+17,y+317,s,minv(13.f,13.f*248/maxv(1.f,width(s,13))),muted);
+    if(cuts)formatText(s,"Изломов    %d    /    Первый    %.3f с",cuts,first);
+    else formatText(s,"Деталь цела");
+    label(x+17,y+343,s,14,cuts?orange:0x65efce);
+   }else{
+    formatText(s,"№ %d    %s    %.1f кг",selected+1,scene.title(selected),double(scene.bakeMass(selected,options)));label(x+17,y+182,s,16);
+   }
    V p=poses[selected].p*scene.dims.unit();formatText(s,"X  %.1f    Y  %.1f    Z  %.1f",double(p.x),double(p.y),double(p.z));label(x+17,y+213,s,14,muted);
    int f=clamp(int(t*options.rate),0,sim.cache.frames-2);
    showProbe(x+17,y+269,248,readings[selected],true);
@@ -995,7 +1034,7 @@ struct Application {
   if(!hidden&&mode==EDIT&&((input.x<236&&input.y<645)||(input.x>=W-354&&input.y<653)))return;
   if(!hidden&&mode==PLAYBACK&&hover(18,76,268,showMass?275:34))return;
   if(!hidden&&mode==PLAYBACK&&options.adaptive()&&hover(W-310,76,310,484)&&(showEnergy||showTrace))return;
-  if(!hidden&&mode==PLAYBACK&&input.x>W-310&&input.y<(selected<0?(options.nodes?282:245):(options.nodes?508:400))+(options.fine()?100:0))return;
+  if(!hidden&&mode==PLAYBACK&&input.x>W-310&&input.y<(selected<0?(options.nodes?282:245):(options.nodes?508:segmented?440:400))+(options.fine()?100:0))return;
   V dir=cam.ray(input.x,input.y,W,Ht);
   float entry=0;
   int index=mode==PLAYBACK&&options.nodes?pickNodes(recorded,scene.n,cam.p,dir,options.fine()?&sim.lattice.debris:nullptr):pick(poses,scene.n,cam.p,dir,&scene,&entry,-1,!options.detail.grid);

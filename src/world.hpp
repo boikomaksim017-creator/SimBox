@@ -29,6 +29,7 @@ struct Masonry {
   static_assert(MAX_N<=65535);
   memset(occupancy,0,sizeof(occupancy));
   for(int i=0;i<scene.n;i++){
+   if(scene.form[i]||scene.shifted(i))continue;
    Cell c=gridCell(scene.home[i],scene.phase);
    if(!inside(c)||occupancy[address(c)]||len(position(c,scene.phase)-scene.home[i])>.0001f)return false;
    occupancy[address(c)]=static_cast<unsigned short>(i+1);
@@ -57,6 +58,7 @@ struct Masonry {
    cell[i][0]=fl(p.x/pitch+48.25f);
    cell[i][1]=fl(p.y/pitch+.01f);
    cell[i][2]=fl(p.z/pitch+48.25f);
+   if(scene.form[i]||scene.shifted(i))continue;
    int ids[6];
    int total=regular?previous(gridCell(p,scene.phase),i,ids):i;
    for(int k=0;k<total;k++){

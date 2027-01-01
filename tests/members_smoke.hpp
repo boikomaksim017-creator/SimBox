@@ -29,6 +29,8 @@ static int membersSmoke(){
   m.resizeBar(s,false);m.brush.kg=densities[m.brush.surface.kind]*paintVolume(m.brush,s.dims.edge);
   m.preview(s,at,at);bool ok=m.apply(s);m.cancel();return ok;
  };
+ if(!app.options.flex)return 313;
+ app.options.flex=0; // Legacy rigid examples must stay SBX12.
  s.make(3);m.reset(s);
  for(int i=0;i<5;i++)if(!put(I_BEAM+i,{-7+3*i,0,-3},{1.15f,1.65f,3.6f},3,105.f))return 299;
  app.mapChanged(true);app.cam.yaw=-.14f;app.cam.tilt=-.21f;app.cam.basis();
