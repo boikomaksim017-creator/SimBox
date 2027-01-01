@@ -29,7 +29,8 @@
   }
  }
 
- void solveAttached(const Scene& s,const Pose* poses,float gravity,const double* brokenAt,double time){
+ void solveAttached(const Scene& s,const Pose* poses,float gravity,const double* brokenAt,double time,
+                    const V* anchors=nullptr,int anchorCount=0){
   solve(s,poses,gravity);
   if(overflow||!unbalanced||!s.jointCount||s.jointCount>MAX_CONNECTIONS)return;
   auto intact=[&](int k){
@@ -126,8 +127,10 @@
     int j=weldEdge[t].id;
     if(depth[j]>depth[i])continue;
     if(depth[j]==depth[i]&&(rank[j]>=rank[i]||shapes[j].bottom==shapes[i].bottom))continue;
-    V p;if(!jointContact(s,i,j,p))continue;
-    p=poses[j].p+rotate(spin(poses[j].q,unturn(s.rotation(j))),p-s.center(j));
+    JointSite site;int k=t/2;
+    if(anchors&&k<anchorCount)site.point=anchors[k];
+    else if(!jointSite(s,s.joints[k],site))continue;
+    V p=poses[j].p+rotate(spin(poses[j].q,unturn(s.rotation(j))),site.point-s.center(j));
     if(count==limit){overflow=true;return;}
     links[count++]={j,p.x,p.z,0,0,p.y};
    }

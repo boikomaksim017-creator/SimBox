@@ -36,16 +36,16 @@ static void deflect(){
   run();
   assert(r.broken==0&&r.peak[1]>0&&r.damage[1]==0);
   assert(ab(sim.now[1].p.y-y)<.0001f);
-  assert(y-sim.now[tip].p.y>.001f&&sim.now[tip].q.z<-.0005f);
+  assert(y-sim.now[tip].p.y>.00001f&&y-sim.now[tip].p.y<.0005f&&sim.now[tip].q.z<-.000005f);
 
-  s.kg[1]=2240;
+  s.kg[1]=(kind==ANGLE||kind==TEE)?600.f:2240.f;
   assert(sim.begin(s,o));
   float sag=0;
   while(sim.busy&&!r.broken){
    assert(sim.step());
    if(!r.broken)sag=maxv(sag,y-sim.now[tip].p.y);
   }
-  assert(sag>.03f&&r.broken>0&&r.brokenAt[0]<0);
+  assert(sag>.0002f&&sag<.02f&&r.broken>0&&r.brokenAt[0]<0);
   int failed=-1;
   for(int k=1;k<sim.scene.jointCount;k++)if(r.brokenAt[k]>0)failed=k;
   assert(failed>=1&&r.damage[failed]==1);
@@ -57,7 +57,7 @@ static void deflect(){
   assert(sim.begin(s,o)&&!r.broken&&r.brokenAt[failed]<0&&r.damage[failed]==0);
  }
  // Turning a profile through 90 degrees swaps its strong and weak axes.
- cantilever(I_BEAM,200);assert(sim.begin(s,o));run();
+ cantilever(I_BEAM,280);assert(sim.begin(s,o));run();
  assert(!r.broken);float strong=r.section[1].stiffness.z;
  s.member[1].u=2;s.member[1].v=-3;
  assert(sim.begin(s,o)&&r.section[1].stiffness.z<strong*.5f);run();
@@ -73,19 +73,26 @@ static void deflect(){
 }
 
 static void compression(){
- // An upright column on a cube. At 2 MPa the section carries 45 kN.
+ // An upright column on a cube. At 25 MPa the section carries 562.5 kN.
  // Three of four pieces weigh on the bottom cut. Shrinking at constant
  // mass preserves the reaction but quarters the capacity.
  reset();s.add(0,0,0);
- member({0,1,0},COLUMN,2,{.15f,2.4f,.15f},3000,{0,-.008f,0});
+ member({0,1,0},COLUMN,2,{.15f,2.4f,.15f},37500,{0,-.008f,0});
  s.joints[s.jointCount++]={0,1,1000};
  auto& r=sim.connections;
  assert(sim.begin(s,o));run();
- assert(!r.broken&&ab(r.demand[1]-22.5f)<.01f);
- assert(ab(r.limit(1,sim.scene.joints[1],sim.opt)-45)<.01f);
+ // Normalize combined loading by tensile capacity. Pure compression
+ // must give 281.25 kN / 562.5 kN and then four times that ratio.
+ assert(!r.broken&&ab(r.demand[1]/r.section[1].capacity-.5f)<.001f);
+ assert(ab(r.limit(1,sim.scene.joints[1],sim.opt)-58.5f)<.01f);
  s.dims.edge*=.5f;
  assert(sim.begin(s,o));assert(sim.step());
- assert(!r.broken&&r.damage[1]>0&&ab(r.demand[1]-22.5f)<.01f);
+ // Exact section ratio for the same static load. The first dynamic
+ // step also contains the transient compression of the shorter column.
+ auto& cut=r.section[1];
+ Degrees load={{0,-281250.f/s.dims.unit(),0},{}};
+ assert(ab(cut.equivalent(load,s.dims.unit(),1)/cut.capacity-2.f)<.001f);
+ assert(!r.broken&&r.damage[1]>0&&r.demand[1]/cut.capacity>1.5f&&r.demand[1]/cut.capacity<2.6f);
  run();
  assert(r.brokenAt[0]<0&&r.brokenAt[1]>.04&&r.brokenAt[1]<.07);
 }
@@ -114,9 +121,9 @@ static void impulse(){
  // A hard pull breaks just the last cut in one step. The rejected
  // impulse cannot transfer momentum or damage to the surviving cuts.
  o.strength=.1f;
- assert(sim.begin(s,o));sim.body[3].vx=45;
+ assert(sim.begin(s,o));sim.body[3].vx=64;
  assert(solve()==1&&r.brokenAt[2]>0&&r.damage[2]==1);
- assert(r.damage[0]==0&&r.damage[1]==0&&sim.body[3].vx==45);
+ assert(r.damage[0]==0&&r.damage[1]==0&&sim.body[3].vx==64);
  for(int i=0;i<3;i++)assert(sim.body[i].vx==0);
 }
 static void floorLoad(){
@@ -135,7 +142,8 @@ static void floorLoad(){
  for(int i=0;i<sim.n;i++)if(sim.mesh.source[i]==slab){
   low=minv(low,sim.now[i].p.y);high=maxv(high,sim.now[i].p.y);
  }
- assert(!sim.connections.broken&&high-low>.01f);
+ printf("Concrete 3.6 m slab on two supports: spread %.5f mm, %d fractures\n",1000*(high-low),sim.connections.broken);
+ assert(!sim.connections.broken&&high-low>.00001f&&high-low<.003f);
  int load=put(PLAIN,0,{.48f,.5f,.48f},{0,.734f,0});
  s.kg[load]=5000;
  assert(sim.begin(s,o));run();

@@ -213,7 +213,11 @@ struct Options{
  ImpactConfig impact;
  int spatialMM; // Target maximum cell edge for projectile contacts only.
  int flex; // Expand structural members into deformable sections during baking.
- bool validFlex()const{return flex==0||(flex==1&&!nodes);}
+ int realisticCubes; // Use material stress limits for lattice bonds in Blocks mode.
+ bool validFlex()const{
+  return (flex==0||flex==1)&&(realisticCubes==0||realisticCubes==1)&&
+         (!nodes||(!flex&&!realisticCubes));
+ }
  bool local()const{return nodes&&impact.enabled==2;}
  bool validSpace()const{return spatialMM>=10&&spatialMM<=500;}
  int localLevel(float edge)const{
@@ -236,10 +240,11 @@ struct Options{
  int levels()const{return detail.levels(unitScale);}
  bool fine()const{return nodes&&(levels()>0||local());}
  bool survey()const{return nodes&&levels()>0&&detail.adaptive&&detail.scan;}
- int minHz()const{return nodes&&!quality?180:120<<quality;}
+ int minHz()const{return nodes&&!quality?180:(flex?240:120)<<quality;}
  int passes()const{return nodes&&!quality?3:2<<quality;}
+ int cubePasses()const{return passes()*(realisticCubes?4:1);}
  int slices()const{return (minHz()+hz*sub-1)/(hz*sub);}
- void defaults(){*this={10,60,60,1,2,1,0,256,9.81f,.12f,.58f,.24f,1.f,false,false,256,false,1,Detail::standard(),1.f,Atmosphere::standard(),ImpactConfig::standard(),40,0};}
+ void defaults(){*this={10,60,60,1,2,1,0,256,9.81f,.12f,.58f,.24f,1.f,false,false,256,false,1,Detail::standard(),1.f,Atmosphere::standard(),ImpactConfig::standard(),40,0,0};}
  int frames()const{return duration*rate+1;}
  int steps()const{return duration*hz*sub;}
  u64 bytes(int n)const{return u64(n)*frames()*(sizeof(Pose)+sizeof(Probe)+(nodes?sizeof(NodeShape):0));}
@@ -338,6 +343,7 @@ constexpr Material palette[materialCount]={
  {"Камень",  0x938983,{{6,.48f,1.8f,.81f,.08f},54}},
  {"Лёд",     0xb9e8ff,{{7,.23f,.38f,.04f,.16f},18}}
 };
+#include "world_material.hpp"
 inline bool samePaint(Paint a,Paint b){
  if(a.diameter!=b.diameter||a.orientation.x!=b.orientation.x||a.orientation.y!=b.orientation.y||
     a.orientation.z!=b.orientation.z||a.orientation.w!=b.orientation.w)return false;
@@ -453,7 +459,24 @@ inline V solidCenter(V anchor,Paint p){
  return p.member.profile()?center+rotate(p.rotation(),p.profile().centroid):center;
 }
 constexpr int MAX_CONNECTIONS=MAX_N*3;
-struct Connection {int a,b;float limit;}; // Unordered pair of scene indices, strength in kN.
+enum FastenerKind {WELD,MORTAR,GLUE,NAIL,SCREW,BOLT,HINGE,BALL_JOINT,
+                   WELD_SEAM,RIVET,ANCHOR,TENON,FLANGE,SPLICE_PLATE,REBAR,MONOLITH,FASTENER_COUNT};
+inline const char* fastenerName(int kind){
+ constexpr const char* names[]={"Стык","Раствор","Клей","Гвоздь","Саморез","Болт","Петля","Шарнир",
+  "Сварка","Заклёпка","Анкер","Шип-паз","Фланец","Накладка","Арматура","Монолит"};
+ return names[clamp(kind,0,int(FASTENER_COUNT)-1)];
+}
+inline bool surfaceJoint(int k){return k==MORTAR||k==GLUE||k==MONOLITH;}
+inline bool removableJoint(int k){
+ return k==SCREW||k==BOLT||k==HINGE||k==BALL_JOINT||k==TENON||k==FLANGE||k==SPLICE_PLATE;
+}
+struct Connection {
+ int a,b;float limit; // Endpoints and ultimate load in kN
+ byte kind,axis,u,v; // Local axis of A (1..3), coordinates on the shared patch (%)
+ bool validFastener()const{
+  return kind==WELD?!(axis||u||v):(kind<FASTENER_COUNT&&axis>=1&&axis<=3&&u<=100&&v<=100);
+ }
+};
 // Names belong to scene objects, never to the paint used for a new brush.
 // Use the printable ASCII and two-byte Cyrillic supported by the editor.
 struct ObjectName {
@@ -494,6 +517,10 @@ struct Scene {
  float side(int i)const{return diameter[i]?diameter[i]:blockSide;}
  Pose pose(int i)const{return {center(i),rotation(i)};}
  bool shifted(int i)const{return shift[i].x!=0||shift[i].y!=0||shift[i].z!=0||turned(i)||diameter[i]!=0;}
+ bool hasFasteners()const{
+  for(int i=0;i<jointCount;i++)if(joints[i].kind)return true;
+  return false;
+ }
  bool hasMembers()const{for(int i=0;i<n;i++)if(member[i].kind)return true;return false;}
  bool freeForms()const{for(int i=0;i<n;i++)if(form[i]||shifted(i))return true;return false;}
  V center(int i)const{return solidCenter(home[i],paint(i));}

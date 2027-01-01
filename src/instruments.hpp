@@ -81,15 +81,19 @@ inline void Application::instruments(){
   int kind=ball?e.material-1:scene.surface[id].kind;
   float mass=ball?e.massKg():studio?scene.kg[id]:scene.bakeMass(id,options);
   float rho=ball?e.density():mass/paintVolume(scene.paint(id),scene.dims.edge);
-  float infoX=input.x+24,infoY=clamp(input.y+16,169.f,Ht-353);
+  bool elastic=!ball&&((scene.member[id].kind&&options.flex)||
+    (options.realisticCubes&&scene.form[id]==BLOCK&&!scene.shifted(id)));
+  auto law=elastic?materialLaw(scene.surface[id]):MaterialLaw{};
+  float extra=elastic?(law.yield>0?136.f:115.f):0.f;
+  float infoX=input.x+24,infoY=clamp(input.y+16,169.f,Ht-353-extra);
   if(infoX+284>W-(studio?315:mode==EDIT?354:315))infoX=input.x-306;
   // Inspect the existing surface without discarding the placement plan.
   // Keep the card in a free corner away from the contact and the cursor.
   if(studio&&map.amount){
    infoX=input.x<W*.5f-34?W-600:250;
-   infoY=input.y<Ht*.5f+20?Ht-330:170;
+   infoY=input.y<Ht*.5f+20?Ht-330-extra:170;
   }
-  box(infoX,infoY,282,202,0xfa131c25,8);
+  box(infoX,infoY,282,202+extra,0xfa131c25,8);
   int slot=ball?e.ball.recipe:scene.recipe[id];
   rect(infoX,infoY+13,3,22,scene.recipes.has(slot)?scene.recipes.get(slot).color:kind<0?orange:palette[kind].rgb);
   formatText(msg,"%s %d    /    %s",ball?"Снаряд":fractured?"Исх. блок":scene.objectTitle(id),(ball?shot:id)+1,ball?scene.ballTitle(e):scene.title(id));
@@ -119,6 +123,22 @@ inline void Application::instruments(){
   label(infoX+14,infoY+128,msg,13,muted);
   rect(infoX+14,infoY+144,254,1,border);
   showProbe(infoX+14,infoY+162,254,stats,replay);
+  if(elastic){
+   rect(infoX+14,infoY+202,254,1,border);
+   auto row=[&](int i,const char* name,float value,bool stress=true){
+    float yRow=infoY+219+i*21;
+    label(infoX+14,yRow,name,13,muted);
+    if(stress)formatText(msg,value>=1.e9f?"%.4g ГПа":"%.4g МПа",value*(value>=1.e9f?1.e-9:1.e-6));
+    else formatText(msg,"%.2f",double(value));
+    label(infoX+268,yRow,msg,13,0x86e5e8,2);
+   };
+   row(0,"Модуль Юнга",law.E);
+   row(1,"Коэффициент Пуассона",law.nu,false);
+   row(2,"Предел при растяжении",law.tension);
+   row(3,"Предел при сжатии",law.compression);
+   row(4,"Предел при сдвиге",law.shear);
+   if(law.yield>0)row(5,"Предел текучести",law.yield);
+  }
  }
  box(x,y,m.canLoad?617:512,41,panel,7);
  if(m.canLoad&&!m.dialog)btn(x+511,y+5,101,31,"Нагрузки U",m.loads,13);

@@ -10,14 +10,34 @@ struct Joint {
  V preload,preMoment,force,moment;
  float tension,compression,shear,bending,twist,demand,damage;
  bool broken;
+ // E == 0 selects the original lattice law, including its legacy units.
+ MaterialLaw law;
+ float areaFactor; // Newton per solver force, divided by face area in m²
+ V plastic;
+ static constexpr float torsionShape=1.f/3-.21f*(1.f-1.f/12);
+ float shearRatio()const{return law.G()/law.E;}
+ float twistRatio()const{return 12*torsionShape*shearRatio();}
+ void physical(Surface left,Surface right,float scale){
+  law=faceLaw(left,right);
+  stiffness=law.E*blockSide*blockSide*scale/pitch;
+  areaFactor=1/(blockSide*blockSide*scale);
+ }
  static constexpr float gyration=blockSide*blockSide/12.f;
  static constexpr float invInertia=1.f/(2*gyration); // mass / I_cube
  V direction()const{return {float(axis==0),float(axis==1),float(axis==2)};}
- void measure(V n,float strength){
+ void measure(V n,float strength,Q orientation={0,0,0,1},float h=0){
   float axial=dot(force,n),torsion=dot(moment,n);
   tension=maxv(axial,0.f);compression=maxv(-axial,0.f);
   shear=len(force-n*axial);
   bending=len(moment-n*torsion);twist=ab(torsion);
+  if(law.E){
+   V bend=rotate(unturn(orientation),moment-n*torsion);
+   float edge=6*(ab(bend.x)+ab(bend.y)+ab(bend.z))*areaFactor/blockSide;
+   float slide=(shear+twist/(torsionShape*blockSide))*areaFactor;
+   demand=law.utilization(axial*areaFactor,edge,slide)/strength;
+   if(h>0)plasticBend(plastic,bend,edge,law.yield*strength,h);
+   return;
+  }
   // Stress at the outer fibre of a square section. Compare forces
   // integrated over one face. In compression a cracked face may close.
   float ref=blockKg*9.81f*strength*capacity;
@@ -43,6 +63,12 @@ struct Preload {
  static Degrees reaction(const Joint& j,const Degrees* state){
   Degrees a=state[j.a],b=state[j.b];
   V arm=j.direction()*(pitch*.5f);
+  if(j.law.E){
+   V n=j.direction(),d=b.x-a.x-cross(a.r+b.r,arm),r=b.r-a.r;
+   float q=j.shearRatio();
+   return {(d*q+n*((1-q)*dot(d,n)))*j.stiffness,
+           (r+n*((j.twistRatio()-1)*dot(r,n)))*(Joint::gyration*j.stiffness)};
+  }
   return {(b.x-a.x-cross(a.r+b.r,arm))*j.stiffness,
           (b.r-a.r)*(Joint::gyration*j.stiffness)};
  }
@@ -104,6 +130,7 @@ struct Preload {
 struct Weld {
  V arm,normal,target,spin;
  float invA,invB,axial,transverse,angular,soft,softRot;
+ float softShear,softTwist,torsional;
  void apply(Degrees& a,Degrees& b,V impulse,V couple)const{
   V torque=cross(arm,impulse);
   a.x+=impulse*invA;b.x+=impulse*(-invB);
@@ -123,8 +150,25 @@ struct Weld {
   // Scale axial damping with reduced mass. The common application
   // point ensures no artificial torque under rigid translation.
   float m=invA+invB;
-  float tau=h+.25f/root(j.stiffness*maxv(m,1.e-6f));
+  float tau=j.law.E?h+.018f:h+.25f/root(j.stiffness*maxv(m,1.e-6f));
   soft=1.f/(h*tau*j.stiffness);softRot=soft/Joint::gyration;
+  if(j.law.E){
+   // EA/L, GA/L, EI/L, GJ/L. The equilibrium preload initializes
+   // impulses only, allowing actual deformation under self-weight.
+   softShear=soft/j.shearRatio();softTwist=softRot/j.twistRatio();
+   axial=1.f/(m+soft);
+   transverse=1.f/(m*(1.f+Joint::invInertia*dot(arm,arm))+softShear);
+   angular=1.f/(m*Joint::invInertia+softRot);
+   torsional=1.f/(m*Joint::invInertia+softTwist);
+   target=gap*(1.f/tau);
+   spin=(rot-rotate(a.q,j.plastic))*(1.f/tau);
+   // Limit warm start memory on large, stiff graphs. Feed the original
+   // static solution only while supported, never after separation.
+   j.force=(j.force*.35f+rotate(a.q,j.preload)*.65f)*h;
+   j.moment=(j.moment*.35f+rotate(a.q,j.preMoment)*.65f)*h;
+   apply(v[j.a],v[j.b],j.force,j.moment);
+   return;
+  }
   axial=1.f/(m+soft);
   transverse=1.f/(m*(1.f+Joint::invInertia*dot(arm,arm))+soft);
   angular=1.f/(m*Joint::invInertia+softRot);
@@ -135,6 +179,17 @@ struct Weld {
  }
  void iterate(Joint& j,Degrees* v)const{
   auto& a=v[j.a];auto& b=v[j.b];
+  if(j.law.E){
+   V d=b.x-a.x-cross(a.r+b.r,arm)+target;
+   V f=(d-j.force*softShear)*transverse;
+   f+=normal*(dot(d-j.force*soft,normal)*axial-dot(f,normal));
+   j.force+=f;apply(a,b,f,{});
+   V w=b.r-a.r+spin;
+   V t=(w-j.moment*softRot)*angular;
+   t+=normal*(dot(w-j.moment*softTwist,normal)*torsional-dot(t,normal));
+   j.moment+=t;apply(a,b,{},t);
+   return;
+  }
   V dv=b.x-a.x-cross(a.r+b.r,arm)+target-j.force*soft;
   V f=dv*transverse+normal*(dot(dv,normal)*(axial-transverse));
   j.force+=f;apply(a,b,f,{});

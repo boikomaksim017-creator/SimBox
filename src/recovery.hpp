@@ -39,8 +39,9 @@ struct Recovery {
  const char* framesPath()const{return testing?"Test-Frames.sbd":"SimBox-Frames.sbd";}
  const char* scratchPath()const{return testing?"Test-Resume.tmp":"SimBox-Resume.tmp";}
  bool testing;
- static constexpr u32 magic=0x52425853,version=907;
- static constexpr u32 layout=sizeof(Particle)*127+sizeof(Options)*13+sizeof(ShardWorld::Fragment)*31+sizeof(Scene);
+ static constexpr u32 magic=0x52425853,version=909;
+ static constexpr u32 layout=sizeof(Particle)*127+sizeof(Options)*13+sizeof(ShardWorld::Fragment)*31+
+                             sizeof(Scene)+sizeof(MapFile::Data)*3+sizeof(Joint)*17;
  bool inspect(bool test=false){
   testing=test;enabled=true;pending=warning=false;last={};savedAt=seconds();
   Disk d={};
@@ -90,12 +91,12 @@ struct Recovery {
   f.many(s.damage,n);f.many(s.body,n);f.many(s.now,n);f.many(s.released,n);
   auto& c=s.connections;int joints=s.scene.jointCount;
   f.one(c.broken);f.many(c.brokenAt,joints);f.many(c.peak,joints);f.many(c.demand,joints);
-  f.many(c.damage,joints);
+  f.many(c.damage,joints);f.many(c.plastic,joints);
   if(!f.ok||c.broken<0||c.broken>joints)return false;
   if(f.reading){
    int broken=0;
    for(int k=0;k<joints;k++){
-    if(!(c.damage[k]>=0&&c.damage[k]<=1))return false;
+    if(!(c.damage[k]>=0&&c.damage[k]<=1&&dot(c.plastic[k],c.plastic[k])<=1))return false;
     if(c.brokenAt[k]==-1)continue;
     if(!(c.brokenAt[k]>=0&&c.brokenAt[k]<=s.opt.duration))return false;
     ++broken;
@@ -106,10 +107,18 @@ struct Recovery {
   if(!f.ok)return false;
   if(f.reading){
    for(int i=0;i<n;i++)if(s.body[i].sections<0||s.body[i].sections>4||s.body[i].part<0||s.body[i].part>s.pieceCount||s.owner[i]<0||s.owner[i]>=n)return false;
+   // begin() built the intact lattice. Restore the topology as well as
+   // the saved forces, so a failed face cannot carry a component again.
+   int broken=0;
    for(int j=0;j<g.count;j++){
     auto& e=g.joints[j];
-    if(e.a<0||e.a>=n||e.b<0||e.b>=n||e.axis<0||e.axis>2)return false;
+    if(e.a<0||e.a>=n||e.b<0||e.b>=n||e.axis<0||e.axis>2||
+       !(dot(e.plastic,e.plastic)<=1))return false;
+    int a=2*e.axis,b=a+1;
+    if(g.link[e.a][a]!=j||g.link[e.b][b]!=j)return false;
+    if(e.broken){g.neighbor[e.a][a]=g.neighbor[e.b][b]=-1;++broken;}
    }
+   if(broken!=g.broken)return false;
   }
   for(int j=0;j<s.scene.count;j++){
    auto& t=s.flights[j];int count=t.count;
@@ -145,9 +154,9 @@ struct Recovery {
   return f.ok;
  }
  bool save(Simulation& s,MapFile& file,const Scene& source,const Options& options){
-  if(!enabled||!s.busy||s.trial||options.flex!=s.opt.flex||
+  if(!enabled||!s.busy||s.trial||options.flex!=s.opt.flex||options.realisticCubes!=s.opt.realisticCubes||
      source.n!=(s.opt.flex?s.mesh.originalN:s.n)||
-     source.jointCount!=(s.opt.flex?s.mesh.firstJoint:s.scene.jointCount)||
+     source.jointCount!=(s.opt.flex?s.mesh.originalJoints:s.scene.jointCount)||
      !file.encode(source,options))return false;
   Header h={magic,version,layout,0,s.tick,s.endTick,int(s.scanning),s.cache.frames,source.n,s.n,s.elapsed,0,0,s.scene.jointCount};
   if(pending&&(last.sections!=h.sections||last.blocks!=h.blocks||last.joints!=h.joints))return false;
@@ -180,7 +189,8 @@ struct Recovery {
   for(u32 i=0;i<sizeof(h);i++)state.digest=(state.digest^((byte*)&h)[i])*16777619u;
   state.one(file.data);state.one(settings);
   if(!state.ok||file.data.n!=h.blocks||!file.verify(file.size())||
-     settings.flex!=file.flexFlag()||file.jointCount()>h.joints)return false;
+     settings.flex!=file.flexFlag()||settings.realisticCubes!=file.cubeFlag()||
+     file.jointCount()>h.joints)return false;
   if(settings.device<0||settings.device>=s.compute.devices.n||settings.ramMB<1||settings.ramMB>1048576)return false;
   file.unpack(source,settings);
   if(h.end!=settings.steps()||h.frames!=(h.scan?0:1+int((long long)h.tick*settings.rate/(settings.hz*settings.sub)))||

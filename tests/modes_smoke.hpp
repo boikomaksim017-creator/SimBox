@@ -111,6 +111,32 @@ static int modesSmoke(){
  key('1');if(!m.construction||!m.placingBar()||m.brush.member.kind!=SLAB)return 625;
  key('9');mouse(parts,true);
  if(!m.construction||!m.placingBar()||m.brush.member.kind!=SLAB||s.n!=n+1||m.history.cursor!=1)return 626;
+ // Changing cube physics is reversible. Keep mixed scenes, the structural
+ // bending switch and custom masses intact.
+ mouse(cubes,true);app.options.flex=1;
+ m.history.clear();m.dirty=false;app.sim.estimate=1;
+ app.setMaterial(1);float savedMass=s.kg[0];
+ if(app.options.realisticCubes||ab(m.brush.kg-densities[1])>.001f)return 630;
+ mouse({1348,581},true);frame();
+ if(!app.options.realisticCubes||!app.options.flex||!m.dirty||app.sim.estimate!=0||m.history.cursor!=1)return 631;
+ mouse({1348,581},true);if(m.history.cursor!=1)return 632;
+ key('Z');if(app.options.realisticCubes||!app.options.flex)return 633;
+ key('Y');if(!app.options.realisticCubes||s.n!=n+1||s.kg[0]!=savedMass)return 634;
+ app.clock+=10;mouse(pier);key('I');frame();shot("realistic-cubes");key('I');
+ key('K');key('K');if(!app.options.realisticCubes||!app.options.flex)return 635;
+ key('B');mouse({1350,219},true);frame();
+ if(app.options.realisticCubes||!app.options.flex)return 636;
+ mouse({1350,219},true);if(!app.options.realisticCubes||!app.options.flex)return 637;
+ // Free forms reject node solvers. A cube-only scene may switch to
+ // either solver, including through the fracture settings shortcut.
+ mouse({1220,189},true);if(!app.options.realisticCubes||app.options.nodes)return 638;
+ app.load(0);mouse({1374,189},true);
+ if(!app.options.local()||app.options.realisticCubes)return 639;
+ key('B');mouse({1348,581},true);
+ if(!app.options.realisticCubes||app.options.nodes||app.options.impact.enabled)return 640;
+ key('B');mouse({1208,139},true);mouse({1240,227},true);
+ if(!app.options.nodes||app.options.realisticCubes)return 641;
+ puts("Cube material mode: editor, undo, mixed frames, physics tab and node transitions PASS");
  puts("Editor modes: independent brushes, free placement, cancel on switch, shared scene, undo, eyedropper and inspection PASS");
  return 0;
 }

@@ -4,7 +4,8 @@
 // replay must not read the final solver state or modify the cached probes.
 inline void Application::loadPanel(int hoverId,bool canvas){
  auto& l=sim.loads;auto& m=meter;
- l.solveAttached(scene,poses,options.gravity,mode==PLAYBACK?sim.connections.brokenAt:nullptr,t);
+ l.solveAttached(scene,poses,options.gravity,mode==PLAYBACK?sim.connections.brokenAt:nullptr,t,
+                 segmented?sim.mesh.anchors:nullptr,segmented?sim.mesh.firstJoint:0);
  if(canvas&&input.click)m.locked=hoverId==m.locked?-1:hoverId;
  if(m.locked>=scene.n)m.locked=-1;
  int id=m.focus=m.locked>=0?m.locked:canvas?hoverId:-1;

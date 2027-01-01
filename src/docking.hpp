@@ -92,8 +92,9 @@
     if(minv(c.a,c.b)==i&&maxv(c.a,c.b)==j)break;
    }
    if(k==MAX_CONNECTIONS)return "Превышен лимит соединений";
-   if(k==d.jointCount)d.jointCount++;
-   d.joints[k]={i,j,limitKN};
+   if(k==d.jointCount)d.joints[d.jointCount++]={i,j,limitKN};
+   else if(d.joints[k].kind==WELD)d.joints[k].limit=limitKN;
+   else return "У пары уже есть крепёж. Отключите «Создать стык»";
   }
   dock.ready=true;return nullptr;
  }

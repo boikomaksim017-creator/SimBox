@@ -48,11 +48,22 @@ struct Masonry {
   }
   return size;
  }
- void build(const Scene& scene,float strength){
+ void build(const Scene& scene,float strength,bool realistic=false){
   bool regular=indexCells(scene);
   count=broken=0;memset(link,255,sizeof(link));
   memset(neighbor,255,sizeof(neighbor));
   memset(degree,0,sizeof(degree));
+  // An authored fastener replaces the implicit lattice seam for this
+  // pair only. A torn fastener must never reveal an intact hidden bond.
+  for(int k=0;k<scene.jointCount;k++){
+   auto c=scene.joints[k];
+   if(!c.kind||c.a<0||c.a>=scene.n||c.b<0||c.b>=scene.n)continue;
+   if(scene.form[c.a]||scene.form[c.b]||scene.shifted(c.a)||scene.shifted(c.b))continue;
+   V d=scene.home[c.b]-scene.home[c.a];
+   int axis=ab(d.x)>.3f?0:ab(d.y)>.3f?1:2;
+   int side=2*axis+(component(d,axis+1)<0);
+   link[c.a][side]=link[c.b][side^1]=-2;
+  }
   for(int i=0;i<scene.n;i++){
    V p=scene.home[i];
    cell[i][0]=fl(p.x/pitch+48.25f);
@@ -69,13 +80,15 @@ struct Masonry {
     // Even slots point toward the next (+) cell, odd slots toward (-).
     // The section indexed by c is the face between c and c+1.
     int side=2*a+(cell[j][a]<cell[i][a]);
+    if(link[i][side]==-2)continue;
     neighbor[i][side]=j;neighbor[j][side^1]=i;
     degree[i]+=joint;degree[j]+=joint;
     Joint& face=joints[count];face={};
     link[i][side]=link[j][side^1]=count++;
     face.a=side%2?j:i;face.b=side%2?i:j;face.axis=a;
     face.capacity=capacity(scene,i,j);
-    face.stiffness=9.e6f*strength*root(face.capacity);
+    if(realistic)face.physical(scene.surface[i],scene.surface[j],scene.dims.unit());
+    else face.stiffness=9.e6f*strength*root(face.capacity);
    }
   }
  }

@@ -104,8 +104,8 @@
   for(int k=0;k<s.jointCount;k++){
    auto c=s.joints[k];
    if(c.a==i||c.b==i){
-    V at;d.links++;
-    if(!jointContact(draft,c.a,c.b,at))d.lost++;
+    JointSite at;d.links++;
+    if(!jointSite(draft,c,at))d.lost++;
    }
   }
   return nullptr;

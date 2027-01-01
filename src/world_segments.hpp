@@ -4,7 +4,15 @@
 // Bake-only mesh. Keep one body at each map ID and append the other
 // pieces. The editor still owns one solid and one mass per member.
 struct MemberMesh {
- int originalN,firstJoint;
+ int originalN,originalJoints,firstJoint;
+ // The solver and replay share the very same material attachment point.
+ // Keeping coordinates here avoids rounding a second time to whole %.
+ V anchors[MAX_CONNECTIONS];
+ Connection draft[MAX_CONNECTIONS];
+ bool site(const Scene& s,int k,JointSite& out)const{
+  if(k<0||k>=firstJoint||!jointSite(s,s.joints[k],out))return false;
+  out.point=anchors[k];return true;
+ }
  int source[MAX_N],axis[MAX_CONNECTIONS]; // 0 for manual joints, 1..3 for internal cuts
  int firstExtra[MAX_N];
 
@@ -67,42 +75,65 @@ struct MemberMesh {
  }
  int id(int i,int local)const{return local?firstExtra[i]+local-1:i;}
 
- // A map weld remains a single joint with the same strength. Choose the
- // nearest actual contact patch, including the flanges of hollow profiles.
- bool remap(const Scene& s,Connection& link)const{
-  int a=link.a,b=link.b;V original;
-  if(a<0||a>=s.n||b<0||b>=s.n||a==b||!jointContact(s,a,b,original))return false;
+ // The original face coordinates identify a point on the unsplit object.
+ // Pick the child containing that point, not the one with nearest centre.
+ // A bonded area instead distributes its total kN over all touching pairs.
+ bool remap(const Scene& s,Connection link,int budget){
+  int a=link.a,b=link.b;JointSite original;
+  if(!jointSite(s,link,original)||firstJoint>=budget)return false;
   Tiles x(s,a),y(s,b);
-  if(x.cut.count()==1&&y.cut.count()==1)return true;
-  float best=-1;
-  for(int i=0;i<x.cut.count();i++)for(int j=0;j<y.cut.count();j++){
-   V contact;
-   if(!faceCentroid(x.home(i),x.paint,y.home(j),y.paint,contact))continue;
-   V delta=contact-original;
-   float d=dot(delta,delta);
-   if(best<0||d<best){best=d;link.a=id(a,i);link.b=id(b,j);}
+  int start=firstJoint;
+  if(x.cut.count()==1&&y.cut.count()==1){
+   anchors[start]=original.point;draft[firstJoint++]=link;return true;
   }
-  return best>=0;
+  bool spread=surfaceJoint(link.kind);
+  double area=0;float best=-1;
+  for(int i=0;i<x.cut.count();i++)for(int j=0;j<y.cut.count();j++){
+   V m=x.home(i),n=y.home(j);
+   auto left=envelope(m,x.paint),right=envelope(n,y.paint);
+   V d=left.center-right.center,h=left.half+right.half;
+   if(ab(d.x)>h.x+.0011f||ab(d.y)>h.y+.0011f||ab(d.z)>h.z+.0011f)continue;
+   JointSite part;
+   if(!fastenerSite(m,x.paint,n,y.paint,link,part,spread?nullptr:&original.point))continue;
+   if(link.kind==WELD&&!faceCentroid(m,x.paint,n,y.paint,part.point))continue;
+   Connection child=link;child.a=id(a,i);child.b=id(b,j);
+   if(spread){
+    if(firstJoint>=budget)return false;
+    area+=part.area;child.limit=part.area;
+    anchors[firstJoint]=part.point;draft[firstJoint++]=child;
+   }else{
+    V delta=part.point-original.point;
+    float d=dot(delta,delta);
+    if(best<0||d<best){
+     best=d;anchors[start]=part.point;draft[start]=child;
+    }
+   }
+  }
+  if(!spread){
+   if(best<0)return false;
+   ++firstJoint;return true;
+  }
+  if(!area)return false;
+  for(int i=start;i<firstJoint;i++)draft[i].limit=float(link.limit*(draft[i].limit/area));
+  return true;
  }
  bool expand(Scene& s){
   int n=estimate(s);
   if(n<0)return false;
-  originalN=s.n;firstJoint=s.jointCount;
+  originalN=s.n;originalJoints=s.jointCount;firstJoint=0;
+  int budget=MAX_CONNECTIONS;
   int tail=originalN;
   for(int i=0;i<originalN;i++){
    source[i]=i;firstExtra[i]=tail;
-   int count=Cut::of(s.paint(i)).count();
+   Cut shape=Cut::of(s.paint(i));budget-=shape.links();
+   int count=shape.count();
    for(int k=1;k<count;k++)source[tail++]=i;
   }
-  for(int k=0;k<firstJoint;k++){
-   axis[k]=0;
-   if(remap(s,s.joints[k]))continue;
-   // No bodies have changed yet. Undo earlier ID substitutions.
-   for(int j=0;j<k;j++){
-    Connection& c=s.joints[j];c.a=source[c.a];c.b=source[c.b];
-   }
-   return false;
-  }
+  // Stage all links first. Invalid geometry or insufficient capacity
+  // must leave the authoring map intact, including unsplit strength.
+  for(int k=0;k<originalJoints;k++)if(!remap(s,s.joints[k],budget))return false;
+  s.jointCount=firstJoint;
+  for(int k=0;k<firstJoint;k++){s.joints[k]=draft[k];axis[k]=0;}
   for(int i=0;i<originalN;i++){
    if(!s.member[i].kind)continue;
    Tiles tiles(s,i);

@@ -509,7 +509,8 @@ struct MapEditor {
   if(s.jointCount)pruneJoints(s);
   if(tool==STAMP&&amount==copied)for(int k=0;k<copiedJoints;k++){
    Connection c=clipboardJoints[k];
-   s.joints[s.jointCount++]={at(plan[c.a]),at(plan[c.b]),c.limit};
+   c.a=at(plan[c.a]);c.b=at(plan[c.b]);yawFastener(s,c,turns);
+   s.joints[s.jointCount++]=c;
   }
   return true;
  }
@@ -538,7 +539,7 @@ struct MapEditor {
    int count=0;
    for(int k=0;k<s.jointCount;k++){
     Connection c=s.joints[k];int a=indices[c.a],b=indices[c.b];
-    if(a>=0&&b>=0)s.joints[count++]={a,b,c.limit};
+    if(a>=0&&b>=0){c.a=a;c.b=b;s.joints[count++]=c;}
    }
    s.jointCount=count;s.n=n;
    reindex(s);
@@ -603,7 +604,7 @@ struct MapEditor {
   }
   for(int k=0;k<s.jointCount;k++){
    Connection c=s.joints[k];int a=indices[c.a],b=indices[c.b];
-   if(a>=0&&b>=0)clipboardJoints[copiedJoints++]={a,b,c.limit};
+   if(a>=0&&b>=0){c.a=a;c.b=b;clipboardJoints[copiedJoints++]=c;}
   }
   origin.x+=(end.x-origin.x)/2;origin.z+=(end.z-origin.z)/2;
   for(int j=0;j<copied;j++){

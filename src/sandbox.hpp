@@ -24,29 +24,34 @@ inline void Application::mapFocus(bool top){
  cam.p=center-cam.d*maxv(scene.n?9.f:18.f,fit);
 }
 inline void Application::enterStudio(){
+ fastener.open=false;
  meter.reset();field.finish(true);building=true;hidden=false;dragItem=0;selected=mapHover=-1;notice=nullptr;
  map.reset(scene);shownJoint=-1;mapFocus();
 }
 inline void Application::buildMode(bool parts){
+ fastener.open=false;
  field.finish(true);notice=nullptr;
  map.switchWorkspace(scene,parts,meter.densityInput);
  mapHover=shownJoint=-1;materialTab=false;
  meter.reset();
 }
 inline void Application::mapChanged(bool focus){
+ if(focus)fastener.open=false;
+ fastener.index=-2;shownJoint=-1;
  map.partCount=map.partSeed=0;
  meter.locked=meter.focus=-1;
  sim.estimate=0;selected=mapHover=-1;
  options.unitScale=scene.dims.unit();
  if(map.brush.form==CUBOID)map.syncSize(scene);
- if(options.nodes&&scene.freeForms()){
+ if(options.nodes&&(scene.freeForms()||scene.hasFasteners())){
   options.nodes=false;options.impact.enabled=0;
-  notify("Свободные тела    /    Включена модель Блоки");
+  notify(scene.hasFasteners()?"Крепёж    /    Включена модель Блоки":"Свободные тела    /    Включена модель Блоки");
  }
  eventIndex=scene.count?0:-1;tool=0;tab=0;
  if(focus){map.reset(scene);shownJoint=-1;mapFocus();}
 }
 inline void Application::changeTool(int next){
+ fastener.open=false;
  if(map.construction&&(next==LINE||next==BOX||next==FRAME||next==FIXTURE)){
   notify("Этот инструмент доступен в режиме Кубы    K");return;
  }
@@ -490,6 +495,31 @@ inline void Application::studioUI(){
    if(btn(x+10,y+109,198,30,"Учитывать свойства",m.strict,13))m.strict=!m.strict;
   }else label(x+14,y+103,m.groupTool==ERASE?"Del удаляет группу":"Форма сохранится",13,muted);
   if(btn(x+10,y+146,198,32,"К выделению    9",0,14))changeTool(SELECT);
+ }else if(fastener.open){
+  auto& f=fastener;
+  JointSite site;
+  if(jointSite(scene,f.draft(),site)){
+   float scale=scene.dims.unit();
+   formatText(s,"Контакт    %.4g м²",site.area*scale*scale);
+   label(x+15,y+50,s,14,0x86e5e8);
+   if(f.point()){
+    auto axis=[&](V d){
+     V t=rotate(unturn(scene.rotation(f.a)),d);
+     return ab(t.x)>.5f?"X":ab(t.y)>.5f?"Y":"Z";
+    };
+    formatText(s,"U по %s      V по %s",axis(site.u),axis(site.v));
+    label(x+15,y+79,s,14,white);
+    label(x+15,y+103,"Оси первой детали",13,muted);
+   }else label(x+15,y+82,"Один стык на пару",14,muted);
+   rect(x+15,y+119,w-30,1,border);
+   label(x+15,y+140,f.kind==HINGE?"Совместите оси петель":f.point()?"Оранжевый маркер":"Прочность в кН",13,white);
+   label(x+15,y+164,f.kind==HINGE?"для поворота двери":f.point()?"показывает точку":"для всего соединения",13,muted);
+  }else{
+   label(x+15,y+59,"Для крепежа нужен",14,muted);
+   label(x+15,y+85,"контакт граней.",14,muted);
+   label(x+15,y+132,"Проверьте зазор",14,white);
+   label(x+15,y+157,"между деталями.",14,white);
+  }
  }else if(m.tool==SELECT){
   if(m.construction){
    label(x+15,y+56,m.selectionCount(scene)==1?"Enter    Инспектор":"ЛКМ    Видимые детали",14,muted);
@@ -608,6 +638,13 @@ inline void Application::studioUI(){
   if(clicked(a,b,130,36))setMaterial(k);
  }
  Surface& props=m.brush.surface;
+ bool elasticBrush=m.brush.member.kind?options.flex||!scene.hasMembers():m.brush.form==BLOCK&&options.realisticCubes;
+ if(elasticBrush){
+  auto law=materialLaw(props);
+  formatText(s,"Модуль Юнга   %.4g ГПа",law.E*1.e-9);
+  label(x+13,y+214,s,12,0x86e5e8);
+  label(x+w-13,y+214,"Пределы    I",12,muted,2);
+ }
  float size=paintVolume(m.brush,scene.dims.edge);
  if(btn(x+12,y+224,127,27,meter.densityInput?"Ввод массы":"Ввод плотности",0,12.5f)){
   meter.densityInput=!meter.densityInput;
@@ -688,13 +725,20 @@ inline void Application::studioUI(){
   }else notify("Инструментом 9 выделите блоки");
  }
  label(x+16,y+102,"Enter    Применить свойства",14,muted);
+ }else if(!m.construction){
+  label(x+13,y+18,"Физика кубов",15);
+  label(x+w-13,y+18,options.nodes?"Узлы":"Вся карта",13,muted,2);
+  cubePhysicsButtons(x+11,y+34,266,31);
+  label(x+14,y+80,options.nodes?"Выбор включит модель «Блоки»":
+    options.realisticCubes?"Связи по граням кубов на сетке":"Игровая прочность связей",13,muted);
+  if(btn(x+11,y+94,266,30,"Выделение и соединения    9",0,13))changeTool(SELECT);
  }else{
   label(x+15,y+23,"Работа с группой",16);
   if(btn(x+11,y+44,266,34,"Выделение и соединения    9",0,14))changeTool(SELECT);
   label(x+15,y+103,"Shift + ЛКМ    Видимая деталь",14,muted);
  }
  }
- if(m.tool==SELECT){
+ if(m.tool==SELECT&&!fastener.open){
  if(ctrl&&key['C']){
   if(!m.copy(scene))notify("Выделите блоки для копирования");
   else{changeTool(STAMP);notify("Штамп готов. R поворачивает его на 90 градусов");}
@@ -803,6 +847,7 @@ inline void Application::studioUI(){
   m.groupTool==COAT?"ЛКМ   Покрасить     Enter   Покрасить всё     9   К выделению":"ЛКМ   Залить соседей     Enter   Залить всё     9   К выделению";
  if(meter.loads)tip="ЛКМ   Закрепить показания      ПКМ   Обзор      U   К строительству";
  else if(meter.ruler)tip="ЛКМ    Измерить      ПКМ    Обзор      L    Закрыть линейку";
+ else if(fastener.open)tip="ПКМ    Обзор      Z    Отмена      Y    Повтор      Esc    К выделению";
  else if(m.dock.mode){
   if(m.dock.error)tip=m.dock.error;
   else if(m.dock.mode==m.SPAN_DOCK)tip=m.dock.source.valid()?"ЛКМ   Вторая опора      Esc   Отмена":"ЛКМ   Первая опора      Esc   Отмена";
@@ -841,6 +886,7 @@ inline void Application::studioUI(){
 
 inline void Application::studioFrame(int w,int h,double dt){
  auto& k=input.key;auto& p=input.press;
+ if(fastener.open&&p[27]){fastener.open=false;p[27]=false;notice=nullptr;}
  if(meter.dialog){
   Input saved=input;input.reset();studioUI();input=saved;
   instruments();faultBanner();
@@ -902,7 +948,7 @@ inline void Application::studioFrame(int w,int h,double dt){
    map.atHeight=true;
   }
  }
- studioPointer();
+ if(!fastener.open)studioPointer();
  if(!hidden)studioUI();
  else if(p[32])start(false);
  Scene& shown=map.showTransform()||map.dock.show?map.history.temp:scene;
@@ -919,7 +965,9 @@ inline void Application::studioFrame(int w,int h,double dt){
   box(x,y,278,34,panel);label(x+13,y+17,msg,14);
  }
  if(!hidden&&!meter.loads&&!meter.ruler&&building&&!map.transform.active&&!map.dock.mode)connectionOverlay(false);
- if(map.dock.mode)drawDock();else drawHandles();
+ if(fastener.open){
+  if(!hidden&&!meter.loads&&!meter.ruler)fastenerPreview();
+ }else if(map.dock.mode)drawDock();else drawHandles();
  if(map.dragging&&map.tool==SELECT&&map.screenMode)drawSelection();
  else if(!hidden&&map.dragging&&map.tool!=FILL&&map.tool!=STAMP){
   Cell lo,hi;map.bounds(map.anchor,map.tip,lo,hi);

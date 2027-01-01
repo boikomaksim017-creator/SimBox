@@ -68,6 +68,43 @@
  SolidSweep sweep;
  int firstJoint[MAX_N],nextJoint[MAX_CONNECTIONS];
  Connection draftJoints[MAX_CONNECTIONS];
+ static bool linksPair(Connection c,int a,int b){
+  return (a==c.a&&b==c.b)||(a==c.b&&b==c.a);
+ }
+ // Change one connector. The bulk controls below can still update all
+ // limits without changing the types, locations or axes.
+ const char* editFastener(Scene& s,Connection c,int index,bool remove=false){
+  if(c.a<0||c.a>=s.n||c.b<0||c.b>=s.n||c.a==c.b||!selected(s,c.a)||!selected(s,c.b)||
+     selectionCount(s)!=2)return "Выберите две детали с Shift";
+  if(index< -1||index>=s.jointCount||(index>=0&&!linksPair(s.joints[index],c.a,c.b)))
+   return "Выберите крепление заново";
+  if(remove){
+   if(index<0)return "Выберите крепление стрелками";
+  }else{
+   if(!c.validFastener()||!(c.limit>=.01f&&c.limit<=1.e8f))return "Проверьте параметры крепления";
+   if(index<0&&s.jointCount>=MAX_CONNECTIONS)return "Превышен лимит соединений";
+   JointSite site;
+   if(!jointSite(s,c,site))return "Выберите точку на общих гранях деталей";
+   for(int k=0;k<s.jointCount;k++){
+    auto other=s.joints[k];
+    if(k==index||!linksPair(other,c.a,c.b))continue;
+    if(!c.kind||!other.kind||surfaceJoint(c.kind)||surfaceJoint(other.kind))
+     return "Сплошной стык занимает всю пару. Измените существующий крепёж";
+    if(c.u==other.u&&c.v==other.v)return "Точка занята. Измените U или V";
+   }
+   if(index>=0){
+    auto prev=s.joints[index];
+    if(prev.a==c.a&&prev.kind==c.kind&&prev.u==c.u&&prev.v==c.v&&prev.axis==c.axis&&prev.limit==c.limit)
+     return "Параметры уже совпадают";
+   }
+  }
+  markSelection(s);
+  if(remove){
+   --s.jointCount;
+   for(int k=index;k<s.jointCount;k++)s.joints[k]=s.joints[k+1];
+  }else s.joints[index<0?s.jointCount++:index]=c;
+  s.preset=3;dirty=true;return nullptr;
+ }
  // Work on a draft: exceeding the connection budget must not leave a
  // partially welded assembly, or take an undo slot.
  int connectSelected(Scene& s,bool detach=false){

@@ -242,7 +242,9 @@ struct Simulation {
   if(!scene.limits.valid()||n>scene.limits.blocks||!scene.recipes.valid())return fail("Проверьте лимиты и материалы");
   if(!scene.dims.valid())return fail("Проверьте размер детали и шаг сетки");
   if(!opts.air.valid()||!(opts.drag>=0&&opts.drag<=3))return fail("Проверьте настройки среды");
-  if(!opts.validFlex())return fail("Для изгиба выберите режим Блоки");
+  if(scene.jointCount<0||scene.jointCount>MAX_CONNECTIONS)return fail("Некорректное число соединений");
+  if(opts.nodes&&scene.hasFasteners())return fail("Для крепежа выберите модель Блоки");
+  if(!opts.validFlex())return fail("Для изгиба и реалистичных кубов выберите Блоки");
   if(!opts.validSpace()||!opts.impact.valid()||(!opts.nodes&&opts.impact.enabled))return fail("Проверьте параметры Узлов+");
   opt=src.inWorld(opts);
   for(int k=0;k<scene.count;k++){
@@ -278,7 +280,7 @@ struct Simulation {
  // At most two neighbours along each in-plane direction of a slab.
  // Refresh both directions before the next Jacobi pass, including on GPU.
  void refreshSeams(){
-  if(!opt.flex)return;
+  if(!opt.flex&&!connections.typed)return;
   static_assert(MAX_N<=65535);
   for(int i=0;i<n;i++)memset(body[i].adjacent,0,sizeof(body[i].adjacent));
   auto add=[&](int i,int j,int from){
@@ -288,7 +290,7 @@ struct Simulation {
     if(!x){x=static_cast<unsigned short>(j+1);break;}
    }
   };
-  for(int k=mesh.firstJoint;k<scene.jointCount;k++)if(connections.brokenAt[k]<0){
+  for(int k=connections.firstCut;k<scene.jointCount;k++)if(connections.brokenAt[k]<0){
    auto c=scene.joints[k];add(c.a,c.b,0);add(c.b,c.a,0);
   }
   // Opposite corners at a plate vertex must not push each other apart
@@ -302,6 +304,19 @@ struct Simulation {
      add(a,b,4);add(b,a,4);
     }
    }
+  }
+  // An ideal revolute or ball joint allows the adjacent stock to swing
+  // around its common pin. Restore contact as soon as the last pin tears.
+  if(connections.typed)for(int k=0;k<connections.firstCut;k++){
+   auto c=scene.joints[k];
+   if(connections.brokenAt[k]>=0||(c.kind!=HINGE&&c.kind!=BALL_JOINT))continue;
+   auto suppress=[&](int a,int b){
+    for(auto& id:body[a].adjacent){
+     if(id==b+1)return;
+     if(!id){id=static_cast<unsigned short>(b+1);return;}
+    }
+   };
+   suppress(c.a,c.b);suppress(c.b,c.a);
   }
  }
  bool resetStage(bool retain){
@@ -325,11 +340,18 @@ struct Simulation {
    body[i].x=p.x;body[i].y=p.y;body[i].z=p.z;now[i]={p,scene.rotation(i)};orient(body[i],now[i].q);}
   float scale=width>0?1.f/(maxv(1.04f,width)+.026f):1.f;
   for(int i=0;i<n;i++)body[i].cellScale=scale;
-  structure.build(scene,opt.strength);
+  structure.build(scene,opt.strength,opt.realisticCubes!=0);
   rest.prepare(loads,scene,opt,now,structure.degree);
   // Let the entire stack load the elastic sections dynamically. A
   // pre-balanced stack would cancel the weight that causes deflection.
   if(opt.flex&&rest.enabled)for(int i=0;i<n;i++)if(scene.member[i].kind)rest.frame[rest.group[i]]=false;
+  // Static bearing estimates cannot determine rotation at a hinge or
+  // apportion dynamic demand among individual fasteners.
+  if(rest.enabled)for(int k=0;k<scene.jointCount;k++){
+   auto c=scene.joints[k];
+   if(c.kind&&c.a>=0&&c.a<n&&c.b>=0&&c.b<n)
+    rest.frame[rest.group[c.a]]=rest.frame[rest.group[c.b]]=false;
+  }
   if(!connections.prepare(scene,now,loads,rest,opt.flex?&mesh:nullptr,opt.unitScale))return fail("Проверьте стыки и пределы нагрузок");
   refreshSeams();labelComponents();
   if(opt.nodes){
@@ -339,7 +361,7 @@ struct Simulation {
   else structure.preload.solve(structure.joints,structure.count,body,n,opt.gravity);
   for(int k=0;k<structure.count;k++){
    auto& f=structure.joints[k];f.measure(f.direction(),opt.strength);
-   if(f.demand>1)awake=true;
+   if(f.demand>1||opt.realisticCubes)awake=true;
   }
   previous=heaviest();
   probe.reset(n);memset(lattice.debris.normalImpulse,0,n*sizeof(float));
@@ -442,7 +464,9 @@ struct Simulation {
    dir=dir*(e.projectile?.38f:1.f)+(e.projectile?e.dir*.80f:V{0,.32f,0});
    kick[i]=dir*(strength*(blockKg/scene.kg[i]));
   }
-  for(int k=0;k<structure.count;k++){
+  // In SI mode apply the impulse to the bodies. The joint stresses
+  // decide failure rather than a second, velocity-based deletion rule.
+  if(!opt.realisticCubes)for(int k=0;k<structure.count;k++){
    auto& j=structure.joints[k];if(j.broken||(!shock[j.a]&&!shock[j.b]))continue;
    float bond=structure.cohesion(scene,j.a,j.b);
    auto hit=[&](int i){
@@ -454,11 +478,12 @@ struct Simulation {
   for(int i=0;i<n;i++)if(shock[i]>0){
    auto& a=body[i];V impulse=kick[i];
    dropGuide(a.part);
-   if(a.pinned&&structure.degree[i]<.0001f&&damage[i]>=opt.strength*1.9f*scene.surface[i].hardness)a.pinned=0;
+   if(!opt.realisticCubes&&a.pinned&&structure.degree[i]<.0001f&&damage[i]>=opt.strength*1.9f*scene.surface[i].hardness)a.pinned=0;
    if(a.pinned)continue;
    // Work spent on crushing and cracking is unavailable for ejection.
    float fracture=opt.strength*scene.surface[i].hardness*3.0f;
-   impulse=impulse*(1.f-.78f*minv(shock[i]/fracture,fracture/shock[i]));
+   if(!(opt.realisticCubes&&scene.form[i]==BLOCK)&&!(opt.flex&&scene.member[i].kind))
+    impulse=impulse*(1.f-.78f*minv(shock[i]/fracture,fracture/shock[i]));
    a.vx+=impulse.x;a.vy+=impulse.y;a.vz+=impulse.z;
    V d=pos(a)-center;
    float span=maxv(.001f,maxv(ab(d.x),maxv(ab(d.y),ab(d.z))));
@@ -685,7 +710,7 @@ struct Simulation {
   }else{
    auto& a=body[id];
    float speed=j/a.kg;
-   if(speed>opt.strength*(2*mat.hardness+structure.degree[id]*.55f))release(id,{});
+   if(!opt.realisticCubes&&speed>opt.strength*(2*mat.hardness+structure.degree[id]*.55f))release(id,{});
    if(!a.pinned){
     V dv=impulse*(-1/a.kg);a.vx+=dv.x;a.vy+=dv.y;a.vz+=dv.z;
     a.omega=axis3(vector3(a.omega)+(a.form?vector3(inverseTurn(&a,axis3(cross(arm,dv)))):cross(arm,dv)*Joint::invInertia));
@@ -768,15 +793,17 @@ struct Simulation {
    Joint& j=joints[k];if(j.broken)continue;
    structure.solver[k].prepare(j,v,now,body,h);
   }
-  for(int pass=0;pass<opt.passes();pass++)for(int t=0;t<count;t++){
+  int passes=opt.cubePasses();
+  for(int pass=0;pass<passes;pass++)for(int t=0;t<count;t++){
    int k=(pass&1)?count-1-t:t;
    if(!joints[k].broken)structure.solver[k].iterate(joints[k],v);
   }
   for(int k=0;k<count;k++){
    Joint& j=joints[k];if(j.broken)continue;
    j.force=j.force*(1.f/h);j.moment=j.moment*(1.f/h);
-   j.measure(structure.solver[k].normal,opt.strength);
-   if(j.demand>1)j.damage+=h*3.f*(j.demand-1);
+   j.measure(structure.solver[k].normal,opt.strength,now[j.a].q,h);
+   if(opt.realisticCubes)j.damage=accumulateDamage(j.damage,j.demand,h);
+   else if(j.demand>1)j.damage+=h*3.f*(j.demand-1);
    if(j.damage>=1){
     structure.sever(k,scene);linksLost++;recheck=true;
     if(body[j.a].part&&body[j.a].part==body[j.b].part)dropGuide(body[j.a].part);

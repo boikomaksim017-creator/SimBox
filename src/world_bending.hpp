@@ -1,11 +1,11 @@
 #pragma once
-// Part of Connections. The first joints are the user's rigid welds. Only
-// cuts inside the original member have angular compliance and fatigue.
+// Part of Connections. Authored joints precede internal member sections.
  int firstCut;
  struct Section {
   int along;
-  V stiffness,lever; // K in solver torque/rad and A/Z in inverse solver units
-  float capacity;    // pure axial resistance in kN before the strength slider
+  V linearK,stiffness,lever; // K in solver torque/rad and A/Z in inverse solver units
+  MaterialLaw law;
+  float areaSI,capacity; // m² and tensile reference force in kN
 
   void init(Paint p,int axis,float unit){
    along=axis;
@@ -34,23 +34,30 @@
     j=area*t*t/3;twist=t*area/j;
    }
    V x=directionOf(u),y=directionOf(v),z=directionOf(axis);
-   // Game material law. Lower stiffness than actual construction stock
-   // makes the elastic motion visible. K = EI/L, torsion uses G = .4 E.
-   // Physical lengths scale by unit, torques by unit squared.
-   float e=180.e6f*root(p.surface.hardness);
-   stiffness=(x*iu+y*iv+z*(.4f*j))*(e*unit/l);
+   // E I / L in bending, G J / L in torsion. Solver moments are
+   // SI moments divided by unit², sections are in solver coordinates.
+   law=materialLaw(p.surface);
+   linearK=((x+y)*law.G()+z*law.E)*(area*unit/l);
+   stiffness=((x*iu+y*iv)*law.E+z*(law.G()*j))*(unit/l);
    lever=x*(area*rv/iu)+y*(area*ru/iv)+z*twist;
-   capacity=2000.f*p.surface.hardness*area*unit*unit;
+   areaSI=area*unit*unit;
+   capacity=.001f*areaSI*law.tension;
+  }
+  float bendingForce(V r)const{
+   V m={ab(r.x)*lever.x,ab(r.y)*lever.y,ab(r.z)*lever.z};
+   return m.x+m.y+m.z-component(m,along);
   }
   float equivalent(Degrees q,float unit,float h)const{
-   // Extreme-fibre normal stress from axial load and biaxial bending.
-   // Combine transverse shear and torsion, then report stress times area.
-   float normal=ab(component(q.x,along));
-   V moment={ab(q.r.x)*lever.x,ab(q.r.y)*lever.y,ab(q.r.z)*lever.z};
-   float twist=component(moment,along);
-   normal+=moment.x+moment.y+moment.z-twist;
-   V shear=q.x-directionOf(along)*component(q.x,along);
-   return root(normal*normal+3*(dot(shear,shear)+twist*twist))*(unit*.001f/h);
+   // Report tensile-equivalent kN so the existing demand/limit ratio
+   // expresses utilization even for compression and shear.
+   float normal=component(q.x,along),scale=unit/(h*areaSI);
+   float shear=len(q.x-directionOf(along)*normal)+ab(component(q.r,along))*component(lever,along);
+   return capacity*law.utilization(normal*scale,bendingForce(q.r)*scale,shear*scale);
+  }
+  void flow(V& set,V moment,float unit,float h,float strength)const{
+   if(!law.yield)return;
+   V bend=moment-directionOf(along)*component(moment,along);
+   plasticBend(set,bend,bendingForce(moment)*unit/(h*areaSI),law.yield*strength,h);
   }
  };
  Section section[MAX_CONNECTIONS];
@@ -60,15 +67,14 @@
  float nextDamage(int k,Connection c,const Options& opt,float h)const{
   // Integrate excess stress over physical time. A short hard strike can
   // exhaust the section in one step. Unloaded elastic motion costs nothing.
-  float excess=maxv(0.f,demand[k]/limit(k,c,opt)-1);
-  return minv(1.f,damage[k]+h*excess/.055f);
+  return accumulateDamage(damage[k],demand[k]/limit(k,c,opt),h);
  }
 
  // Implicit rotational springs at coincident face centres. Solve the
  // coupled welds and cuts together so loads can cross many light pieces
  // within one step. Unknowns (force and couple impulses) use A's frame.
  struct Row {
-  V a,b,soft;
+  V a,b,soft,softX,locked;
   Degrees inv,residual,direction,product;
  };
  Row row[MAX_CONNECTIONS];
@@ -124,21 +130,35 @@
    r.a=aa+gap*.5f;r.b=bb-gap*.5f;
    V va={qa.x,qa.y,qa.z},vb={qb.x,qb.y,qb.z};
    V rot=(vb*qa.w-va*qb.w+cross(va,vb))*(qa.w*qb.w+dot(va,vb)<0?-2.f:2.f);
-   float bias=.18f/h;r.soft={};
+   float bias=.18f/h,biasX=bias;r.soft=r.softX={};
+   r.locked={1,1,1};
+   if(c.kind==BALL_JOINT)r.locked={};
+   if(c.kind==HINGE){
+    // Align the pin directions, retaining unrestricted twist even
+    // through 180 degrees. A's local axis follows the moving frame.
+    V axis=directionOf(c.axis),pin=rotate(s.rotation(c.a),axis);
+    rot=cross(rotate(qa,pin),rotate(qb,pin));
+    r.locked=r.locked-axis;
+   }
    if(k>=firstCut){
     // Backward Euler for T = K(theta + tau * angular velocity).
     // Rearranged as a soft velocity constraint with diagonal compliance.
     bias=1.f/(h+.018f);
+    // Implicit axial and shear springs. Bias is bounded below 1/h
+    // so the solver can close contact drift without reversing it.
+    biasX=.55f/h;
+    V linearK=section[k].linearK;
+    r.softX={biasX/(h*linearK.x),biasX/(h*linearK.y),biasX/(h*linearK.z)};
     V stiffness=section[k].stiffness;
     r.soft={bias/(h*stiffness.x),bias/(h*stiffness.y),bias/(h*stiffness.z)};
    }
    r.residual=relative(r,c,body,v);
-   r.residual.x+=local(a,gap)*(.18f/h);
-   r.residual.r+=local(a,rot)*bias;
+   r.residual.x+=local(a,gap)*biasX;
+   r.residual.r=times(r.locked,r.residual.r+(local(a,rot)-plastic[k])*bias);
    r.inv={};
    for(int d=1;d<=3;d++){
     V axis=vector3(a.axis[d-1]);
-    float linear=0,angular=component(r.soft,d);
+    float linear=component(r.softX,d),angular=component(r.soft,d);
     auto add=[&](int i,V arm){
      if(fixed(body[i]))return;
      V m=cross(arm,axis);
@@ -154,14 +174,14 @@
   // Matrix-free diagonally preconditioned conjugate gradients. Each
   // matrix product is one scatter to bodies and gather back to faces.
   double tolerance=residual*1.e-10;
-  for(int pass=0;pass<16+6*opt.passes()&&residual>tolerance;pass++){
+  for(int pass=0;pass<24+12*opt.passes()&&residual>tolerance;pass++){
    response(s,body,v,false);
    double work=0;
    for(int k=0;k<s.jointCount;k++)if(brokenAt[k]<0){
     auto& r=row[k];if(!r.inv.x.x)continue;
     auto u=relative(r,s.joints[k],body,v);
-    r.product={regularize(r.direction.x,r.inv.x)-u.x,
-               regularize(r.direction.r,r.inv.r)+times(r.soft,r.direction.r)-u.r};
+    r.product={regularize(r.direction.x,r.inv.x)+times(r.softX,r.direction.x)-u.x,
+               times(r.locked,regularize(r.direction.r,r.inv.r)+times(r.soft,r.direction.r)-u.r)};
     work+=r.direction.product(r.product);
    }
    if(!(work>0))break;

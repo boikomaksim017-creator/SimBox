@@ -9,10 +9,12 @@ static int bendingSmoke(){
   app.cam.p=V{0,2.2f,0}-app.cam.d*12.7f;
   app.clock+=10;app.mouseX=40;app.mouseY=29;
  };
- app.options.defaults();app.options.duration=2;app.load(0);s.make(3);app.enterStudio();
+ app.options.defaults();app.options.duration=2;
+ app.options.hz=480;app.options.rate=120;
+ app.load(0);s.make(3);app.enterStudio();
  m.replace=false;m.onSurface=true;app.fault=nullptr;
- // Two identical spans, same falling weight. Only the yield limit and
- // elastic modulus (via material hardness) differ. Piers stay attached.
+ // Equal steel sections, mass, stiffness and drop. Only the yield and
+ // rupture thresholds differ. Each pier stays attached to its base.
  for(int i=0;i<2;i++){
   int x=i?5:-5;
   for(int side=-4;side<=4;side+=8){
@@ -20,9 +22,9 @@ static int bendingSmoke(){
    base.form=CUBOID;base.span={.59f,1.8f,.59f};base.shift.y=-.008f;base.kg=1600;
    m.put(s,{x+side,1,0},base);s.joints[s.jointCount++]={id,id+1,100000};
   }
-  Paint p=palette[3].paint;p.form=CUBOID;p.span={5.4f,.26f,.57f};p.kg=320;
-  p.member.kind=I_BEAM;p.member.align(1);p.member.wall=.02f;p.shift.y=-.008f;
-  p.surface.hardness=i?5.f:1.75f;m.put(s,{x-4,4,0},p);
+  Paint p=palette[3].paint;p.form=CUBOID;p.span={5.4f,.16f,.10f};
+  p.member.kind=I_BEAM;p.member.align(1);p.member.wall=.008f;p.shift.y=-.008f;
+  p.surface.hardness=i?7.5f:1.25f;m.put(s,{x-4,4,0},p);s.fromDensity(s.n-1);
   Paint w=palette[1].paint;w.form=CUBOID;w.kg=250;w.span={.8f,.8f,.8f};
   w.shift={-.3f,0,-.3f};m.put(s,{x,7,0},w);
  }
@@ -47,11 +49,13 @@ static int bendingSmoke(){
   if(k<mesh.firstJoint||mesh.source[s.joints[k].a]!=4)return 377;
   first=minv(first,c.brokenAt[k]);
  }
- if(first<.59||first>.9)return 378;
- app.showMass=app.playing=false;app.t=first-.025;view();frame();
+ if(first<.605||first>.70)return 378;
+ app.showMass=app.playing=false;app.t=.60;view();frame();
  int weak=mesh.id(4,4),strong=mesh.id(10,4);
  float sag=app.poses[4].p.y-app.poses[weak].p.y;
- if(sag<.16f||app.poses[10].p.y-app.poses[strong].p.y<.10f)return 379;
+ // At this early loaded frame, both spans still have similar curvature.
+ float strongSag=app.poses[10].p.y-app.poses[strong].p.y;
+ if(sag<.04f||sag>.11f||strongSag<.04f||strongSag>.11f||ab(sag-strongSag)>.015f)return 379;
  shot("bending");
  app.t=1.18;app.selected=weak;frame();shot("bending-break");
  if(app.meter.info)return 572;
@@ -69,7 +73,7 @@ static int bendingSmoke(){
  key('I');if(app.meter.info||viewHash()!=plain)return 575;
  key('I');key('U');if(!app.meter.loads||app.meter.info)return 576;
  key('U');if(app.meter.loads||viewHash()!=plain)return 577;
- if(app.poses[weak].p.y>1.6f||app.poses[strong].p.y<1.8f||app.poses[11].p.y<2.5f)return 380;
+ if(app.poses[weak].p.y>1.6f||app.poses[strong].p.y<2.4f||app.poses[11].p.y<2.5f)return 380;
  app.t=0;frame();
  if(len(app.poses[weak].p-s.center(weak))>.00001f)return 381;
  key(27);

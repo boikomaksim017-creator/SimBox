@@ -8,11 +8,13 @@ struct Connections {
  double brokenAt[MAX_CONNECTIONS];
  float demand[MAX_CONNECTIONS],peak[MAX_CONNECTIONS]; // equivalent kN at the seam
  float damage[MAX_CONNECTIONS]; // accumulated overload of a member section
- int broken;
+ V plastic[MAX_CONNECTIONS]; // permanent bend in local section axes
+ int broken;bool typed;
 
  struct Seam {
   V offset,arm; // original A to B and A to contact centroid
   float bearing;
+  V normal;float area; // A-local normal, solver area before relative rotation
  };
  // Arms are stored in world space at bake time. Rotate them only by
  // the change in attitude, so differently oriented parts start unstressed.
@@ -23,23 +25,26 @@ struct Connections {
 
  bool prepare(const Scene& s,const Pose* pose,const LoadPath& loads,const FrameRest& rest,
               const MemberMesh* mesh=nullptr,float unit=1){
-  broken=0;firstCut=mesh?mesh->firstJoint:s.jointCount;
+  broken=0;typed=false;firstCut=mesh?mesh->firstJoint:s.jointCount;
   if(s.jointCount<0||s.jointCount>MAX_CONNECTIONS)return false;
   if(firstCut<0||firstCut>s.jointCount||!(unit>0))return false;
   for(int i=0;i<s.n;i++)inverseRest[i]=unturn(pose[i].q);
   for(int k=0;k<s.jointCount;k++){
    auto c=s.joints[k];V point;
    if(c.a<0||c.a>=s.n||c.b<0||c.b>=s.n||c.a==c.b)return false;
-   int i=c.a,j=c.b;
+   int i=c.a,j=c.b;JointSite site={};
    if(k<firstCut){
-    if(!(c.limit>=.01f&&c.limit<=1.e8f)||!jointContact(s,i,j,point))return false;
+    if(!c.validFastener()||!(c.limit>0&&c.limit<=1.e8f))return false;
+    if(c.limit<.01f&&!(mesh&&surfaceJoint(c.kind)))return false;
+    if(!(mesh?mesh->site(s,k,site):jointSite(s,c,site)))return false;
+    point=site.point;typed|=c.kind!=WELD;
    }else{
     if(mesh->axis[k]<1||mesh->axis[k]>3||mesh->source[i]!=mesh->source[j])return false;
     section[k].init(s.paint(i),mesh->axis[k],unit);
     // Equal pieces meet midway between their actual (profile) centroids.
     point=(pose[i].p+pose[j].p)*.5f;
    }
-   auto& f=seam[k];f={pose[j].p-pose[i].p,point-pose[i].p,0};
+   auto& f=seam[k];f={pose[j].p-pose[i].p,point-pose[i].p,0,rotate(inverseRest[i],site.normal),site.area};
    // The resting solver cancels gravity for equilibrated stacks. Retain
    // the actual share on this bearing face, not the entire floor weight.
    if(rest.active(i)&&rest.active(j)){
@@ -48,7 +53,7 @@ struct Connections {
     for(int t=r.begin;t<r.end;t++)if(loads.links[t].below==j)
      f.bearing=float(loads.links[t].force*.001);
    }
-   brokenAt[k]=-1;damage[k]=0;peak[k]=demand[k]=f.bearing;
+   brokenAt[k]=-1;damage[k]=0;plastic[k]={};peak[k]=demand[k]=f.bearing;
   }
   return true;
  }
@@ -114,6 +119,7 @@ struct Connections {
   }
  };
  Tensor inertia[MAX_N];
+#include "world_fasteners.hpp"
 #include "world_bending.hpp"
 
  // Solve all six constraints of one pair together. The common rotation
@@ -156,7 +162,7 @@ struct Connections {
   for(int trial=0;trial<=8;trial++){
    for(int i=0;i<s.n;i++)v[i]={vel(body[i]),vector3(body[i].omega)};
    memset(impulse,0,sizeof(Degrees)*s.jointCount);
-   if(firstCut<s.jointCount)bend(s,opt,poses,body,v,h);
+   if(typed||firstCut<s.jointCount)bend(s,opt,poses,body,v,h);
    else for(int pass=0;pass<opt.passes();pass++)for(int t=0;t<s.jointCount;t++){
     int k=pass&1?s.jointCount-1-t:t;
     if(brokenAt[k]<0)project(k,s.joints[k],v,poses,body,.18f/h);
@@ -168,6 +174,7 @@ struct Connections {
     // Impulses are in solver units. The limit entered in the UI is in kN.
     float arm=.5f*pitch;
     float force=k>=firstCut?section[k].equivalent(q,opt.unitScale,h):
+     c.kind?fastenerLoad(k,c,q,opt.unitScale,h):
      root(dot(q.x,q.x)+dot(q.r,q.r)/(arm*arm))*(opt.unitScale*.001f/h);
     if(rest.active(c.a)&&rest.active(c.b))force=maxv(force,seam[k].bearing);
     demand[k]=force;peak[k]=maxv(peak[k],force);
@@ -176,8 +183,10 @@ struct Connections {
    }
    if(old==broken){
     // Rejected trials must not age surviving cuts more than once.
-    for(int k=firstCut;k<s.jointCount;k++)if(brokenAt[k]<0)
+    for(int k=firstCut;k<s.jointCount;k++)if(brokenAt[k]<0){
      damage[k]=nextDamage(k,s.joints[k],opt,h);
+     section[k].flow(plastic[k],impulse[k].r,opt.unitScale,h,opt.strength);
+    }
     for(int i=0;i<s.n;i++){
      auto& a=body[i];a.vx=v[i].x.x;a.vy=v[i].x.y;a.vz=v[i].x.z;
      a.omega=axis3(v[i].r);

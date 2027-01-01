@@ -336,6 +336,26 @@ struct Application {
  int handleHit();
  void drawSelection();
  void selectionPanel();
+ struct FastenerEdit {
+  bool open;
+  int a,b,index,kind,axis,u,v;
+  float limit;
+  bool point()const{return kind!=WELD&&!surfaceJoint(kind);}
+  Connection draft()const{
+   Connection c={a,b,limit,byte(kind)};
+   if(kind!=WELD){
+    c.u=point()?u:50;c.v=point()?v:50;c.axis=kind==HINGE?axis:2;
+   }
+   return c;
+  }
+  void read(const Scene& scene,int k){
+   auto c=scene.joints[k];
+   a=c.a;b=c.b;index=k;limit=c.limit;kind=c.kind;
+   u=point()?c.u:50;v=point()?c.v:50;axis=c.axis?c.axis:2;
+  }
+ } fastener;
+ void fastenerPanel(int links);
+ void fastenerPreview();
  void connectionOverlay(bool replay);
  int shownJoint;
  bool materialTab;
@@ -361,6 +381,31 @@ struct Application {
   map.history.mark(scene,&options);
   options.flex=!options.flex;map.dirty=true;sim.estimate=0;
   notify(options.flex?"Каркас может гнуться и ломаться":"Каркас из жёстких деталей");
+ }
+ // Keep the cube law on the scene. The active brush and existing masses
+ // must survive a change of solver, including Undo from the map editor.
+ void cubePhysics(int realistic){
+  if(!options.nodes&&options.realisticCubes==realistic)return;
+  map.history.mark(scene,&options);
+  options.nodes=false;options.impact.enabled=0;showImpact=false;
+  options.realisticCubes=realistic;
+  map.dirty=true;sim.estimate=0;
+  notify(realistic?"Блоки    /    Реалистичная физика кубов":"Блоки    /    Упрощённая физика кубов");
+ }
+ void enableNodes(int impact){
+  if(scene.hasFasteners()){notify("Для крепежа нужна модель «Блоки»");return;}
+  if(options.realisticCubes){
+   map.history.mark(scene,&options);
+   notify("Включены узлы. Для физики кубов выберите «Блоки»");
+  }
+  options.realisticCubes=0;options.flex=0;
+  options.nodes=true;options.impact.enabled=impact;showImpact=impact!=0;
+  options.device=0;options.video=false;modified=true;
+ }
+ void cubePhysicsButtons(float x,float y,float w,float h){
+  float half=(w-6)*.5f;
+  if(btn(x,y,half,h,"Упрощённая",!options.nodes&&!options.realisticCubes,13))cubePhysics(0);
+  if(btn(x+half+6,y,half,h,"Реалистичная",options.realisticCubes,13))cubePhysics(1);
  }
  void edit(){
   restoreDesign();
@@ -513,7 +558,7 @@ struct Application {
    if(btn(W-335,11,139,35,"Экспорт    V",2,14))showVideo();
    if(btn(W-186,11,166,35,"В редактор    Esc"))edit();
   }
-  else{label(W-108,29,"v0.18.0",13,muted,2);if(btn(W-94,12,74,34,"Tab",0,14))hidden=true;}
+  else{label(W-108,29,"v0.19.0",13,muted,2);if(btn(W-94,12,74,34,"Tab",0,14))hidden=true;}
  }
  void sidebar(){
   float x=17,y=76,w=213;
@@ -547,7 +592,7 @@ struct Application {
    label(x,y+12,"Дробление доступно в модели «Узлы»",14,muted);
    if(btn(x,y+38,w,34,"Включить узлы на CPU",2)){
     if(scene.freeForms()){notify("Для узлов оставьте на карте только кубы");return;}
-    options.nodes=true;options.flex=0;options.device=0;options.video=false;modified=true;
+    enableNodes(0);
    }
    label(x,y+103,"Точность физики сохранится.",14,white);
    label(x,y+129,"Для записи доступны RAM и диск.",14,muted);
@@ -596,24 +641,28 @@ struct Application {
    const char* names[]={"Блоки","Узлы","Узлы+","Узлы++"};
    for(int i=0;i<4;i++)if(btn(x+i*75,y,71,30,names[i],model==i,13)&&i!=model){
     if(i&&scene.freeForms()){notify("Брусья, шары и призмы работают в модели Блоки");continue;}
-    options.nodes=i!=0;options.impact.enabled=i>=2?i-1:0;showImpact=i>=2;
-    if(i){options.flex=0;options.device=0;options.video=false;}
-    modified=true;
+    if(i)enableNodes(i-1);else cubePhysics(0);
    }
    y+=32;
    if(options.adaptive()){
     if(btn(x,y,146,26,options.local()?"Точность и масса":"Шаг и масса",showImpact,13))showImpact=true;
     if(btn(x+150,y,146,26,"Общие",!showImpact,13))showImpact=false;
     if(showImpact){impactPanel(x,y+36,w);return;}
-   }else if(!options.nodes&&(options.flex||scene.hasMembers())){
-    if(btn(x,y,w,26,options.flex?"Изгиб и излом     Вкл":"Изгиб и излом     Выкл",options.flex,14))toggleFlex();
-   }else label(x,y+11,options.nodes?"8 узлов и 28 связей на блок    /    CPU":"Узлы+    /    Адаптивный шаг при ударе",13,options.nodes?orange:muted);
+   }else if(options.nodes)label(x,y+11,"8 узлов и 28 связей на блок    /    CPU",13,orange);
+   else if(options.flex||scene.hasMembers()){
+    if(btn(x,y,146,26,options.flex?"Изгиб и излом   Вкл":"Изгиб и излом   Выкл",options.flex,12.5f))toggleFlex();
+    if(btn(x+150,y,146,26,options.realisticCubes?"Кубы   Реалистичные":"Кубы   Упрощённые",options.realisticCubes,12.5f))
+     cubePhysics(!options.realisticCubes);
+   }else{
+    label(x,y+13,"Кубы",13,muted);
+    cubePhysicsButtons(x+48,y,w-48,26);
+   }
    y+=30;
    for(int j=0;j<3;j++)if(btn(x+j*100,y,96,29,j==0?"Быстро":j==1?"Баланс":"Точно",options.quality==j,13.5f)){
     options.quality=j;modified=true;
    }
    y+=32;
-   char precision[100];formatText(precision,"Точность    %d Гц     /     Проходов    %d",options.hz*options.sub*options.slices(),options.passes()+(options.nodes?options.iterations:0));
+   char precision[100];formatText(precision,"Точность    %d Гц     /     Проходов    %d",options.hz*options.sub*options.slices(),options.cubePasses()+(options.nodes?options.iterations:0));
    label(x,y+11,precision,13,muted);y+=29;
    integer(x,y,w,"Длительность, с",options.duration,1,60);y+=31;
    integer(x,y,w,"Физика, Гц",options.hz,10,1000);y+=31;

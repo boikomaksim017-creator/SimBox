@@ -1,16 +1,150 @@
 #pragma once
+inline void Application::fastenerPanel(int links){
+ auto& f=fastener;
+ const float x=W-304,y=75;
+ char text[164];
+ // Walk only the connectors carried by these two parts, preserving
+ // endpoint order because percentages and the hinge axis are local to A.
+ int first=-1,last=-1,previous=-1,next=-1,position=0;
+ for(int k=0;k<scene.jointCount;k++){
+  if(!map.linksPair(scene.joints[k],f.a,f.b))continue;
+  if(first<0)first=k;
+  last=k;
+  if(k<f.index)previous=k;
+  if(k<=f.index)position++;
+  else if(next<0)next=k;
+ }
+ if(f.index==-2){
+  if(first>=0){f.read(scene,first);position=1;}
+  else f.index=-1;
+ }
+ box(x,y,288,592,panel,9);
+ label(x+13,y+23,"Крепёж",18);
+ if(btn(x+126,y+9,150,29,"К выделению    Esc",0,13)){
+  f.open=false;shownJoint=-1;notice=nullptr;return;
+ }
+ formatText(text,"Детали № %d и № %d",f.a+1,f.b+1);
+ label(x+13,y+53,text,13,muted);
+ label(x+276,y+53,removableJoint(f.kind)?"Разъёмное":"Неразъёмное",12,0x86e5e8,2);
+ if(btn(x+12,y+69,34,29,"<",0,15)&&links)f.read(scene,previous<0?last:previous);
+ if(btn(x+140,y+69,34,29,">",0,15)&&links)f.read(scene,next<0?first:next);
+ if(f.index<0)formatText(text,"Новое");else formatText(text,"%d из %d",position,links);
+ label(x+93,y+83,text,minv(14.f,14.f*89/maxv(1.f,width(text,14))),white,1);
+ if(btn(x+180,y+69,96,29,"+ Ещё",0,13)){
+  if(!links||f.index<0)notify("Сначала установите крепление");
+  else if(!scene.joints[f.index].kind||surfaceJoint(scene.joints[f.index].kind))
+   notify("Сплошной стык занимает всю пару. Сначала измените тип");
+  else{
+   f.read(scene,f.index);f.index=-1;
+   // For a second hinge mirror the height, keeping the axis collinear.
+   JointSite site;
+   if(f.kind==HINGE&&jointSite(scene,f.draft(),site)&&
+      ab(dot(site.u,rotate(scene.rotation(f.a),directionOf(f.axis))))>.99f)
+    f.u=f.u==50?80:100-f.u;
+   else f.v=f.v==50?80:100-f.v;
+   notice=nullptr;
+  }
+ }
+ for(int i=0;i<FASTENER_COUNT;i++){
+  if(btn(x+12+134*(i%2),y+107+28*(i/2),130,25,fastenerName(i),i==f.kind,13)){
+   f.kind=i;notice=nullptr;
+  }
+ }
+ rect(x+12,y+337,264,1,border);
+ JointSite site;
+ bool hasFace=jointSite(scene,f.draft(),site);
+ if(!hasFace){
+  label(x+14,y+360,"Нет контакта граней",15,0xff947f);
+  label(x+14,y+391,"Укажите две детали с общей",14,muted);
+  label(x+14,y+413,"площадкой на грани.",14,muted);
+  if(btn(x+12,y+438,264,37,"Вплотную",0,14)){
+   if(map.closeGap(scene)){mapChanged();notify("Зазор закрыт");}
+   else notify("Не удалось сблизить грани. Измените выделение");
+  }
+ }else if(f.point()){
+  label(x+14,y+355,"Точка на грани",14);
+  label(x+276,y+355,"ЛКМ на схеме",13,muted,2);
+  const float a=x+20,b=y+378,side=78;
+  if(clicked(a-5,b-5,side+11,side+11)){
+   f.u=clamp(int(100*(input.x-a)/side+.5f),0,100);
+   f.v=clamp(int(100*(b+side-input.y)/side+.5f),0,100);
+  }
+  integer(x+115,y+383,160,"U, %",f.u,0,100);
+  integer(x+115,y+421,160,"V, %",f.v,0,100);
+  box(a-6,b-6,side+12,side+12,0x0d151e,6);
+  for(int j=0;j<=4;j++){
+   u32 tint=j==2?0x59758b:border;
+   float t=j*side*.25f;
+   line(a,b+t,a+side,b+t,1,tint);line(a+t,b,a+t,b+side,1,tint);
+  }
+  for(int k=0;k<scene.jointCount;k++){
+   auto c=scene.joints[k];
+   if(k!=f.index&&map.linksPair(c,f.a,f.b)&&c.kind&&!surfaceJoint(c.kind))
+    circle(a+side*c.u*.01f,b+side*(100-c.v)*.01f,3.5f,0x65efce);
+  }
+  circle(a+side*f.u*.01f,b+side*(100-f.v)*.01f,5,orange);
+  if(f.kind==HINGE){
+   formatText(text,"Ось детали № %d",f.a+1);
+   label(x+14,y+484,text,13,muted);
+   for(int i=1;i<=3;i++)
+    if(btn(x+143+45*(i-1),y+470,42,27,i==1?"X":i==2?"Y":"Z",f.axis==i,13))f.axis=i;
+  }else label(x+14,y+484,f.kind==BALL_JOINT?"Вращение вокруг точки":"Крепление в выбранной точке",13,muted);
+ }else{
+  label(x+14,y+364,f.kind?"По всей площади контакта":"Жёсткий стык в центре",15);
+  float unit=scene.dims.unit();
+  formatText(text,"Общая площадь     %.5g м²",site.area*unit*unit);
+  label(x+14,y+399,text,14,0x86e5e8);
+  label(x+14,y+435,"Укажите предельную нагрузку",14,muted);
+  label(x+14,y+458,"для всего соединения.",14,muted);
+ }
+ number(x+14,y+507,260,"Прочность, кН",f.limit,.01f,1.e8f,1,"%.5g");
+ bool apply=btn(x+12,y+547,f.index<0?264:158,34,
+    options.nodes?"Включить «Блоки»":f.index<0?"Установить":"Изменить",hasFace?2:0,14);
+ bool remove=f.index>=0&&btn(x+175,y+547,101,34,"Снять",0,14);
+ if(!apply&&!remove)return;
+ if(options.nodes){cubePhysics(0);return;}
+ int index=f.index<0?scene.jointCount:f.index;
+ if(const char* issue=map.editFastener(scene,f.draft(),f.index,remove)){notify(issue);return;}
+ mapChanged();
+ if(!remove)f.read(scene,index);
+ notify(remove?"Крепление снято":"Крепление сохранено");
+}
+
+inline void Application::fastenerPreview(){
+ auto& f=fastener;JointSite site;
+ if(!jointSite(scene,f.draft(),site))return;
+ V origin=site.point;
+ float depth=dot(origin-cam.p,cam.d);
+ if(depth<=.1f)return;
+ Point p=cam.project(origin,W,Ht);
+ if(p.x<255||p.x>W-322||p.y<174||p.y>Ht-131)return;
+ if(f.kind==HINGE){
+  V d=rotate(scene.rotation(f.a),directionOf(f.axis))*(depth*.055f/cam.focal);
+  auto a=cam.project(origin-d,W,Ht),b=cam.project(origin+d,W,Ht);
+  line(a.x,a.y,b.x,b.y,5,0x111921);line(a.x,a.y,b.x,b.y,2.5f,orange);
+ }
+ circle(p.x,p.y,11,0x141d29);circle(p.x,p.y,8,orange);circle(p.x,p.y,4,0x141d29);
+ char name[96];formatText(name,"%s    %.5g кН",fastenerName(f.kind),double(f.limit));
+ float w=width(name,13)+19,c=clamp(p.x,249+w*.5f,W-316-w*.5f);
+ float y=p.y<211?p.y+27:p.y-27;
+ box(c-w*.5f,y-13,w,26,0xfa191e26);label(c,y,name,13,orange,1);
+}
 
 inline void Application::selectionPanel(){
  auto& m=map;
  const float x=W-304,w=288;
  float y=75;
  char s[120];
- int count=0,last=-1,links=0,id=-1,slabs=0;
+ int count=0,first=-1,last=-1,links=0,id=-1,slabs=0;
  double mass=0;
- for(int i=0;i<scene.n;i++)if(m.selected(scene,i)){count++;last=i;mass+=scene.kg[i];slabs+=scene.member[i].kind==SLAB;}
+ for(int i=0;i<scene.n;i++)if(m.selected(scene,i)){if(!count)first=i;count++;last=i;mass+=scene.kg[i];slabs+=scene.member[i].kind==SLAB;}
  for(int k=0;k<scene.jointCount;k++){
   auto c=scene.joints[k];
   if(m.selected(scene,c.a)&&m.selected(scene,c.b)){links++;id=k;}
+ }
+ if(fastener.open){
+  if(count==2&&m.linksPair(fastener.draft(),first,last)){fastenerPanel(links);return;}
+  fastener.open=false;
  }
  if(links!=1)id=-1;
  if(id!=shownJoint&&id>=0)m.limitKN=scene.joints[id].limit;
@@ -98,10 +232,18 @@ inline void Application::selectionPanel(){
  label(x+15,y+24,"Соединения",17);
  formatText(s,"%d из %d",links,scene.jointCount);
  label(x+w-15,y+24,s,14,0x86e5e8,2);
- if(id>=0)formatText(s,"Предел стыка    %.6g кН",double(scene.joints[id].limit));
+ if(id>=0)formatText(s,"%s    %.6g кН",fastenerName(scene.joints[id].kind),double(scene.joints[id].limit));
  else if(links>0)formatText(s,"Выбрано стыков    %d",links);
- else formatText(s,"Выберите соседние детали");
- label(x+15,y+54,s,13,muted);
+ else formatText(s,count==1?"Shift + ЛКМ по соседу":"Выберите две детали");
+ label(x+15,y+54,s,minv(13.f,13.f*163/maxv(1.f,width(s,13))),muted);
+ if(btn(x+185,y+40,91,28,"Крепёж",count==2,14)){
+  if(count!=2)notify("Выберите первую деталь и с Shift щёлкните по второй");
+  else{
+   m.cancel();notice=nullptr;
+   fastener={true,first,last,-2,BOLT,2,50,50,m.limitKN};
+   return;
+  }
+ }
  number(x+14,y+75,260,"Прочность, кН",m.limitKN,.01f,1.e8f,1,"%.5g");
  bool join=btn(x+12,y+118,146,37,count==2&&links?"Обновить":"Соединить",count>=2?2:0,14);
  bool remove=btn(x+164,y+118,112,37,"Разъединить",0,13);
@@ -161,7 +303,12 @@ inline void Application::connectionOverlay(bool replay){
   if(!replay&&((map.slice&&(gridCell(scene.home[c.a],scene.phase).y>map.level||
                             gridCell(scene.home[c.b],scene.phase).y>map.level))||
       (map.selection.active&&!map.selected(scene,c.a)&&!map.selected(scene,c.b))))continue;
-  V point;if(!jointContact(scene,c.a,c.b,point))continue;
+  if(!replay&&fastener.open&&k==fastener.index)continue;
+  JointSite site;
+  if(replay&&segmented&&!internal){
+   if(!sim.mesh.site(scene,k,site))continue;
+  }else if(!jointSite(scene,c,site))continue;
+  V point=site.point;
   for(int j=0;j<=int(failed);j++){
    int i=j?c.b:c.a;
    Point p=cam.project(poses[i].p+rotate(spin(poses[i].q,unturn(scene.rotation(i))),point-scene.center(i)),W,Ht);
@@ -174,12 +321,12 @@ inline void Application::connectionOverlay(bool replay){
    }else{
     circle(p.x,p.y,5,good);circle(p.x,p.y,2,0x172b33);
    }
-   bool showLabel=replay?(!j&&scene.form[c.a]&&scene.form[c.b]):
+   bool showLabel=replay?(!j&&(c.kind||(scene.form[c.a]&&scene.form[c.b]))):
                           map.selected(scene,c.a)&&map.selected(scene,c.b);
    if(showLabel&&marks<=8){
-    char labelKN[90];formatText(labelKN,"%.5g кН",double(c.limit));
+    char labelKN[128];formatText(labelKN,"%s    %.5g кН",fastenerName(c.kind),double(c.limit));
     if(internal)formatText(labelKN,"Излом  №%d    /    %.3f с",sim.mesh.source[c.a]+1,when);
-    else if(failed)formatText(labelKN,"%.4g кН  /  предел %.4g",double(sim.connections.demand[k]),double(c.limit));
+    else if(failed)formatText(labelKN,"%s    %.4g кН  /  предел %.4g",fastenerName(c.kind),double(sim.connections.demand[k]),double(c.limit));
     float size=width(labelKN,13)+18;
     bool free=true;
     for(int q=0;q<labels;q++)if(ab(shown[q].x-p.x)<(size+shown[q].w)*.5f+4&&ab(shown[q].y-p.y)<29)free=false;

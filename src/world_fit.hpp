@@ -131,11 +131,63 @@ inline bool faceCentroid(V a,Paint pa,V b,Paint pb,V& point){
 inline bool jointContact(const Scene& s,int a,int b,V& point){
  return faceCentroid(s.home[a],s.paint(a),s.home[b],s.paint(b),point);
 }
+// A fastener must land on material. Work on the actual rectangles of
+// each flange/web, so a tube's bore never becomes a fastening surface.
+// During subdivision target selects the closest point of a child patch.
+inline bool fastenerSite(V a,Paint pa,V b,Paint pb,Connection c,JointSite& site,const V* target=nullptr){
+ if(pa.part||pb.part||(pa.form!=CUBOID&&pa.form!=BLOCK)||(pb.form!=CUBOID&&pb.form!=BLOCK))return false;
+ Profile x=orientedBoxes(a,pa),y=orientedBoxes(b,pb);
+ FitBasis fa(pa.rotation(),pa.form),fb(pb.rotation(),pb.form);
+ float maxGap=.001f;
+ if(pa.form==BLOCK&&pb.form==BLOCK&&!pa.diameter&&!pb.diameter){
+  // Standard cubes reserve 600 mm cells around 592 mm solids. Accept
+  // that precise face-neighbour spacing even after a rigid group move.
+  V d=fa.local(y.boxes[0].center-x.boxes[0].center);
+  for(int i=1;i<=3;i++)
+   if(len(d-directionOf(i)*component(d,i))<fitTolerance&&ab(ab(component(d,i))-pitch)<fitTolerance)
+    maxGap=pitch-blockSide+fitTolerance;
+ }
+ float total=0,best=-1;
+ for(int i=0;i<x.count;i++)for(int j=0;j<y.count;j++){
+  V center;JointSite part;
+  float area=orientedContact(x.boxes[i],fa,y.boxes[j],fb,center,&part,c,target,maxGap);
+  if(!area)continue;
+  total+=area;
+  float metric=target?dot(part.point-*target,part.point-*target):area;
+  if(best<0||(target?metric<best:metric>best+fitTolerance*best)){
+   best=metric;site=part;
+  }
+ }
+ if(total<=0)return false;
+ site.area=total;
+ return true;
+}
+inline bool jointSite(const Scene& s,Connection c,JointSite& site){
+ if(c.a<0||c.a>=s.n||c.b<0||c.b>=s.n||c.a==c.b||!c.validFastener())return false;
+ if(!fastenerSite(s.home[c.a],s.paint(c.a),s.home[c.b],s.paint(c.b),c,site))return false;
+ if(c.kind==WELD)return jointContact(s,c.a,c.b,site.point);
+ return true;
+}
+// Paint::yaw permutes the stock axes instead of storing an additional
+// quaternion. Rotate the hinge axis and patch percentages with the stock.
+inline void yawFastener(const Scene& s,Connection& c,int turns){
+ if(!turns||c.kind==WELD)return;
+ JointSite site;
+ if(!jointSite(s,c,site))return;
+ V n=rotate(unturn(s.rotation(c.a)),site.normal);
+ int face=ab(n.x)>.5f?1:ab(n.y)>.5f?2:3;
+ for(int k=0;k<turns;k++)face=axisIndex(yawAxis(face));
+ for(int k=0;k<turns;k++){
+  if(face==1)c.u=100-c.u;
+  if(face==2){byte u=c.u;c.u=100-c.v;c.v=u;}
+  face=axisIndex(yawAxis(face));c.axis=axisIndex(yawAxis(c.axis));
+ }
+}
 inline void pruneJoints(Scene& s){
- int n=0;V contact;
+ int n=0;JointSite contact;
  for(int k=0;k<s.jointCount;k++){
   auto j=s.joints[k];
-  if(jointContact(s,j.a,j.b,contact))s.joints[n++]=j;
+  if(jointSite(s,j,contact))s.joints[n++]=j;
  }
  s.jointCount=n;
 }
@@ -164,7 +216,7 @@ struct SolidSweep {
   for(int a=2;a<=3;a++)
    if(component(span,a)*component(width,axis)>component(span,axis)*component(width,a))axis=a;
   int* sorted=index;int* next=work;
-  constexpr float pad=.00101f;
+  constexpr float pad=pitch-blockSide+2*fitTolerance;
   for(int i=0;i<s.n;i++){
    float c=component(boxes[i].center,axis),h=component(boxes[i].half,axis);
    start[i]=c-h;end[i]=c+h+pad;sorted[i]=i;

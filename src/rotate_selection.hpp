@@ -50,6 +50,7 @@
   for(int i=0;i<s.n;i++)if(indices[i]){
    s.home[i]=draft.home[i];s.set(i,draft.paint(i));
   }
+  for(int k=0;k<s.jointCount;k++)if(indices[s.joints[k].a])yawFastener(s,s.joints[k],1);
   reindex(s);pruneJoints(s);
   int ref=reference;
   selectMatching(s,[&](int i){return indices[i]!=0;});

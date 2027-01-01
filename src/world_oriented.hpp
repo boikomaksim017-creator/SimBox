@@ -70,6 +70,41 @@ inline bool orientedOverlap(ProfileBox a,const FitBasis& u,ProfileBox b,const Fi
 struct FacePatch {
  V p[8];int count;
  V center;float area;
+ // The square control covers the whole clipped patch. Map rays from
+ // its centre to the polygon boundary, so distinct near-edge fasteners
+ // do not collapse onto one point when a corner has been clipped.
+ V sample(V u,V v,int x,int y,const V* target=nullptr)const{
+  if(!target){
+   auto span=[&](V axis){
+    float lo=dot(p[0],axis),hi=lo;
+    for(int i=1;i<count;i++){
+     float a=dot(p[i],axis);lo=minv(a,lo);hi=maxv(a,hi);
+    }
+    return hi-lo;
+   };
+   float dx=(x-50)*.02f,dy=(y-50)*.02f;
+   V ray=u*(dx*span(u))+v*(dy*span(v)),n=cross(u,v);
+   float inv=0;
+   for(int i=0;i<count;i++){
+    V edge=p[(i+1)%count]-p[i],side=cross(n,edge);
+    float distance=dot(p[i]-center,side);
+    if(ab(distance)>1.e-15f)inv=maxv(inv,dot(ray,side)/distance);
+   }
+   return inv>0?center+ray*(maxv(ab(dx),ab(dy))/inv):center;
+  }
+  // Existing attachment on an unsplit parent: project to the nearest
+  // point of this particular child before comparing candidate children.
+  V q=u*dot(*target,u)+v*dot(*target,v);
+  V nearest=p[0],n=cross(u,v);bool inside=true;
+  for(int i=0;i<count;i++){
+   V a=p[i],edge=p[(i+1)%count]-a,side=cross(n,edge);
+   float length2=dot(edge,edge);if(length2<1.e-16f)continue;
+   if(dot(center-a,side)*dot(q-a,side)<0)inside=false;
+   V candidate=a+edge*clamp(dot(q-a,edge)/length2,0.f,1.f);
+   if(dot(candidate-q,candidate-q)<dot(nearest-q,nearest-q))nearest=candidate;
+  }
+  return inside?q:nearest;
+ }
  bool clip(V x,V y,float hx,float hy,V c,V r,V s){
   count=4;center={};area=0;
   p[0]=c-r-s;p[1]=c+r-s;p[2]=c+r+s;p[3]=c-r+s;
@@ -107,7 +142,14 @@ struct FacePatch {
  }
 };
 
-inline float orientedContact(ProfileBox a,const FitBasis& u,ProfileBox b,const FitBasis& v,V& center){
+struct JointSite {
+ V point,u,v,normal;
+ float area;
+};
+
+inline float orientedContact(ProfileBox a,const FitBasis& u,ProfileBox b,const FitBasis& v,V& center,
+                             JointSite* site=nullptr,Connection link={},const V* target=nullptr,
+                             float maxGap=.001f){
  V delta=b.center-a.center;
  for(int i=0;i<3;i++){
   V normal=u.axis(i);
@@ -116,7 +158,7 @@ inline float orientedContact(ProfileBox a,const FitBasis& u,ProfileBox b,const F
    V other=v.axis(j),tilt=cross(normal,other);
    if(dot(tilt,tilt)>1.e-12f)continue;
    float hb=component(b.half,j+1),gap=ab(d)-ha-hb;
-   if(gap< -fitTolerance||gap>.001f)continue;
+   if(gap< -fitTolerance||gap>maxGap)continue;
    int t=(i+1)%3,w=(i+2)%3;
    V x=u.axis(t),y=u.axis(w);
    float sign=d<0?-1.f:1.f;
@@ -125,7 +167,16 @@ inline float orientedContact(ProfileBox a,const FitBasis& u,ProfileBox b,const F
    V s=v.axis((j+2)%3)*component(b.half,1+(j+2)%3);
    FacePatch patch;
    if(!patch.clip(x,y,component(a.half,t+1),component(a.half,w+1),c,r,s))continue;
-   center=a.center+patch.center+normal*((ha*sign+d-hb*sign)*.5f);
+   V offset=normal*((ha*sign+d-hb*sign)*.5f);
+   center=a.center+patch.center+offset;
+   if(site){
+    V origin=a.center+offset;
+    // On vertical faces V points up. On a horizontal face U,V follow X,Z.
+    V du=i==0?u.z:u.x,dv=i==1?u.z:u.y;
+    V local=target?*target-origin:V{};
+    V p=(link.kind==WELD||surfaceJoint(link.kind))?center:origin+patch.sample(du,dv,link.u,link.v,target?&local:nullptr);
+    *site={p,du,dv,normal*sign,patch.area};
+   }
    return patch.area;
   }
  }
