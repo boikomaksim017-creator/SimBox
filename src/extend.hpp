@@ -21,6 +21,7 @@
   if(a<0)return reject("Выберите вторую деталь с Shift");
   out.first=a;out.second=b;
   Paint p=s.paint(a),q=s.paint(b);
+  if(p.mitre.any()||q.mitre.any())return reject("Для косого торца используйте Запил");
   if(p.form!=CUBOID||p.part)return reject("Сначала выберите брус, плиту, балку, колонну или профиль");
   if(q.part||(q.form!=CUBOID&&q.form!=BLOCK))return reject("Нужна плоская грань второй детали");
   Profile src=orientedBoxes(s.home[a],p),dst=orientedBoxes(s.home[b],q);

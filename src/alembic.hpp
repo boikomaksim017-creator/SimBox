@@ -97,6 +97,8 @@ struct Geometry {
     const auto& part=profile.boxes[k];
     rigid({pose.p+rotate(pose.q,part.center),pose.q},part.half);
    }
+  }else if(s.mitre[i].any()){
+   V vertices[8];mitreCorners(s.paint(i),pose,vertices);box(vertices);
   }else if(cell)box(cell->p);
   else if(s.form[i]==SPHERE)ball(pose,s.side(i)*.5f);
   else if(prismForm(s.form[i]))prism(pose,s.form[i]==PRISM_X,s.side(i)*.5f);

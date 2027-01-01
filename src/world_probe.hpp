@@ -2,14 +2,16 @@
 // Solver lengths, velocities and impulses use scene units. Convert once
 // to SI when sealing a replay frame. This observer never writes to the solver.
 struct ProbeTrack {
- float integrated[MAX_N],compression[MAX_N];
+ float integrated[MAX_N],compression[MAX_N],transferred[MAX_N];
+ int patch[MAX_CONNECTIONS];
+ float push[MAX_CONNECTIONS];
  Probe sample[MAX_N];
 
  static double rigidEnergy(const Particle& a){
   Axis w=a.omega;
   double spin=product(w,w)/(a.form==SPHERE?28.5336:17.12);
   if(a.form==SPHERE&&primitiveHalf(&a)!=.296f)spin=product(w,w)*.4*primitiveHalf(&a)*primitiveHalf(&a);
-  if(a.sections){
+  if(a.sections||a.form==MITRE_FORM){
    Axis p=a.diagonal,q=a.offDiagonal;
    double x=product(w,a.axis[0]),y=product(w,a.axis[1]),z=product(w,a.axis[2]);
    spin=p.x*x*x+p.y*y*y+p.z*z*z+2*(q.x*x*y+q.y*x*z+q.z*y*z);
@@ -34,9 +36,63 @@ struct ProbeTrack {
   float edge=scene.side(i)*scene.dims.unit();
   return edge*edge*(scene.form[i]==SPHERE?.7853981634f:1.f);
  }
- void reset(int n){
+ void reset(const Scene& scene,const Connections& links){
+  int n=scene.n;
   memset(integrated,0,n*sizeof(float));
+  memset(transferred,0,n*sizeof(float));
   memset(sample,0,n*sizeof(Probe));
+  // A layer and several fasteners can share a single patch. Index the
+  // unordered body pairs once, after flexible members have been split.
+  constexpr int slots=4096;
+  int head[slots];memset(head,255,sizeof(head));
+  auto pair=[](Connection c){return minv(c.a,c.b)*MAX_N+maxv(c.a,c.b);};
+  for(int k=0;k<links.firstCut;k++){
+   int id=pair(scene.joints[k]);
+   auto& bucket=head[hash32(id)%slots];
+   int j=bucket;
+   while(j>=0&&pair(scene.joints[j])!=id)j=patch[j];
+   if(j<0){patch[k]=bucket;bucket=k;}
+   else patch[k]=j;
+  }
+  // Only representatives were chained in the buckets.
+  for(int j:head)while(j>=0){int next=patch[j];patch[j]=j;j=next;}
+ }
+ // Intact sections and bonded faces bypass ordinary collision response.
+ // Observe only the impulses accepted after the solver's last retry, before
+ // updating the body axes. Demand in kN also includes tension and moments.
+ void transmitted(const Scene& scene,const Connections& links,const Particle* body){
+  if(links.broken==scene.jointCount)return;
+  memset(compression,0,scene.n*sizeof(float));
+  float unit=scene.dims.unit();
+  bool local=links.typed||links.firstCut<scene.jointCount;
+  memset(push,0,links.firstCut*sizeof(float));
+  for(int k=0;k<links.firstCut;k++)if(links.brokenAt[k]<0){
+   // The all-weld rigid solver reports world vectors, the coupled
+   // solver reports them in A's frame. The face normal points A to B.
+   V impulse=links.impulse[k].x;
+   if(!local)impulse=Connections::local(body[scene.joints[k].a],impulse);
+   push[patch[k]]-=dot(impulse,links.seam[k].normal);
+  }
+  for(int k=0;k<scene.jointCount;k++){
+   auto c=scene.joints[k];
+   float value;
+   if(k>=links.firstCut){
+    if(links.brokenAt[k]>=0)continue;
+    // Internal cuts run from the negative end toward the positive end
+    // of the member's local axis. Exclude voids of hollow profiles.
+    const auto& section=links.section[k];
+    value=-component(links.impulse[k].x,section.along)/section.areaSI;
+   }else{
+    if(push[k]<=0)continue;
+    value=push[k]/(links.seam[k].area*unit*unit);
+   }
+   compression[c.a]=maxv(compression[c.a],value);
+   compression[c.b]=maxv(compression[c.b],value);
+  }
+  // Keep the equivalent impulse on the probe's reference area. Each
+  // substep contributes once, even in a column loaded at both ends.
+  for(int i=0;i<scene.n;i++)if(compression[i]>0)
+   transferred[i]+=compression[i]*area(scene,i);
  }
  void forces(const Scene& scene,const Options& opt,const Masonry& graph,const Particle* body,
              const NodeLattice& lattice,float dt,float fraction,bool seal){
@@ -57,6 +113,7 @@ struct ProbeTrack {
    }
    float support=anchored?scene.kg[i]*opt.gravity:0;
    float step=maxv(lattice.debris.normalImpulse[i],maxv(compression[i],support)*dt);
+   step=maxv(step,transferred[i]);transferred[i]=0;
    integrated[i]+=fraction*step;
    if(seal){
     sample[i].pascals=integrated[i]*opt.unitScale*opt.rate/area(scene,i);

@@ -38,7 +38,7 @@ inline Profile orientedBoxes(V anchor,Paint p){
   }
  }else{
   V h=p.form==CUBOID?p.span*.5f:V{1,1,1}*(p.side()*.5f);
-  parts.boxes[0]={p.form==CUBOID?solidCenter(anchor,p):anchor+p.shift,h};
+  parts.boxes[0]={p.form==CUBOID?p.stock(anchor):anchor+p.shift,h};
   parts.count=1;
  }
  return parts;
@@ -126,6 +126,9 @@ struct FacePatch {
    }
    V* swap=src;src=dst;dst=swap;count=out;
   }
+  return finish(x,y);
+ }
+ bool finish(V x,V y){
   for(int i=0;i<count;i++)p[i]=x*dot(p[i],x)+y*dot(p[i],y);
   V normal=cross(x,y);float diameter=0;
   for(int k=2;k<count;k++){

@@ -41,6 +41,7 @@ FUNC int sameSeam(const Particle* a,int j){
  return 0;
 }
 #define RECT_FORM 4
+#define MITRE_FORM 5
 #define BUCKETS 16384
 FUNC int cellcoord(float x){float v=x*.96f;return (int)v-(v<(int)v);}
 FUNC int bodyCell(float x,const Particle* a){return cellcoord(x*(a->cellScale>0.f?a->cellScale:1.f));}
@@ -98,6 +99,7 @@ FUNC Axis feature3(const Axis* axes,Axis direction,Axis target){
 // Shared by host and accelerator. Legacy unit particles may have zero radii.
 FUNC float primitiveHalf(const Particle* a){return a->radii.x>0.f?a->radii.x:.296f;}
 FUNC float boundingRadius(const Particle* a){
+ if(a->form==MITRE_FORM)return a->sizes[2].x;
  if(a->form==RECT_FORM)return (float)sqrt(product(a->radii,a->radii));
  if(!a->form)return .52f;
  return primitiveHalf(a)*(a->form==1?1.f:1.76f);
@@ -124,7 +126,75 @@ FUNC int candidate(const Particle* a,const Particle* b,Axis d){
  float r=boundingRadius(a)+boundingRadius(b)+.026f;
  return product(d,d)<=r*r;
 }
+// MITRE_FORM uses the spare profile slots of a solid beam. centers holds the
+// two slopes, centroid offset and longitudinal unit vector. sizes holds the
+// two transverse unit vectors and the enclosing radius. No host/device ABI
+// change. Work in the stock frame for the support of each oblique end.
+FUNC Axis worldAxis3(const Particle* a,Axis localVector){
+ return plus3(plus3(mul3(a->axis[0],localVector.x),mul3(a->axis[1],localVector.y)),mul3(a->axis[2],localVector.z));
+}
+FUNC Axis stockDir(const Particle* a,Axis d){
+ return ax(product(d,a->axis[0]),product(d,a->axis[1]),product(d,a->axis[2]));
+}
+FUNC Axis mitreVertex(const Particle* a,int k){
+ Axis u=a->centers[3],v=a->sizes[0],w=a->sizes[1];
+ Axis p=plus3(mul3(v,(k&2?1.f:-1.f)*product(v,a->radii)),mul3(w,(k&4?1.f:-1.f)*product(w,a->radii)));
+ return plus3(p,mul3(u,(k&1?1.f:-1.f)*product(u,a->radii)+product(p,a->centers[k&1])));
+}
+FUNC float mitreReach(const Particle* a,Axis d){
+ Axis u=a->centers[3],v=a->sizes[0],w=a->sizes[1];
+ float t=product(u,d);
+ Axis m=plus3(d,mul3(a->centers[t>0.f?1:0],t));
+ return mag1(t)*product(u,a->radii)+mag1(product(v,m))*product(v,a->radii)
+        +mag1(product(w,m))*product(w,a->radii)-product(a->centers[2],d);
+}
+FUNC Axis mitreNormal(const Particle* a,int k){
+ if(k>=2)return mul3(a->sizes[(k>>1)-1],k&1?1.f:-1.f);
+ return mul3(minus3(a->centers[3],a->centers[k]),k?1.f:-1.f);
+}
+FUNC float mitreGap(const Particle* a,Axis p,int k){
+ Axis n=mitreNormal(a,k);
+ return product(n,p)-product(a->radii,k<2?a->centers[3]:a->sizes[(k>>1)-1]);
+}
+FUNC int mitreInside(const Particle* a,Axis p,float tol){
+ for(int i=0;i<6;i++)if(mitreGap(a,p,i)>tol)return 0;
+ return 1;
+}
+// Orthogonal projection onto a valid face, otherwise onto an edge or
+// corner. Used for sphere contacts and radial impulse arms.
+FUNC Axis closestMitre(const Particle* a,Axis target){
+ Axis p=plus3(stockDir(a,target),a->centers[2]);
+ if(mitreInside(a,p,0.f))return target;
+ Axis nearest=p;float best=1.e30f;
+ for(int k=0;k<6;k++){
+  Axis n=mitreNormal(a,k);float gap=mitreGap(a,p,k);
+  if(gap<=0.f)continue;
+  Axis q=minus3(p,mul3(n,gap/product(n,n)));
+  if(mitreInside(a,q,.000002f))return worldAxis3(a,minus3(q,a->centers[2]));
+ }
+ for(int j=0;j<8;j++)for(int k=1;k<=4;k<<=1)if(!(j&k)){
+  Axis v=mitreVertex(a,j),u=minus3(mitreVertex(a,j|k),v);
+  float t=product(minus3(p,v),u)/product(u,u);
+  Axis q=plus3(v,mul3(u,t<0.f?0.f:lesser(1.f,t))),d=minus3(p,q);
+  float sq=product(d,d);if(sq<best){best=sq;nearest=q;}
+ }
+ return worldAxis3(a,minus3(nearest,a->centers[2]));
+}
+FUNC Axis mitreFeature(const Particle* a,Axis dir,Axis target){
+ Axis d=stockDir(a,dir),p=plus3(stockDir(a,target),a->centers[2]);
+ float best=mitreReach(a,d)+product(a->centers[2],d);
+ Axis q=plus3(p,mul3(d,best-product(p,d)));
+ if(mitreInside(a,q,.000002f))return worldAxis3(a,minus3(q,a->centers[2]));
+ Axis sum=ax(0,0,0);int count=0;float highest=-1.e30f;
+ for(int k=0;k<8;k++){
+  Axis corner=mitreVertex(a,k);float value=product(corner,d);
+  if(value>highest+.00001f){highest=value;sum=corner;count=1;}
+  else if(value>highest-.00001f){sum=plus3(sum,corner);count++;}
+ }
+ return worldAxis3(a,minus3(mul3(sum,1.f/count),a->centers[2]));
+}
 FUNC float reach(const Particle* a,Axis dir){
+ if(a->form==MITRE_FORM)return mitreReach(a,stockDir(a,dir));
  if(a->form==RECT_FORM){
   float r=0.f;
   for(int k=0;k<3;k++)r+=boxSize(a,k)*mag1(product(dir,a->axis[k]));
@@ -137,6 +207,7 @@ FUNC float reach(const Particle* a,Axis dir){
  return m+primitiveHalf(a)*mag1(product(dir,prismAxis(a,2)));
 }
 FUNC Axis supportPoint(const Particle* a,Axis dir,Axis target){
+ if(a->form==MITRE_FORM)return mitreFeature(a,dir,target);
  if(a->form==RECT_FORM)return boxFeature(a,dir,target);
  if(!a->form)return feature3(a->axis,dir,target);
  float h=primitiveHalf(a);
@@ -151,12 +222,20 @@ FUNC Axis supportPoint(const Particle* a,Axis dir,Axis target){
  return plus3(mul3(sum,1.f/count),mul3(z,mag1(dz)<.0001f?(tz< -h?-h:lesser(tz,h)):(dz>0?h:-h)));
 }
 FUNC Axis shapeAxis(const Particle* a,int k,int edge){
+ if(a->form==MITRE_FORM){
+  Axis u=a->centers[3];
+  if(!edge)return worldAxis3(a,k<2?minus3(u,a->centers[k]):a->sizes[k&1]);
+  if(!k)return worldAxis3(a,u);
+  Axis t=a->sizes[(k-1)&1];
+  return worldAxis3(a,plus3(t,mul3(u,product(t,a->centers[(k-1)>>1]))));
+ }
  if(!a->form||a->form==RECT_FORM)return a->axis[k];
  if(k<2)return prismAxis(a,k==0?(edge?0:1):2);
  float sign=k==2?1.f:-1.f;
  return plus3(mul3(prismAxis(a,0),sign*(edge?1.f:2.f)),mul3(prismAxis(a,1),edge?2.f:1.f));
 }
 FUNC Axis closestPrimitive(const Particle* a,Axis p){
+ if(a->form==MITRE_FORM)return closestMitre(a,p);
  if(a->form==RECT_FORM)return boxFeature(a,ax(0,0,0),p);
  if(!a->form)return feature3(a->axis,ax(0,0,0),p);
  Axis z=prismAxis(a,2);float t=product(z,p),h=primitiveHalf(a);
@@ -172,9 +251,6 @@ FUNC Axis closestPrimitive(const Particle* a,Axis p){
   }
  }
  return plus3(best,mul3(z,t< -h?-h:lesser(t,h)));
-}
-FUNC Axis worldAxis3(const Particle* a,Axis localVector){
- return plus3(plus3(mul3(a->axis[0],localVector.x),mul3(a->axis[1],localVector.y)),mul3(a->axis[2],localVector.z));
 }
 FUNC Axis closestSolid(const Particle* a,Axis p){
  if(!a->sections)return closestPrimitive(a,p);
@@ -217,8 +293,8 @@ FUNC int primitiveContact(const Particle* a,const Particle* b,Axis d,Axis* norma
  }
  // Facet normals and edge cross-products. Test both translation signs
  // separately because a triangle is not centrally symmetric.
- int na=a->form==1?0:(a->form==2||a->form==3)?4:3;
- int nb=b->form==1?0:(b->form==2||b->form==3)?4:3;
+ int na=a->form==MITRE_FORM?5:a->form==1?0:(a->form==2||a->form==3)?4:3;
+ int nb=b->form==MITRE_FORM?5:b->form==1?0:(b->form==2||b->form==3)?4:3;
  *depth=1.e6f;
  for(int k=0;k<na+nb+na*nb;k++){
   int pair=k-na-nb;
@@ -257,7 +333,7 @@ FUNC Axis contactArm(const Particle* a,const Particle* b,Axis d,Axis n,Axis ca,A
  Axis rb=supportPoint(b,n,mul3(d,.5f));
  // On a wide face clamp the common point to the smaller support
  // too. Averaging the two face centres can put it outside the overlap.
- if((a->form==RECT_FORM||b->form==RECT_FORM)&&a->form!=1&&b->form!=1){
+ if((a->form>=RECT_FORM||b->form>=RECT_FORM)&&a->form!=1&&b->form!=1){
   ra=supportPoint(a,mul3(n,-1),minus3(rb,d));
   rb=supportPoint(b,n,plus3(ra,d));
  }
@@ -301,7 +377,7 @@ FUNC int solidContact(const Particle* a,const Particle* b,Axis d,Axis* normal,fl
 }
 // Inverse principal inertia times mass, transformed to world coordinates.
 FUNC Axis inverseTurn(const Particle* a,Axis v){
- if(a->sections){
+ if(a->sections||a->form==MITRE_FORM){
   Axis p=a->diagonal,q=a->offDiagonal;
   Axis x=ax(p.x,q.x,q.y),y=ax(q.x,p.y,q.z),z=ax(q.y,q.z,p.z);
   Axis rhs=ax(product(v,a->axis[0]),product(v,a->axis[1]),product(v,a->axis[2]));

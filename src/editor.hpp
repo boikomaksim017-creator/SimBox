@@ -46,6 +46,7 @@ struct MapEditor {
 #include "span.hpp"
 #include "docking.hpp"
 #include "extend.hpp"
+#include "brace.hpp"
  int object,orientation,wide,tall,depth;
  V propShift;
  void chooseObject(int id){
@@ -216,7 +217,7 @@ struct MapEditor {
   return p;
  }
  void defaults(){
-  edgeSnap={};construction=false;workspaces[0]=workspaces[1]={};
+  cutBolt=false;braceHeightM=braceWidthM=0;edgeSnap={};construction=false;workspaces[0]=workspaces[1]={};
   autoHeight=true;atHeight=false;heightM=0;degrees=15.f;percent=125.f;
   meters={2.4f,.3f,.3f};brush=palette[1].paint;tool=BRUSH;radius=0;height=1;slot=1;
   round=true;onSurface=true;fullHeight=true;screenMode=true;propShift={};fineMM=10;limitKN=100;
@@ -662,6 +663,9 @@ struct ScreenMarquee {
    if(k&2){if(form==PRISM)v.x=0;if(form==PRISM_X)v.z=0;}
    corners[k]=c+v;
   }
+  return clipped(corners);
+ }
+ bool clipped(const V* corners)const{
   constexpr int faces[][4]={{0,1,3,2},{4,5,7,6},{0,1,5,4},{2,3,7,6},{0,2,6,4},{1,3,7,5}};
   for(auto& face:faces){
    // Clipping a convex quad by six planes adds at most six vertices.
@@ -682,6 +686,11 @@ struct ScreenMarquee {
   return false;
  }
  bool hits(const Scene& s,int i)const{
+  if(s.mitre[i].any()){
+   V vertices[8];mitreCorners(s.paint(i),s.pose(i),vertices);
+   for(auto& p:vertices)p=p-eye;
+   return clipped(vertices);
+  }
   if(s.form[i]==SPHERE)return sphere(s.center(i)-eye,s.side(i)*.5f);
   Profile geometry=occupiedBoxes(s.home[i],s.paint(i));
   for(int k=0;k<geometry.count;k++)if(piece(geometry.boxes[k],s.turned(i)?CUBOID:s.form[i]))return true;

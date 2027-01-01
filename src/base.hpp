@@ -300,6 +300,7 @@ struct Surface {
  float bond,hardness,friction,restitution;
 };
 #include "world_members.hpp"
+#include "world_mitre.hpp"
 struct Paint {
  Surface surface;
  // Maps v9 and earlier had a 32-bit recipe slot, always in 0..12.
@@ -309,6 +310,15 @@ struct Paint {
  V shift; // Subcell offset from the grid reservation, in solver units.
  Q orientation;
  float diameter; // Optional side/diameter for a uniformly resized primitive.
+ Mitre mitre;
+ V stock(V anchor)const;
+ V centroid()const{return mitre.any()?mitre.centroid(member.axis(),span):V{};}
+ V corner(int k)const{
+  V v={(k&1?.5f:-.5f)*span.x,(k&2?.5f:-.5f)*span.y,(k&4?.5f:-.5f)*span.z};
+  if(!mitre.any())return v;
+  int a=member.axis();
+  return v+directionOf(a)*dot(component(v,a)>0?mitre.hi:mitre.lo,v);
+ }
  bool turned()const{return orientation.x!=0||orientation.y!=0||orientation.z!=0;}
  Q rotation()const{return turned()?orientation:Q{0,0,0,1};}
  float side()const{return diameter>0?diameter:blockSide;}
@@ -321,10 +331,11 @@ struct Paint {
    Q yaw={0,-.70710678f,0,.70710678f};
    orientation=storedRotation(spin(spin(yaw,rotation()),unturn(yaw)));
   }
-  if(form==CUBOID){span={span.z,span.y,span.x};member.yaw();}
+  if(form==CUBOID){if(mitre.any())mitre.yaw(member.axis());span={span.z,span.y,span.x};member.yaw();}
   else if(prismForm(form))form=form==PRISM?PRISM_X:PRISM;
  }
  bool validSpan()const{
+  if(mitre.any()&&(form!=CUBOID||!mitre.valid(member,span)))return false;
   if(diameter!=0&&(form==CUBOID||!(diameter>=.0099f&&diameter<=64*pitch)))return false;
   if((member.kind&&form!=CUBOID)||!member.valid(span))return false;
   return form!=CUBOID||(!part&&span.x>=.0099f&&span.x<=80*pitch&&
@@ -345,6 +356,7 @@ constexpr Material palette[materialCount]={
 };
 #include "world_material.hpp"
 inline bool samePaint(Paint a,Paint b){
+ if(!a.mitre.same(b.mitre))return false;
  if(a.diameter!=b.diameter||a.orientation.x!=b.orientation.x||a.orientation.y!=b.orientation.y||
     a.orientation.z!=b.orientation.z||a.orientation.w!=b.orientation.w)return false;
  Surface x=a.surface,y=b.surface;
@@ -456,7 +468,12 @@ inline V solidCenter(V anchor,Paint p){
  if(p.form!=CUBOID)return anchor+p.shift-rotate(p.rotation(),V{0,prismForm(p.form)?p.side()/6:0,0});
  Cell size=footprint(p);
  V center=anchor+V{(size.x-1)*pitch,p.span.y-blockSide,(size.z-1)*pitch}*.5f+p.shift;
+ if(p.mitre.any())return center+rotate(p.rotation(),p.centroid());
  return p.member.profile()?center+rotate(p.rotation(),p.profile().centroid):center;
+}
+inline V Paint::stock(V anchor)const{
+ V c=solidCenter(anchor,*this);
+ return c-rotate(rotation(),member.profile()?profile().centroid:centroid());
 }
 constexpr int MAX_CONNECTIONS=MAX_N*3;
 enum FastenerKind {WELD,MORTAR,GLUE,NAIL,SCREW,BOLT,HINGE,BALL_JOINT,
@@ -494,12 +511,16 @@ struct ObjectName {
  }
  bool valid()const{return length()>=0;}
 };
+inline void mitreCorners(Paint p,Pose pose,V* vertices){
+ V center=p.centroid();
+ for(int k=0;k<8;k++)vertices[k]=pose.p+rotate(pose.q,p.corner(k)-center);
+}
 struct Scene {
  int jointCount;
  Connection joints[MAX_CONNECTIONS];
  ObjectName name[MAX_N];
  V shift[MAX_N];Q orientation[MAX_N];float diameter[MAX_N];
- V span[MAX_N];Member member[MAX_N];
+ V span[MAX_N];Member member[MAX_N];Mitre mitre[MAX_N];
  Dimensions dims;
  Limits limits;
  Recipes recipes;
@@ -539,9 +560,9 @@ struct Scene {
  }
  Options inWorld(Options o)const{o.unitScale=dims.unit();o.gravity/=o.unitScale;return o;}
  int preset,n,count,phase; V home[MAX_N];float kg[MAX_N];Surface surface[MAX_N];Event events[MAX_SHOTS];
- Paint paint(int i)const{return {surface[i],kg[i],form[i],recipe[i],part[i],span[i],member[i],shift[i],orientation[i],diameter[i]};}
+ Paint paint(int i)const{return {surface[i],kg[i],form[i],recipe[i],part[i],span[i],member[i],shift[i],orientation[i],diameter[i],mitre[i]};}
  void set(int i,Paint m){
-  orientation[i]=m.orientation;diameter[i]=m.diameter;
+  orientation[i]=m.orientation;diameter[i]=m.diameter;mitre[i]=m.mitre;
   shift[i]=m.shift;span[i]=m.form==CUBOID?m.span:V{};
   member[i]=m.member;part[i]=m.part;recipe[i]=m.recipe;
   form[i]=m.form;surface[i]=m.surface;kg[i]=m.kg;

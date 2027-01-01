@@ -70,7 +70,7 @@
   Paint sample=s.paint(i);
   bool whole=(sample.form==CUBOID)==construction&&!sample.part;
   if(whole){
-   brush=sample;brush.shift={};brush.orientation={};
+   brush=sample;brush.shift={};brush.orientation={};brush.mitre={};
    if(construction)syncSize(s);
   }else brush=paintWithMaterial(s,brush,sample);
   return whole;

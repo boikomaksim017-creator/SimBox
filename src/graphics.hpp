@@ -885,7 +885,9 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
     bool metal=cells&&scene.surface[i].kind==3;
     if(metal)all[n].detail.z=1;
     if(hideGrid||metal){all[n].shade=1;all[n].mode=float(scene.surface[i].kind);if(!cells&&!scene.form[i]&&!scene.shifted(i))all[n].half=.3f;}
-    if(scene.form[i]==CUBOID){all[n].detail.z=4;all[n].nodes[0]=scene.halfSize(i);}
+    if(scene.mitre[i].any()){
+     all[n].half=-1;all[n].detail.z=4;mitreCorners(scene.paint(i),pose[i],all[n].nodes);
+    }else if(scene.form[i]==CUBOID){all[n].detail.z=4;all[n].nodes[0]=scene.halfSize(i);}
     else if(prismForm(scene.form[i])){all[n].detail.z=float(scene.form[i]);all[n].half=.5f*scene.side(i);}
     if(cells)for(int j=0;j<8;j++){
      V p=cells[i].p[j];
@@ -979,7 +981,9 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
      obj.tint=tint(ink.recipe);
     }else{
      all[n+1+pending++]={{p,ink.rotation()},ink.side()*.5f+.003f,1.f,highlight,float(ink.surface.kind)};
-     if(ink.form==CUBOID)all[n+pending].nodes[0]=ink.span*.5f;
+     if(ink.mitre.any()){
+      all[n+pending].half=-1;mitreCorners(ink,{p,ink.rotation()},all[n+pending].nodes);
+     }else if(ink.form==CUBOID)all[n+pending].nodes[0]=ink.span*.5f;
      all[n+pending].detail.z=float(ink.form);all[n+pending].tint=tint(ink.recipe);
     }
    }

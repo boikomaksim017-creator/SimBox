@@ -37,6 +37,8 @@ void main(){id=uint(meta.z);}
     drawFixture(all,n,panes,glass,scene.part[i],pose,nullptr,id,scene.diameter[i]?scene.diameter[i]:pitch);
    }else if(scene.form[i]==SPHERE){
     balls[shots++]={pose,scene.side(i)*.5f,1,id,9};
+   }else if(scene.mitre[i].any()){
+    auto& v=all[n++];v={pose,-1,1,id,0};v.detail.z=4;mitreCorners(scene.paint(i),pose,v.nodes);
    }else if(scene.form[i]==CUBOID){
     Profile profile=orientedBoxes(scene.home[i],scene.paint(i));
     for(int k=0;k<profile.count;k++){

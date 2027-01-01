@@ -13,20 +13,33 @@
   if(part<0||part>=pieces.count)return {};
   auto box=pieces.boxes[part];Q q=p.rotation();
   int a=axisIndex(axis)%3+1,b=a%3+1;
+  if(p.mitre.any()){
+   // The end plane can be tilted relative to the stock's length axis.
+   // Use its real normal and project the click in that plane.
+   int base=axis>0?1<<(axis-1):0,da=1<<(a-1),db=1<<(b-1);
+   V p00=p.corner(base),p10=p.corner(base|da),p01=p.corner(base|db),p11=p.corner(base|da|db);
+   V center=p.stock(s.home[i])+rotate(q,(p00+p10+p01+p11)*.25f);
+   V u=rotate(q,(p10-p00+p11-p01)*.25f),v=rotate(q,(p01-p00+p11-p10)*.25f);
+   V n=unit(cross(u,v))*(axis<0?-1.f:1.f);
+   return {i,axis,part,center,n,u,v,cursor-n*dot(cursor-center,n)};
+  }
   V n=rotate(q,directionOf(axis)),x=rotate(q,directionOf(a)),y=rotate(q,directionOf(b));
   V center=box.center+n*component(box.half,axis);
   float hx=component(box.half,a),hy=component(box.half,b);
   V grab=center+x*clamp(dot(cursor-center,x),-hx,hx)+y*clamp(dot(cursor-center,y),-hy,hy);
   return {i,axis,part,center,n,x*hx,y*hy,grab};
  }
- enum {NO_DOCK,FACE_DOCK,SPAN_DOCK};
+ enum {NO_DOCK,FACE_DOCK,SPAN_DOCK,BRACE_DOCK,CUT_DOCK};
  struct Dock {
   int mode;
   PickFace source,hover;
   bool show,ready;
   const char* error;
+  int beam;
+  V firstPoint,lastPoint;
  } dock;
- bool dockPoint,dockWeld;
+ bool dockPoint,dockWeld,cutBolt;
+ float braceHeightM,braceWidthM;
  bool spanTool()const{return framing()&&(brush.member.kind==BEAM||brush.member.profile());}
  void toggleDock(int mode){
   bool stop=dock.mode==mode;

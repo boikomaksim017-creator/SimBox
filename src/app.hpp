@@ -92,6 +92,14 @@ static float solidEntry(V a,V d,int form,int& axis,int& sign,float half,V bar={}
  sign=(axis==0?normal.x:axis==1?normal.y:normal.z)<0?-1:1;
  return near<=far?near:1.e9f;
 }
+static float mitreEntry(V eye,V ray,Paint p,int& axis,int& sign){
+ p.orientation={};V normal={};float t=1.e9f;
+ auto hull=MitreHull::box(p,{p.centroid()*(-1.f),p.span*.5f});
+ if(!hull.ray(eye,ray,t,normal))return 1.e9f;
+ int face=0;
+ for(int k=1;k<6;k++)if(dot(normal,hull.normal[k])>dot(normal,hull.normal[face]))face=k;
+ axis=face/2;sign=face%2?1:-1;return t;
+}
 static float profileEntry(V eye,V ray,const Profile& g,int& axis,int& sign,int* part=nullptr){
  float best=1.e9f;
  for(int k=0;k<g.count;k++){
@@ -108,7 +116,8 @@ static int pick(Pose* ps,int n,V p,V dir,const Scene* scene=nullptr,float* dista
   if(slice>=0&&scene&&scene->center(i).y-envelope(scene->home[i],scene->paint(i)).half.y>=(slice+1)*pitch)continue;
   Q q=ps[i].q;q.w=-q.w;int axis,sign,form=scene?scene->form[i]:0;
   V eye=rotate(q,p-ps[i].p),ray=rotate(q,dir);
-  float t=scene&&scene->member[i].profile()?profileEntry(eye,ray,scene->paint(i).profile(),axis,sign):
+  float t=scene&&scene->mitre[i].any()?mitreEntry(eye,ray,scene->paint(i),axis,sign):
+    scene&&scene->member[i].profile()?profileEntry(eye,ray,scene->paint(i).profile(),axis,sign):
     solidEntry(eye,ray,form,axis,sign,seamless&&!form&&(!scene||!scene->shifted(i))?.3f:(scene?scene->side(i):blockSide)*.5f,scene?scene->halfSize(i):V{});
   if(t<best){best=t;found=i;}
  }
@@ -566,7 +575,7 @@ struct Application {
    if(btn(W-335,11,139,35,"Экспорт    V",2,14))showVideo();
    if(btn(W-186,11,166,35,"В редактор    Esc"))edit();
   }
-  else{label(W-108,29,"v0.20.1",13,muted,2);if(btn(W-94,12,74,34,"Tab",0,14))hidden=true;}
+  else{label(W-108,29,"v0.21.0",13,muted,2);if(btn(W-94,12,74,34,"Tab",0,14))hidden=true;}
  }
  void sidebar(){
   float x=17,y=76,w=213;

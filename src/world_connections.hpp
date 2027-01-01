@@ -60,8 +60,13 @@ struct Connections {
    }else{
     if(mesh->axis[k]<1||mesh->axis[k]>3||mesh->source[i]!=mesh->source[j])return false;
     section[k].init(s.paint(i),mesh->axis[k],unit);
-    // Equal pieces meet midway between their actual (profile) centroids.
-    point=(pose[i].p+pose[j].p)*.5f;
+    // A bevel shifts the terminal centre of mass but leaves the internal
+    // square cut at the end of the stock. Apply the couple at that cut.
+    if(s.mitre[i].any()||s.mitre[j].any()){
+     int a=mesh->axis[k];
+     V end=directionOf(a)*(.5f*component(s.span[i],a));
+     point=pose[i].p+rotate(pose[i].q,end-s.paint(i).centroid());
+    }else point=(pose[i].p+pose[j].p)*.5f;
    }
    auto& f=seam[k];f={pose[j].p-pose[i].p,point-pose[i].p,0,rotate(inverseRest[i],site.normal),site.area,-1};
    // The resting solver cancels gravity for equilibrated stacks. Retain
@@ -111,7 +116,7 @@ struct Connections {
   static Tensor of(const Particle& p){
    if(!p.form){double k=p.kg/17.12;return {k,k,k,0,0,0};}
    Axis a=p.diagonal,b=p.offDiagonal;
-   if(!p.sections){
+   if(!p.sections&&p.form!=MITRE_FORM){
     Axis r=p.radii;
     a=ax((r.y*r.y+r.z*r.z)/3,(r.x*r.x+r.z*r.z)/3,(r.x*r.x+r.y*r.y)/3);
     b={};

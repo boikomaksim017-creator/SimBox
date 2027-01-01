@@ -286,7 +286,18 @@ inline void Application::selectionPanel(){
 
  y=280;
  box(x,y,w,174,panel,9);
- if(m.screenMode&&count&&m.dock.mode==m.FACE_DOCK){
+ if(m.dock.mode==m.CUT_DOCK){
+  label(x+15,y+21,"Запил торца",17);
+  label(x+15,y+49,"Щёлкните по грани опоры",14,0x77ead5);
+  if(btn(x+12,y+68,129,32,"Без болта",!m.cutBolt,14))m.cutBolt=false;
+  if(btn(x+147,y+68,129,32,"С болтом",m.cutBolt,14))m.cutBolt=true;
+  if(m.dock.ready){
+   auto p=m.history.temp.paint(m.dock.beam);
+   formatText(s,"Длина по оси    %.5g м",double(component(p.span,p.member.axis())*scene.dims.unit()));
+   label(x+15,y+122,s,14,0x77ead5);
+  }else label(x+15,y+122,"Ближний торец подстроится",13,muted);
+  label(x+15,y+149,"Дальний останется на месте",13,muted);
+ }else if(m.screenMode&&count&&m.dock.mode==m.FACE_DOCK){
   label(x+15,y+21,"Стыковка граней",17);
   bool second=m.dock.source.valid();
   label(x+15,y+46,second?"2    Куда поставить выделение":"1    Какой гранью поставить",14,0x77ead5);
@@ -378,9 +389,15 @@ inline void Application::selectionPanel(){
   else notify(remove?"Внутри группы нет соединений":"Нужен контакт граней. Выберите брус или каркас");
  }
  if(m.screenMode&&count&&m.selection.active){
-  if(btn(x+12,y+163,264,30,m.dock.mode?"Отменить стыковку    Esc":"Стыковать по граням    C",m.dock.mode,14)||
+  bool trim=count==1&&!m.dock.mode&&scene.form[first]==CUBOID&&scene.member[first].kind<=BEAM;
+  const char* text=m.dock.mode==m.CUT_DOCK?"Отменить запил    Esc":m.dock.mode?"Отменить стыковку    Esc":
+    trim?"Стыковать    C":"Стыковать по граням    C";
+  if(btn(x+12,y+163,trim?135:264,30,text,m.dock.mode!=0,14)||
      (!input.key[17]&&input.press['C'])){
-   m.toggleDock(m.FACE_DOCK);notice=nullptr;
+   if(m.dock.mode==m.CUT_DOCK)m.cancel();else m.toggleDock(m.FACE_DOCK);
+   notice=nullptr;
+  }else if(trim&&btn(x+153,y+163,123,30,"Запил",1,14)){
+   m.toggleDock(m.CUT_DOCK);m.dock.beam=first;notice=nullptr;
   }
  }else label(x+15,y+179,"Разрыв при превышении предела",13,muted);
 }

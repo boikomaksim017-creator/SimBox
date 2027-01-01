@@ -269,7 +269,10 @@ static void longReplay(){
  assert(!world.fail("test")&&!world.partial&&!world.cache.frames);
  world.stop();puts("Long replay: 100000 synthetic keys, adaptive rewind, disk seek and partial RAM replay PASS");
 }
+#include "mitre_fit.hpp"
+#include "section_pressure.hpp"
 int main(){
+ mitreFitTests();
  contacts();
  world.detect();longReplay();localImpact();atmosphere();Options opt;opt.defaults();opt.duration=4;
  bridge.make(2);run(opt);
@@ -336,4 +339,5 @@ int main(){
         world.structure.broken,world.structure.count,world.moving);
  assert(world.structure.broken>0&&world.structure.broken<world.structure.count/2&&world.moving>0);
  world.stop();
+ sectionPressureTests();
 }

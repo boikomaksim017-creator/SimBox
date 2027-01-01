@@ -24,6 +24,7 @@ struct MapFile {
  // v17 appends a checksummed 32-bit opt-in for realistic cube bonds.
  // v18 widens each connection from 12 to 16 bytes with kind, axis, u and v.
  // The cube option can be off in v18. All other tables retain their layouts.
+ // v19 appends two local end slopes per part after the v18 tables.
  // Never persist generated sections.
  struct Record {
   Cell cell;
@@ -45,9 +46,9 @@ struct MapFile {
   Record blocks[MAX_N];
   V extension[MAX_N];Member members[MAX_N];V shifts[MAX_N];
   int jointCount;Connection joints[MAX_CONNECTIONS];int flex;ObjectName names[MAX_N];
-  Transform transforms[MAX_N];int realisticCubes;
+  Transform transforms[MAX_N];int realisticCubes;Mitre mitres[MAX_N];
  } data;
- static constexpr u32 header=sizeof(Data)-(sizeof(Record)+2*sizeof(V)+sizeof(Member)+sizeof(ObjectName)+sizeof(Transform))*MAX_N
+ static constexpr u32 header=sizeof(Data)-(sizeof(Record)+2*sizeof(V)+sizeof(Member)+sizeof(ObjectName)+sizeof(Transform)+sizeof(Mitre))*MAX_N
   -3*sizeof(int)-sizeof(Connection)*MAX_CONNECTIONS;
  static_assert(sizeof(LegacyJoint)==12&&sizeof(Connection)==16&&sizeof(ObjectName)==48&&sizeof(Transform)==20);
  static_assert(sizeof(Record)==44&&sizeof(Event)==76&&header==132+76*MAX_SHOTS+36+sizeof(Limits)+sizeof(Recipes));
@@ -94,6 +95,7 @@ struct MapFile {
   if(data.version>=15)memcpy(&result,(const byte*)&data+nameOffset(i),sizeof(result));
   return result;
  }
+ u32 mitreOffset(int i)const{return transformOffset(data.n)+sizeof(int)+i*sizeof(Mitre);}
  u32 size()const{
   if(data.n<0||data.n>MAX_N)return 0;
   if(data.version<11)return spanOffset(0);
@@ -101,6 +103,7 @@ struct MapFile {
   if(data.version==12)return shiftOffset(0);
   int count=jointCount();
   if(count<0||count>MAX_CONNECTIONS)return 0;
+  if(data.version>=19)return mitreOffset(data.n);
   if(data.version>=16)return transformOffset(data.n)+(data.version>=17?sizeof(int):0);
   if(data.version==15)return nameOffset(data.n);
   return jointOffset(count)+(data.version==14?sizeof(int):0);
@@ -108,6 +111,7 @@ struct MapFile {
  Paint ink(int i)const{
   auto& p=data.blocks[i].paint;
   Paint result={p.surface,p.kg,p.form,p.recipe,p.part};
+  if(data.version>=19)memcpy(&result.mitre,(const byte*)&data+mitreOffset(i),sizeof(Mitre));
   if(data.version>=16){
    Transform t;
    memcpy(&t,(const byte*)&data+transformOffset(i),sizeof(t));
@@ -131,7 +135,7 @@ struct MapFile {
  }
  bool verify(u32 length){
   const Data& d=data;
-  if(length<header||d.magic!=0x31584253u||(d.version<9||d.version>18)||d.spatialMM<10||d.spatialMM>500||!d.limits.valid()||d.n>d.limits.blocks||!d.recipes.valid()||!d.impact.valid()||(!d.nodes&&d.impact.enabled)||!d.air.valid()||!d.dims.valid()||!d.detail.valid()||d.nodes<0||d.nodes>1||d.quality<0||d.quality>2||
+  if(length<header||d.magic!=0x31584253u||(d.version<9||d.version>19)||d.spatialMM<10||d.spatialMM>500||!d.limits.valid()||d.n>d.limits.blocks||!d.recipes.valid()||!d.impact.valid()||(!d.nodes&&d.impact.enabled)||!d.air.valid()||!d.dims.valid()||!d.detail.valid()||d.nodes<0||d.nodes>1||d.quality<0||d.quality>2||
     d.n<0||d.n>MAX_N||d.count<0||d.count>MAX_SHOTS||d.phase<0||d.phase>3||
     d.preset<0||d.preset>4||(d.version>=13&&length<jointOffset(0))||length!=size()||checksum()!=d.checksum)return false;
   if(d.version>=14){
@@ -139,7 +143,7 @@ struct MapFile {
    if(flag<0||flag>1||(flag&&d.nodes)||(!flag&&d.version==14))return false;
   }
   if(d.version==17&&(cubeFlag()!=1||d.nodes))return false;
-  if(d.version==18&&(d.nodes||cubeFlag()<0||cubeFlag()>1))return false;
+  if(d.version>=18&&(d.nodes||cubeFlag()<0||cubeFlag()>1))return false;
   if(d.duration<1||d.duration>60||d.hz<10||d.hz>1000||d.rate<1||d.rate>d.hz||
     d.sub<1||d.sub>8||d.iterations<1||d.iterations>8||!range(d.gravity,0,50)||
     !range(d.drag,0,3)||!range(d.friction,0,1)||!range(d.restitution,0,1)||!range(d.strength,.1f,5))return false;
@@ -180,12 +184,13 @@ struct MapFile {
   }
   // Use the oldest compatible layout. A collision of rounded footprints
   // only changes the layout; verifyAssembly still checks the real volumes.
-  bool compact=false,transformed=false;
+  bool compact=false,transformed=false,mitred=false;
   memset(used,0,sizeof(used));
   for(int i=0;i<d.n;i++){
    Paint p=scene.paint(i);
    if(!valid(p)||!valid(scene.home[i]))return false;
    d.blocks[i]={gridCell(scene.home[i],scene.phase),{p.surface,p.kg,p.form,p.recipe,p.part}};
+   mitred|=p.mitre.any();
    if(p.turned()||p.diameter!=0)transformed=true;
    if(!compact&&(scene.name[i].value[0]||!reserve(d.blocks[i].cell,footprint(p))))compact=true;
    if(p.shifted())d.version=13;
@@ -203,6 +208,7 @@ struct MapFile {
    if(!c.validFastener())return false;
    if(c.kind!=WELD)d.version=18;
   }
+  if(mitred)d.version=19;
   if(d.version>=13){
    byte* bytes=(byte*)&data;
    memcpy(bytes+shiftOffset(0),scene.shift,d.n*sizeof(V));
@@ -223,6 +229,7 @@ struct MapFile {
     Transform t={scene.orientation[i],scene.diameter[i]};
     memcpy(bytes+transformOffset(i),&t,sizeof(t));
    }
+   if(d.version>=19)memcpy(bytes+mitreOffset(0),scene.mitre,d.n*sizeof(Mitre));
    if(d.version>=17)memcpy(bytes+transformOffset(d.n),&settings.realisticCubes,sizeof(int));
   }
   if(d.version>=12)for(int i=0;i<d.n;i++)
@@ -310,7 +317,14 @@ struct MapFile {
   AssemblyCheck* test=(AssemblyCheck*)malloc(sizeof(AssemblyCheck));
   if(!test)return false;
   Options tmp={};unpack(test->s,tmp);
-  bool ok=test->valid(data.version>=15,data.version>=18);
+  bool typed=data.version>=18;
+  if(data.version==19){
+   typed=test->s.hasFasteners();
+   bool found=false;
+   for(int i=0;i<test->s.n;i++)found|=test->s.mitre[i].any();
+   if(!found){free(test);return false;}
+  }
+  bool ok=test->valid(data.version>=15,typed);
   free(test);return ok;
  }
  void quick(int slot){

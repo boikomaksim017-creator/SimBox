@@ -42,7 +42,7 @@ struct LoadPath {
  struct Shape {
   Rect bounds,face[4];float bottom,top;
   int base,cap;
-  bool gridCube,point,inclined,floorEdge;
+  bool gridCube,point,inclined,floorEdge,floorFace;
   Stock stock;
   // Faces are rectangles in a horizontal basis. Only the spatial index
   // uses world-aligned bounds, never the contact area or lever arm.
@@ -72,7 +72,7 @@ struct LoadPath {
  }
  static V absolute(V a){return {ab(a.x),ab(a.y),ab(a.z)};}
  static bool shape(Shape& out,const Scene& s,int i,Pose p){
-  out.inclined=out.floorEdge=false;out.stock.count=0;
+  out.inclined=out.floorEdge=out.floorFace=false;out.stock.count=0;
   out.gridCube=false;out.point=s.form[i]==SPHERE;out.x={1,0,0};out.z={0,0,1};
   if(out.point){
    // A sphere transmits weight through its bottom pole, independent of
@@ -85,23 +85,27 @@ struct LoadPath {
   }
   V offset=p.p-s.home[i];
   V u=rotate(p.q,{1,0,0}),v=rotate(p.q,{0,1,0}),w=rotate(p.q,{0,0,1});
-  Profile g=s.paint(i).profile();
+  Paint paint=s.paint(i);Profile g=paint.profile();
   if(!g.count){g.count=1;g.boxes[0]={{},s.halfSize(i)};}
   if(s.form[i]==BLOCK||s.form[i]==CUBOID){
-   out.stock.build(g,p);
+   out.stock.build(g,p,paint);
    auto vertical=[](V d){return d.x*d.x+d.z*d.z<=1.e-12f;};
-   if(!vertical(u)&&!vertical(v)&&!vertical(w)){
+   if(out.stock.along||(!vertical(u)&&!vertical(v)&&!vertical(w))){
     out.inclined=true;out.cap=out.base=0;
     out.bottom=1.e30f;out.top=-1.e30f;
     for(int k=0;k<g.count;k++){
      const auto& b=out.stock.part[k];V h=fitExtents(p.q,b.half);
      V lo=b.center-h,hi=b.center+h;
+     if(out.stock.along){
+      auto bounds=out.stock.hull(k).bounds();
+      lo=bounds.center-bounds.half;hi=bounds.center+bounds.half;
+     }
      out.bottom=minv(out.bottom,lo.y);out.top=maxv(out.top,hi.y);
      auto& r=out.bounds;
      if(!k)r={lo.x,hi.x,lo.z,hi.z};
      else r={minv(r.x0,lo.x),maxv(r.x1,hi.x),minv(r.z0,lo.z),maxv(r.z1,hi.z)};
     }
-    out.stock.floor(out.bottom,[&](const FacePatch&){out.floorEdge=true;});
+    out.stock.floor(out.bottom,[&](const FacePatch& t){out.floorEdge=true;out.floorFace|=t.area>0;});
     return true;
    }
   }
@@ -438,7 +442,7 @@ struct FrameRest {
    // contact solver's pair friction. All loaded seats must fit their
    // friction cones, and a lone knife edge cannot prevent tipping.
    const auto& a=loads.shapes[i];
-   if(a.inclined&&r.ground>0&&!r.supports)invalid[g]=true;
+   if(a.inclined&&!a.floorFace&&r.ground>0&&!r.supports)invalid[g]=true;
    for(int k=r.begin;k<r.end&&!invalid[g];k++){
     const auto& e=loads.links[k];
     const auto& b=loads.shapes[e.below];

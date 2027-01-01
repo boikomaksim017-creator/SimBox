@@ -107,13 +107,15 @@ static RayCell hitCell(const Scene& scene,const MapEditor& m,V eye,V ray){
   int axis,sign,part=0;
   Q inv=unturn(scene.rotation(i));
   V p=rotate(inv,eye-scene.center(i)),dir=rotate(inv,ray);
-  float t=scene.member[i].profile()?profileEntry(p,dir,scene.paint(i).profile(),axis,sign,&part):
+  float t=scene.mitre[i].any()?mitreEntry(p,dir,scene.paint(i),axis,sign):
+   scene.member[i].profile()?profileEntry(p,dir,scene.paint(i).profile(),axis,sign,&part):
    solidEntry(p,dir,scene.form[i],axis,sign,
                       scene.form[i]||scene.shifted(i)?scene.side(i)*.5f:pitch*.5f,scene.halfSize(i));
   if(t>=best)continue;
   int localAxis=axis,localSide=sign;
-  if(scene.turned(i)){
-   V n=rotate(scene.rotation(i),directionOf(axis+1)*float(sign));
+  if(scene.turned(i)||scene.mitre[i].any()){
+   V n=scene.mitre[i].any()?m.pickedFace(scene,i,sign*(axis+1),0,eye+ray*t).normal:
+    rotate(scene.rotation(i),directionOf(axis+1)*float(sign));
    axis=ab(n.y)>=maxv(ab(n.x),ab(n.z))?1:ab(n.x)>ab(n.z)?0:2;
    sign=component(n,axis+1)<0?-1:1;
   }
@@ -124,6 +126,7 @@ static RayCell hitCell(const Scene& scene,const MapEditor& m,V eye,V ray){
 #include "screen_selection.hpp"
 #include "free_pointer.hpp"
 #include "part_pointer.hpp"
+#include "brace_pointer.hpp"
 #include "dock_pointer.hpp"
 #include "assembly_panel.hpp"
 
@@ -399,15 +402,25 @@ inline void Application::studioUI(){
   for(int row=0;row<=TUBE;row++){
    int k=row==TUBE?PLAIN:row+1;
    float t=y+43+row*30;
-   bool active=m.brush.member.kind==k,hot=hover(x+8,t,w-16,29);
-   if(active||hot)box(x+8,t,w-16,29,active?0x523522:0x303a45);
+   float rowWidth=k==BEAM?103:w-16;
+   bool active=m.brush.member.kind==k&&m.dock.mode!=m.BRACE_DOCK,hot=hover(x+8,t,rowWidth,29);
+   if(active||hot)box(x+8,t,rowWidth,29,active?0x523522:0x303a45);
    if(active)rect(x+8,t+4,3,21,orange);
    sectionGlyph(x+27,t+14,k,active?orange:muted);
    label(x+48,t+14,memberName(k),14,active?orange:white);
    if(hot&&input.click)selectMember(k);
+   if(k==BEAM&&btn(x+115,t,95,29,"Подкос",m.dock.mode==m.BRACE_DOCK,14)){
+    if(m.dock.mode==m.BRACE_DOCK)m.cancel();
+    else{
+     if(m.brush.member.kind!=BEAM)selectMember(BEAM);
+     beginBrace(m);notice=nullptr;
+    }
+   }
   }
   Member& r=m.brush.member;
-  if(r.kind){
+  if(m.dock.mode==m.BRACE_DOCK){
+   label(x+14,y+329,"Подкос по двум точкам",14,orange);
+  }else if(r.kind){
    label(x+12,y+329,r.kind==SLAB?"Нормаль":"Ось",13,muted);
    const char* axes[]={"X","Y","Z"};
    float prev=paintVolume(m.brush,scene.dims.edge);
@@ -415,7 +428,9 @@ inline void Application::studioUI(){
     m.orientMember(i,false);m.resizeBar(scene,meter.densityInput,prev);m.syncSize(scene);
    }
   }else label(x+14,y+329,"Сплошное сечение",13,muted);
-  if(r.profile()){
+  if(m.dock.mode==m.BRACE_DOCK){
+   label(x+14,y+361,"Запилы и два болта",14,muted);
+  }else if(r.profile()){
    float u=scene.dims.unit();
    number(x+10,y+346,198,"Стенка, мм",m.wallMM,.5f*u,r.maxWall(m.brush.span)*1000*u,1,"%.2f");
   }else{
@@ -458,9 +473,24 @@ inline void Application::studioUI(){
   }
  }
  y=477;box(x,y,w,190,panel,9);
- if(m.framing())formatText(s,"%s, м",m.brush.shapeTitle());
+ if(m.dock.mode==m.BRACE_DOCK)formatText(s,"Сечение подкоса, м");
+ else if(m.framing())formatText(s,"%s, м",m.brush.shapeTitle());
  label(x+15,y+21,m.framing()?s:m.placingBar()?"Размеры бруса, м":m.groupBrush()?"Только выделение":"Параметры",16);
- if(m.placingBar()){
+ if(m.dock.mode==m.BRACE_DOCK){
+  float u=scene.dims.unit();
+  number(x+10,y+39,198,"Высота",m.braceHeightM,.01f*u,64*pitch*u,.01f,"%.3f");
+  number(x+10,y+75,198,"Ширина",m.braceWidthM,.01f*u,80*pitch*u,.01f,"%.3f");
+  if(m.dock.ready){
+   const auto& d=m.history.temp;
+   formatText(s,"Длина    %.4g м",double(d.span[d.n-1].x*u));
+   label(x+15,y+117,s,14,0x86e5e8);
+   float rise=ab(rotate(d.rotation(d.n-1),directionOf(1)).y);
+   formatText(s,"Наклон    %.2f°",90-acos(minv(rise,1.f))*57.29578);
+   label(x+15,y+144,s,14,white);
+   formatText(s,"Масса    %.5g кг",double(d.kg[d.n-1]));
+   label(x+15,y+170,s,14,white);
+  }else label(x+15,y+131,"Длина по двум точкам",13,muted);
+ }else if(m.placingBar()){
   float u=scene.dims.unit();
   number(x+10,y+39,198,"X   Длина",m.meters.x,.01f*u,80*pitch*u,.01f,"%.3f");
   number(x+10,y+75,198,"Y   Высота",m.meters.y,.01f*u,64*pitch*u,.01f,"%.3f");
@@ -659,6 +689,12 @@ inline void Application::studioUI(){
   label(x+w-13,y+214,"Пределы    I",12,muted,2);
  }
  float size=paintVolume(m.brush,scene.dims.edge);
+ if(m.dock.mode==m.BRACE_DOCK){
+  label(x+13,y+237,"Масса по длине и сечению",13,muted);
+  float rho=scene.recipes.has(m.brush.recipe)?scene.recipes.get(m.brush.recipe).rho:densities[props.kind];
+  label(x+13,y+272,"Плотность",14,muted);
+  formatText(s,"%.5g кг/м³",double(rho));label(x+w-14,y+272,s,14,0x86e5e8,2);
+ }else{
  if(btn(x+12,y+224,127,27,meter.densityInput?"Ввод массы":"Ввод плотности",0,12.5f)){
   meter.densityInput=!meter.densityInput;
   meter.rho=m.brush.kg/size;
@@ -673,6 +709,7 @@ inline void Application::studioUI(){
   number(x+13,y+258,262,"Масса, кг",m.brush.kg,.000001f,1.e9f,1,"%.5g");
  }
  label(x+w-14,y+237,s,13,0x86e5e8,2);
+ }
  if(!m.brush.form)number(x+13,y+295,262,"Сцепление",props.bond,0,10,.05f,"%.2f");
  else if(m.framing()){
   if(scene.hasMembers()){
@@ -684,7 +721,14 @@ inline void Application::studioUI(){
  number(x+13,y+369,262,"Трение",props.friction,0,2,.02f,"%.2f");
  number(x+13,y+406,262,"Отскок",props.restitution,0,1,.02f,"%.2f");
  y=533;box(x,y,w,134,panel,9);
- if(m.placingBar()){
+ if(m.dock.mode==m.BRACE_DOCK){
+  bool second=m.dock.source.valid();
+  label(x+14,y+19,second?"2    Щёлкните по второй опоре":"1    Щёлкните по первой опоре",14,0x77ead5);
+  label(x+14,y+42,"На каждом конце будет болт",13,muted);
+  number(x+13,y+56,262,"Прочность, кН",m.limitKN,.01f,1.e8f,1,"%.5g");
+  if(second&&btn(x+12,y+92,125,31,"Сначала",0,14))m.dock.source={};
+  if(btn(x+(second?143:12),y+92,second?133:264,31,"Закончить   Esc",0,13))m.cancel();
+ }else if(m.placingBar()){
   if(btn(x+11,y+7,m.spanTool()?116:266,30,m.keepAxes?"Оси мира":"Наклон грани",m.onSurface&&!m.keepAxes&&!m.atHeight&&!m.dock.mode,13)){
    m.keepAxes=!m.keepAxes;m.cancel();m.atHeight=false;m.onSurface=true;m.replace=false;
   }
@@ -823,6 +867,8 @@ inline void Application::studioUI(){
  label(259,y+44,s,minv(14.f,14.f*191/maxv(1.f,width(s,14))),white);
  if(m.tool==SELECT){
   if(btn(458,y+16,111,36,m.construction?"Детали    1":"Кисть    1",0,14))changeTool(BRUSH);
+ }else if(m.dock.mode==m.BRACE_DOCK){
+  if(btn(458,y+16,111,36,"К балке    1",0,14))changeTool(BRUSH);
  }else if((!m.construction||m.tool==BRUSH)&&btn(458,y+16,111,36,"Замена",m.replace,14))m.replace=!m.replace;
  if(btn(577,y+16,110,36,"Сверху   T",0,13)||key['T'])mapFocus(true);
  if(btn(695,y+16,111,36,"Общий   F",0,13)||key['F'])mapFocus();
@@ -873,6 +919,8 @@ inline void Application::studioUI(){
   "ПКМ    Обзор      Z    Отмена      Y    Повтор      Esc    К выделению";
  else if(m.dock.mode){
   if(m.dock.error)tip=m.dock.error;
+  else if(m.dock.mode==m.CUT_DOCK)tip=m.cutBolt?"ЛКМ   Запил с болтом      ПКМ   Обзор      Esc   Отмена":"ЛКМ   Запил до грани      ПКМ   Обзор      Esc   Отмена";
+  else if(m.dock.mode==m.BRACE_DOCK)tip=m.dock.source.valid()?"ЛКМ   Вторая точка и установка      ПКМ   Обзор      Esc   Отмена":"ЛКМ   Первая точка      ПКМ   Обзор      Esc   Выход";
   else if(m.dock.mode==m.SPAN_DOCK)tip=m.dock.source.valid()?"ЛКМ   Вторая опора      Esc   Отмена":"ЛКМ   Первая опора      Esc   Отмена";
   else tip=m.dock.source.valid()?"ЛКМ   Целевая грань      ПКМ   Обзор      Esc   Отмена":"ЛКМ   Грань выделения      ПКМ   Обзор      Esc   Отмена";
  }
@@ -981,7 +1029,7 @@ inline void Application::studioFrame(int w,int h,double dt){
  if(!hidden)studioUI();
  else if(p[32])start(false);
  Scene& shown=map.showTransform()||map.dock.show?map.history.temp:scene;
- for(int i=0;i<scene.n;i++){
+ for(int i=0;i<shown.n;i++){
   V p=shown.center(i);
   if(map.movingXZ&&map.selected(scene,i))p+=map.moveDelta;
   poses[i]={p,shown.rotation(i)};

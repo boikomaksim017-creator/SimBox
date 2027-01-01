@@ -10,6 +10,7 @@ inline void Application::dockPointer(){
  if(i<0)return;
  V cursor=cam.p+ray*h.distance;
  d.hover=m.pickedFace(scene,i,h.localSide*(h.localAxis+1),h.part,cursor);
+ if(d.mode==m.BRACE_DOCK||d.mode==m.CUT_DOCK){bracePointer(*this);return;}
  if(!d.hover.valid())d.error="Выберите плоскую грань куба или детали каркаса";
  else if(span){
   // The chosen post may be easier to hit on the side. Show its top.
@@ -55,6 +56,7 @@ inline void Application::dockPointer(){
 
 inline void Application::drawDock(){
  auto& m=map;auto& d=m.dock;
+ if(d.mode==m.BRACE_DOCK||d.mode==m.CUT_DOCK){drawBrace(*this);return;}
  auto face=[&](MapEditor::PickFace f,u32 color,bool moving){
   if(!f.valid())return;
   V p=f.center;

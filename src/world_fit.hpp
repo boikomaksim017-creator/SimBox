@@ -4,10 +4,12 @@
 // in solver coordinates, including the empty parts of a rolled section.
 constexpr float fitTolerance=.00001f; // roundoff near coplanar faces
 #include "world_oriented.hpp"
+#include "world_mitre_fit.hpp"
 
 // Keep the pivot at the stock centre, including for asymmetric sections.
 // For a sphere the world extents do not depend on rotation.
 inline ProfileBox envelope(V anchor,Paint p){
+ if(p.mitre.any())return MitreHull::box(p,{p.stock(anchor),p.span*.5f}).bounds(true);
  V center=anchor+p.shift,h=V{1,1,1}*(p.side()*.5f);
  if(p.form==CUBOID){
   center=solidCenter(anchor,p)-rotate(p.rotation(),p.profile().centroid);
@@ -18,6 +20,9 @@ inline ProfileBox envelope(V anchor,Paint p){
 }
 inline Profile occupiedBoxes(V anchor,Paint p){
  Profile parts=orientedBoxes(anchor,p);
+ if(p.mitre.any()){
+  parts.boxes[0]=MitreHull::box(p,parts.boxes[0]).bounds();return parts;
+ }
  if(p.turned()&&p.form!=SPHERE)for(int i=0;i<parts.count;i++){
   V& h=parts.boxes[i].half;h=fitExtents(p.rotation(),h);
  }
@@ -26,6 +31,7 @@ inline Profile occupiedBoxes(V anchor,Paint p){
 // Use the exact support of the material at the map boundary. A rotated
 // prism or an L-section may have an empty corner beyond the wall.
 inline ProfileBox fitBounds(V anchor,Paint p){
+ if(p.mitre.any())return MitreHull::box(p,{p.stock(anchor),p.span*.5f}).bounds();
  if(!p.turned())return envelope(anchor,p);
  if(prismForm(p.form)){
   FitBasis basis(p.rotation(),p.form);
@@ -80,7 +86,8 @@ inline bool sphereOverlap(ProfileBox sphere,ProfileBox b,int form){
 inline bool solidsOverlap(V a,Paint pa,V b,Paint pb){
  auto ea=envelope(a,pa),eb=envelope(b,pb);
  if(!boxesOverlap(ea,eb))return false;
- bool angled=pa.turned()||pb.turned()||prismForm(pa.form)||prismForm(pb.form);
+ bool cut=pa.mitre.any()||pb.mitre.any();
+ bool angled=cut||pa.turned()||pb.turned()||prismForm(pa.form)||prismForm(pb.form);
  if(!angled&&!pa.member.profile()&&!pb.member.profile()){
   if(pa.form==SPHERE)return sphereOverlap(ea,eb,pb.form);
   if(pb.form==SPHERE)return sphereOverlap(eb,ea,pa.form);
@@ -90,6 +97,12 @@ inline bool solidsOverlap(V a,Paint pa,V b,Paint pb){
  FitBasis u(pa.rotation(),pa.form),v(pb.rotation(),pb.form);
  for(int i=0;i<x.count;i++)for(int j=0;j<y.count;j++){
   auto p=x.boxes[i],q=y.boxes[j];
+  if(cut){
+   if(pa.form==SPHERE)return MitreHull::box(pb,q).sphere(p.center,p.half.x);
+   if(pb.form==SPHERE)return MitreHull::box(pa,p).sphere(q.center,q.half.x);
+   if(MitreHull::box(pa,p).overlap(MitreHull::box(pb,q)))return true;
+   continue;
+  }
   if(pa.form==SPHERE){
    p.center=rotate(unturn(pb.rotation()),p.center-q.center);
    q.center={};if(sphereOverlap(p,q,pb.form))return true;
@@ -106,6 +119,10 @@ inline bool solidsOverlap(const Scene& s,int a,int b){
 inline bool faceCentroid(V a,Paint pa,V b,Paint pb,V& point){
  if((pa.form!=CUBOID&&pb.form!=CUBOID)||pa.part||pb.part||
     (pa.form!=CUBOID&&pa.form!=BLOCK)||(pb.form!=CUBOID&&pb.form!=BLOCK))return false;
+ if(pa.mitre.any()||pb.mitre.any()){
+  JointSite site;if(!mitreSite(a,pa,b,pb,{},site,nullptr))return false;
+  point=site.point;return true;
+ }
  Profile x=orientedBoxes(a,pa),y=orientedBoxes(b,pb);
  FitBasis frameA(pa.rotation(),pa.form),frameB(pb.rotation(),pb.form);
  V sum={};float area=0;
@@ -136,6 +153,7 @@ inline bool jointContact(const Scene& s,int a,int b,V& point){
 // During subdivision target selects the closest point of a child patch.
 inline bool fastenerSite(V a,Paint pa,V b,Paint pb,Connection c,JointSite& site,const V* target=nullptr){
  if(pa.part||pb.part||(pa.form!=CUBOID&&pa.form!=BLOCK)||(pb.form!=CUBOID&&pb.form!=BLOCK))return false;
+ if(pa.mitre.any()||pb.mitre.any())return mitreSite(a,pa,b,pb,c,site,target);
  Profile x=orientedBoxes(a,pa),y=orientedBoxes(b,pb);
  FitBasis fa(pa.rotation(),pa.form),fb(pb.rotation(),pb.form);
  float maxGap=.001f;
@@ -176,6 +194,15 @@ inline void yawFastener(const Scene& s,Connection& c,int turns){
  if(!jointSite(s,c,site))return;
  V n=rotate(unturn(s.rotation(c.a)),site.normal);
  int face=ab(n.x)>.5f?1:ab(n.y)>.5f?2:3;
+ Paint p=s.paint(c.a);
+ if(p.mitre.any()){
+  auto h=MitreHull::box(p,{{},p.span*.5f});
+  float best=-1;
+  for(int i=0;i<6;i++){
+   float d=dot(h.normal[i],site.normal);
+   if(d>best){best=d;face=i/2+1;}
+  }
+ }
  for(int k=0;k<turns;k++)face=axisIndex(yawAxis(face));
  for(int k=0;k<turns;k++){
   if(face==1)c.u=100-c.u;

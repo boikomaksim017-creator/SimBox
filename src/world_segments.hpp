@@ -34,7 +34,14 @@ struct MemberMesh {
     return {u,v,pieces(component(p.span,u),true),pieces(component(p.span,v),true)};
    }
    int u=p.member.axis();
-   return {u,0,pieces(component(p.span,u),false),1};
+   float length=component(p.span,u);int n=pieces(length,false);
+   if(p.mitre.any()){
+    // Only the two terminal sections carry a bevel. Keep internal cuts
+    // normal to the axis, reducing resolution if a plane would cross one.
+    float overhang=maxv(Mitre::extent(p.mitre.lo,p.span),Mitre::extent(p.mitre.hi,p.span));
+    while(n>1&&length/n-overhang<.0099f)--n;
+   }
+   return {u,0,n,1};
   }
  };
 
@@ -55,7 +62,15 @@ struct MemberMesh {
    if(cut.v)dv=divide(cut.v,cut.ny);
    paint.kg/=cut.count();
    paint.shift={};
-   start=s.center(i)-solidCenter({},paint)-(du*(cut.nx-1)+dv*(cut.ny-1))*.5f;
+   V base=s.center(i)-solidCenter({},paint);
+   if(paint.mitre.any())base=s.paint(i).stock(s.home[i])-paint.stock({});
+   start=base-(du*(cut.nx-1)+dv*(cut.ny-1))*.5f;
+  }
+  Paint tile(int k)const{
+   Paint p=paint;
+   if(k)p.mitre.lo={};
+   if(k+1<cut.count())p.mitre.hi={};
+   return p;
   }
   V home(int k)const{return start+du*(k%cut.nx)+dv*(k/cut.nx);}
  };
@@ -90,12 +105,13 @@ struct MemberMesh {
   double area=0;float best=-1;
   for(int i=0;i<x.cut.count();i++)for(int j=0;j<y.cut.count();j++){
    V m=x.home(i),n=y.home(j);
-   auto left=envelope(m,x.paint),right=envelope(n,y.paint);
+   Paint pa=x.tile(i),pb=y.tile(j);
+   auto left=envelope(m,pa),right=envelope(n,pb);
    V d=left.center-right.center,h=left.half+right.half;
    if(ab(d.x)>h.x+.0011f||ab(d.y)>h.y+.0011f||ab(d.z)>h.z+.0011f)continue;
    JointSite part;
-   if(!fastenerSite(m,x.paint,n,y.paint,link,part,spread?nullptr:&original.point))continue;
-   if(link.kind==WELD&&!faceCentroid(m,x.paint,n,y.paint,part.point))continue;
+   if(!fastenerSite(m,pa,n,pb,link,part,spread?nullptr:&original.point))continue;
+   if(link.kind==WELD&&!faceCentroid(m,pa,n,pb,part.point))continue;
    Connection child=link;child.a=id(a,i);child.b=id(b,j);
    if(spread){
     if(firstJoint>=budget)return false;
@@ -141,7 +157,7 @@ struct MemberMesh {
    if(c.count()==1)continue;
    for(int k=0;k<c.count();k++){
     int body=id(i,k);
-    s.set(body,tiles.paint);s.home[body]=tiles.home(k);s.name[body]=s.name[i];
+    s.set(body,tiles.tile(k));s.home[body]=tiles.home(k);s.name[body]=s.name[i];
     auto join=[&](int previous,int along){
      axis[s.jointCount]=along;
      // Section properties set the real limit in the solver.

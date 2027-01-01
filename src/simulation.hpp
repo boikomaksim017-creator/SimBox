@@ -2,7 +2,6 @@
 #include "compute.hpp"
 #include "world_nodes.hpp"
 #include "world_local.hpp"
-#include "world_probe.hpp"
 #include "world_loads.hpp"
 // Playback tracks only the heaviest coherent assembly. Cache the measured
 // centres with the poses so scrubbing never consults the final physics state.
@@ -117,6 +116,17 @@ inline void loadProfile(Particle& a,const Profile& g){
  a.diagonal=axis3(diag);a.offDiagonal=axis3(off);
  a.radii=plus3(a.radii,ax(ab(g.centroid.x),ab(g.centroid.y),ab(g.centroid.z)));
 }
+inline void loadMitre(Particle& a,Paint p){
+ int axis=p.member.axis();V centroid=p.centroid(),diag,off;
+ a.form=MITRE_FORM;a.centers[0]=axis3(p.mitre.lo);a.centers[1]=axis3(p.mitre.hi);
+ a.centers[2]=axis3(centroid);a.centers[3]=axis3(directionOf(axis));
+ a.sizes[0]=axis3(directionOf(axis%3+1));a.sizes[1]=axis3(directionOf((axis+1)%3+1));
+ float r=0;
+ for(int k=0;k<8;k++)r=maxv(r,len(p.corner(k)-centroid));
+ a.sizes[2].x=r;
+ p.mitre.tensor(axis,p.span,diag,off);
+ a.diagonal=axis3(diag);a.offDiagonal=axis3(off);
+}
 inline void orient(Particle& a,Q q){
  a.axis[0]=axis3(rotate(q,{1,0,0}));
  a.axis[1]=axis3(rotate(q,{0,1,0}));
@@ -127,6 +137,7 @@ inline Q compose(Q a,Q b){
  return {axis.x,axis.y,axis.z,a.w*b.w-a.x*b.x-a.y*b.y-a.z*b.z};
 }
 #include "world_connections.hpp"
+#include "world_probe.hpp"
 struct Piece {
  V home,center,pivot,axis,velocity;
  double massKg,inertiaKgM2;
@@ -341,8 +352,9 @@ struct Simulation {
    // Scaled fixtures retain their map type, but need the variable-size
    // box collider, inertia and broad phase of a rectangular solid.
    body[i].form=scene.form[i]==BLOCK&&scene.diameter[i]?CUBOID:scene.form[i];
+   if(scene.mitre[i].any())loadMitre(body[i],scene.paint(i));
    body[i].kg=scene.kg[i];
-   if(body[i].form==CUBOID||scene.diameter[i])width=maxv(width,2*boundingRadius(&body[i]));
+   if(body[i].form>=CUBOID||scene.diameter[i])width=maxv(width,2*boundingRadius(&body[i]));
    body[i].mu=scene.surface[i].friction;body[i].bounce=scene.surface[i].restitution;
    body[i].pinned=!scene.form[i]&&!scene.shifted(i)&&p.y<pitch&&scene.surface[i].bond>0;
    body[i].x=p.x;body[i].y=p.y;body[i].z=p.z;now[i]={p,scene.rotation(i)};orient(body[i],now[i].q);}
@@ -372,7 +384,7 @@ struct Simulation {
    if(f.demand>1||opt.realisticCubes)awake=true;
   }
   previous=heaviest();
-  probe.reset(n);memset(lattice.debris.normalImpulse,0,n*sizeof(float));
+  probe.reset(scene,connections);memset(lattice.debris.normalImpulse,0,n*sizeof(float));
   if(rest.enabled)for(int i=0;i<n;i++)if(rest.active(i))
    lattice.debris.normalImpulse[i]=rest.force[i]/opt.rate;
   if(!scanning&&!trial)probe.forces(scene,opt,structure,body,lattice,1.f/opt.rate,1,true);
@@ -463,7 +475,7 @@ struct Simulation {
   };
   for(int i=0;i<n;++i){
    V d=pos(body[i])-center;
-   if(body[i].form==CUBOID||scene.diameter[i])d+=surfacePoint(body[i],d);
+   if(body[i].form>=CUBOID||scene.diameter[i])d+=surfacePoint(body[i],d);
    float dist=len(d);
    if(dist>=e.radius)continue;
    float strength=e.power*(1-dist/e.radius)*(.84f+.32f*rnd(i+79));
@@ -496,7 +508,7 @@ struct Simulation {
    V d=pos(a)-center;
    float span=maxv(.001f,maxv(ab(d.x),maxv(ab(d.y),ab(d.z))));
    V point=d*(-a.radii.x/span);
-   if(a.form==CUBOID||scene.diameter[i]){
+   if(a.form>=CUBOID||scene.diameter[i]){
     point=surfacePoint(a,d);
     a.omega=plus3(a.omega,inverseTurn(&a,axis3(cross(point,impulse))));
    }else a.omega=axis3(vector3(a.omega)+cross(point,impulse)*Joint::invInertia);
@@ -520,7 +532,11 @@ struct Simulation {
    V drift=vel(body[i])*h,center=now[i].p;
    BallSweep sweep{p,displacement-drift,drift,r,i,-1,-1,&hit};
    if(!opt.nodes){
-    if(body[i].sections){
+    if(body[i].form==MITRE_FORM){
+     if(sweep.near(center,boundingRadius(body+i))){
+      V corners[8];mitreCorners(scene.paint(i),{center,now[i].q},corners);sweep.surface(corners,center);
+     }
+    }else if(body[i].sections){
      const auto& a=body[i];
      for(int k=0;k<a.sections;k++)
       sweep.box(center+rotate(now[i].q,vector3(a.centers[k])),now[i].q,vector3(a.sizes[k]));
@@ -851,6 +867,7 @@ struct Simulation {
   if(scene.jointCount){
    double time=(tick+(slice+1.)/opt.slices())/(opt.hz*opt.sub);
    int failed=connections.solve(scene,opt,now,body,rest,structure.velocity,h,time);
+   if(!scanning&&!trial)probe.transmitted(scene,connections,body);
    if(failed){linksLost+=failed;refreshSeams();labelComponents();}
   }
   for(int i=0;i<n;i++)body[i].normalImpulse=0;
