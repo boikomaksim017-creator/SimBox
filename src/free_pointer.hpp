@@ -23,7 +23,7 @@ inline void Application::continuousPointer(V ray,int hit,int axis,int side,float
  }
  Paint proxy=ink;
  if(proxy.form!=CUBOID){
-  proxy=palette[0].paint;proxy.form=CUBOID;proxy.span=V{1,1,1}*blockSide;
+  proxy=palette[0].paint;proxy.form=CUBOID;proxy.span=V{1,1,1}*ink.side();
  }
  bool fit=true;
  if(replacing){

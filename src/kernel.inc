@@ -96,9 +96,16 @@ FUNC Axis feature3(const Axis* axes,Axis direction,Axis target){
 }
 // Free solids use the same local coordinates as the renderer and projectile
 // sweep. The origin of a triangular prism is its centroid, 1/3 above base.
+// Shared by host and accelerator. Legacy unit particles may have zero radii.
+FUNC float primitiveHalf(const Particle* a){return a->radii.x>0.f?a->radii.x:.296f;}
+FUNC float boundingRadius(const Particle* a){
+ if(a->form==RECT_FORM)return (float)sqrt(product(a->radii,a->radii));
+ if(!a->form)return .52f;
+ return primitiveHalf(a)*(a->form==1?1.f:1.76f);
+}
 FUNC Axis prismAxis(const Particle* a,int k){return a->axis[a->form==3?2-k:k];}
 FUNC Axis prismVertex(const Particle* a,int k){
- float x=k==0?-.296f:k==1?.296f:0.f,y=k==2?.394666667f:-.197333333f;
+ float h=primitiveHalf(a),x=k==0?-h:k==1?h:0.f,y=k==2?4.f*h/3.f:-2.f*h/3.f;
  return plus3(mul3(prismAxis(a,0),x),mul3(prismAxis(a,1),y));
 }
 FUNC float boxSize(const Particle* a,int k){
@@ -114,9 +121,8 @@ FUNC Axis boxFeature(const Particle* a,Axis direction,Axis target){
  return r;
 }
 FUNC int candidate(const Particle* a,const Particle* b,Axis d){
- if(a->form!=RECT_FORM&&b->form!=RECT_FORM)return product(d,d)<=1.052f;
- float r=(a->form==RECT_FORM?(float)sqrt(product(a->radii,a->radii)):.52f)
-        +(b->form==RECT_FORM?(float)sqrt(product(b->radii,b->radii)):.52f)+.026f;
+ if(!a->form&&!b->form)return product(d,d)<=1.052f;
+ float r=boundingRadius(a)+boundingRadius(b)+.026f;
  return product(d,d)<=r*r;
 }
 FUNC float reach(const Particle* a,Axis dir){
@@ -126,23 +132,24 @@ FUNC float reach(const Particle* a,Axis dir){
   return r;
  }
  if(!a->form)return extent3(a->axis,dir);
- if(a->form==1)return .296f;
+ if(a->form==1)return primitiveHalf(a);
  float m=-1.f;
  for(int k=0;k<3;k++){float q=product(prismVertex(a,k),dir);if(q>m)m=q;}
- return m+.296f*mag1(product(dir,prismAxis(a,2)));
+ return m+primitiveHalf(a)*mag1(product(dir,prismAxis(a,2)));
 }
 FUNC Axis supportPoint(const Particle* a,Axis dir,Axis target){
  if(a->form==RECT_FORM)return boxFeature(a,dir,target);
  if(!a->form)return feature3(a->axis,dir,target);
- if(a->form==1)return mul3(dir,.296f);
+ float h=primitiveHalf(a);
+ if(a->form==1)return mul3(dir,h);
  Axis z=prismAxis(a,2),sum=ax(0,0,0);
- float dz=product(dir,z),count=0.f,best=reach(a,dir)-.296f*mag1(dz);
+ float dz=product(dir,z),count=0.f,best=reach(a,dir)-h*mag1(dz);
  for(int k=0;k<3;k++){
   Axis v=prismVertex(a,k);
   if(product(v,dir)>=best-.0001f){sum=plus3(sum,v);count+=1.f;}
  }
  float tz=product(target,z);
- return plus3(mul3(sum,1.f/count),mul3(z,mag1(dz)<.0001f?(tz<-.296f?-.296f:lesser(tz,.296f)):(dz>0?.296f:-.296f)));
+ return plus3(mul3(sum,1.f/count),mul3(z,mag1(dz)<.0001f?(tz< -h?-h:lesser(tz,h)):(dz>0?h:-h)));
 }
 FUNC Axis shapeAxis(const Particle* a,int k,int edge){
  if(!a->form||a->form==RECT_FORM)return a->axis[k];
@@ -153,11 +160,11 @@ FUNC Axis shapeAxis(const Particle* a,int k,int edge){
 FUNC Axis closestPrimitive(const Particle* a,Axis p){
  if(a->form==RECT_FORM)return boxFeature(a,ax(0,0,0),p);
  if(!a->form)return feature3(a->axis,ax(0,0,0),p);
- Axis z=prismAxis(a,2);float t=product(z,p);
+ Axis z=prismAxis(a,2);float t=product(z,p),h=primitiveHalf(a);
  Axis d=minus3(p,mul3(z,t)),best=d;
- if(product(d,prismAxis(a,1))<-.197333333f ||
-    2.f*mag1(product(d,prismAxis(a,0)))+product(d,prismAxis(a,1))>.394666667f){
-  float value=100.f;
+ if(product(d,prismAxis(a,1))< -2.f*h/3.f ||
+    2.f*mag1(product(d,prismAxis(a,0)))+product(d,prismAxis(a,1))>4.f*h/3.f){
+  float value=1.e20f;
   for(int j=0;j<3;j++){
    Axis v=prismVertex(a,j),u=minus3(prismVertex(a,(j+1)%3),v);
    float f=product(minus3(d,v),u)/product(u,u);
@@ -165,7 +172,7 @@ FUNC Axis closestPrimitive(const Particle* a,Axis p){
    if(product(delta,delta)<value){value=product(delta,delta);best=q;}
   }
  }
- return plus3(best,mul3(z,t<-.296f?-.296f:lesser(t,.296f)));
+ return plus3(best,mul3(z,t< -h?-h:lesser(t,h)));
 }
 FUNC Axis worldAxis3(const Particle* a,Axis localVector){
  return plus3(plus3(mul3(a->axis[0],localVector.x),mul3(a->axis[1],localVector.y)),mul3(a->axis[2],localVector.z));
@@ -204,7 +211,7 @@ FUNC int primitiveContact(const Particle* a,const Particle* b,Axis d,Axis* norma
   Axis delta=d;
   if(b->form!=1)delta=minus3(d,closestPrimitive(b,d));
   if(a->form!=1)delta=plus3(d,closestPrimitive(a,mul3(d,-1.f)));
-  float r=a->form==b->form?.592f:.296f,sq=product(delta,delta);
+  float r=(a->form==1?primitiveHalf(a):0.f)+(b->form==1?primitiveHalf(b):0.f),sq=product(delta,delta);
   if(sq>=(r+skin)*(r+skin))return 0;
   if(sq>1.e-12f){*normal=mul3(delta,invlen(sq));*depth=r-(float)sqrt(sq);return 1;}
   if(a->form==b->form){*normal=ax(0,1,0);*depth=r;return 1;}
@@ -276,13 +283,13 @@ FUNC int memberContact(const Particle* a,const Particle* b,Axis d,Axis* normal,f
   if(a->sections){ca=worldAxis3(a,a->centers[i]);pa.radii=a->sizes[i];}
   for(int j=0;j<nb;j++){
    Axis cb=ax(0,0,0);
-   if(b->sections){cb=worldAxis3(b,b->centers[j]);pb.radii=b->sizes[j];}
+   if(b->sections){cb=worldAxis3(b,b->)SIMBOX"
+R"SIMBOX(centers[j]);pb.radii=b->sizes[j];}
    Axis delta=plus3(d,minus3(ca,cb)),q;float h;
    if(!primitiveContact(&pa,&pb,delta,&q,&h,skin)||h<best-.000001f)continue;
    if(h>best+.000001f){best=h;n=q;count=0.f;sum=ax(0,0,0);}
    if(product(q,n)<.9999f)continue;
-   if(arm)sum=plus3(sum,plus3(ca,contactArm(&pa,&p)SIMBOX"
-R"SIMBOX(b,delta,n,ca,cb)));
+   if(arm)sum=plus3(sum,plus3(ca,contactArm(&pa,&pb,delta,n,ca,cb)));
    count+=1.f;
   }
  }
@@ -312,10 +319,12 @@ FUNC Axis inverseTurn(const Particle* a,Axis v){
   }
   return sum;
  }
- if(a->form<2)return mul3(v,a->form?28.5336f:17.12f);
+ if(!a->form)return mul3(v,17.12f);
+ float h=primitiveHalf(a);
+ if(a->form==1)return mul3(v,h==.296f?28.5336f:2.5f/(h*h));
  Axis x=prismAxis(a,0),y=prismAxis(a,1),z=prismAxis(a,2);
  return mul3(plus3(plus3(mul3(x,7.2f*product(v,x)),mul3(y,8.f*product(v,y))),
-  mul3(z,(72.f/7.f)*product(v,z))),1.f/(.592f*.592f));
+  mul3(z,(72.f/7.f)*product(v,z))),1.f/(4.f*h*h));
 }
 FUNC float spinMass(const Particle* a,Axis v){
  return a->form?product(v,inverseTurn(a,v)):17.12f*product(v,v);

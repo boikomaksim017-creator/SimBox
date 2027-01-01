@@ -115,6 +115,21 @@ inline Q normalized(Q q){
  float s=1/root(maxv(1.e-16f,q.x*q.x+q.y*q.y+q.z*q.z+q.w*q.w));
  return {q.x*s,q.y*s,q.z*s,q.w*s};
 }
+inline Q unturn(Q q){return {-q.x,-q.y,-q.z,q.w};}
+inline Q spin(Q a,Q b){
+ V u={a.x,a.y,a.z},v={b.x,b.y,b.z},r=u*b.w+v*a.w+cross(u,v);
+ return {r.x,r.y,r.z,a.w*b.w-dot(u,v)};
+}
+inline Q axisTurn(V axis,float radians){
+ float s=float(sin(.5*radians));
+ return {axis.x*s,axis.y*s,axis.z*s,float(cos(.5*radians))};
+}
+// Zero is the compact map representation of the identity rotation.
+inline Q storedRotation(Q q){
+ q=normalized(q);
+ if(q.x*q.x+q.y*q.y+q.z*q.z<1.e-14f)return {};
+ return q.w<0?Q{-q.x,-q.y,-q.z,-q.w}:q;
+}
 inline Q slerp(Q a,Q b,float f){
  float d=a.x*b.x+a.y*b.y+a.z*b.z+a.w*b.w; float sign=d<0?-1.f:1.f;
  d=ab(d); float l=1-f,r=f;
@@ -287,15 +302,25 @@ struct Paint {
  V span; // Full cuboid dimensions in solver units. Other forms ignore these.
  Member member;
  V shift; // Subcell offset from the grid reservation, in solver units.
- bool shifted()const{return shift.x!=0||shift.y!=0||shift.z!=0;}
+ Q orientation;
+ float diameter; // Optional side/diameter for a uniformly resized primitive.
+ bool turned()const{return orientation.x!=0||orientation.y!=0||orientation.z!=0;}
+ Q rotation()const{return turned()?orientation:Q{0,0,0,1};}
+ float side()const{return diameter>0?diameter:blockSide;}
+ bool shifted()const{return shift.x!=0||shift.y!=0||shift.z!=0||turned()||diameter!=0;}
  const char* shapeTitle()const{return member.kind?memberName(member.kind):formTitle(form);}
  Profile profile()const{return Profile::build(member,span);}
  void yaw(){
   shift={-shift.z,shift.y,shift.x};
+  if(turned()){
+   Q yaw={0,-.70710678f,0,.70710678f};
+   orientation=storedRotation(spin(spin(yaw,rotation()),unturn(yaw)));
+  }
   if(form==CUBOID){span={span.z,span.y,span.x};member.yaw();}
   else if(prismForm(form))form=form==PRISM?PRISM_X:PRISM;
  }
  bool validSpan()const{
+  if(diameter!=0&&(form==CUBOID||!(diameter>=.0099f&&diameter<=64*pitch)))return false;
   if((member.kind&&form!=CUBOID)||!member.valid(span))return false;
   return form!=CUBOID||(!part&&span.x>=.0099f&&span.x<=80*pitch&&
    span.y>=.0099f&&span.y<=64*pitch&&span.z>=.0099f&&span.z<=80*pitch);
@@ -314,6 +339,8 @@ constexpr Material palette[materialCount]={
  {"Лёд",     0xb9e8ff,{{7,.23f,.38f,.04f,.16f},18}}
 };
 inline bool samePaint(Paint a,Paint b){
+ if(a.diameter!=b.diameter||a.orientation.x!=b.orientation.x||a.orientation.y!=b.orientation.y||
+    a.orientation.z!=b.orientation.z||a.orientation.w!=b.orientation.w)return false;
  Surface x=a.surface,y=b.surface;
  if(!(a.member==b.member)||a.shift.x!=b.shift.x||a.shift.y!=b.shift.y||a.shift.z!=b.shift.z)return false;
  if(a.form==CUBOID&&(a.span.x!=b.span.x||a.span.y!=b.span.y||a.span.z!=b.span.z))return false;
@@ -399,7 +426,7 @@ inline float fillRatio(int part){
 }
 inline float partVolume(int form,float edge,int part){return volume(form,edge)*fillRatio(part);}
 inline float paintVolume(Paint p,float edge){
- if(p.form!=CUBOID)return partVolume(p.form,edge,p.part);
+ if(p.form!=CUBOID)return partVolume(p.form,p.diameter?edge*(p.side()/blockSide):edge,p.part);
  if(p.member.profile()){
   float scale=edge/blockSide;return p.profile().volume*scale*scale*scale;
  }
@@ -420,10 +447,10 @@ template<class F> bool visitCells(Cell origin,Cell size,F visit){
  return true;
 }
 inline V solidCenter(V anchor,Paint p){
- if(p.form!=CUBOID)return anchor+p.shift-V{0,prismForm(p.form)?blockSide/6:0,0};
+ if(p.form!=CUBOID)return anchor+p.shift-rotate(p.rotation(),V{0,prismForm(p.form)?p.side()/6:0,0});
  Cell size=footprint(p);
  V center=anchor+V{(size.x-1)*pitch,p.span.y-blockSide,(size.z-1)*pitch}*.5f+p.shift;
- return p.member.profile()?center+p.profile().centroid:center;
+ return p.member.profile()?center+rotate(p.rotation(),p.profile().centroid):center;
 }
 constexpr int MAX_CONNECTIONS=MAX_N*3;
 struct Connection {int a,b;float limit;}; // Unordered pair of scene indices, strength in kN.
@@ -447,7 +474,7 @@ struct Scene {
  int jointCount;
  Connection joints[MAX_CONNECTIONS];
  ObjectName name[MAX_N];
- V shift[MAX_N];
+ V shift[MAX_N];Q orientation[MAX_N];float diameter[MAX_N];
  V span[MAX_N];Member member[MAX_N];
  Dimensions dims;
  Limits limits;
@@ -462,11 +489,15 @@ struct Scene {
  const char* ballTitle(Event e)const{
   return recipes.has(e.ball.recipe)?recipes.get(e.ball.recipe).name:e.material?palette[e.material-1].title:"Свой шар";
  }
- bool shifted(int i)const{return shift[i].x!=0||shift[i].y!=0||shift[i].z!=0;}
+ bool turned(int i)const{return orientation[i].x!=0||orientation[i].y!=0||orientation[i].z!=0;}
+ Q rotation(int i)const{return turned(i)?orientation[i]:Q{0,0,0,1};}
+ float side(int i)const{return diameter[i]?diameter[i]:blockSide;}
+ Pose pose(int i)const{return {center(i),rotation(i)};}
+ bool shifted(int i)const{return shift[i].x!=0||shift[i].y!=0||shift[i].z!=0||turned(i)||diameter[i]!=0;}
  bool hasMembers()const{for(int i=0;i<n;i++)if(member[i].kind)return true;return false;}
  bool freeForms()const{for(int i=0;i<n;i++)if(form[i]||shifted(i))return true;return false;}
  V center(int i)const{return solidCenter(home[i],paint(i));}
- V halfSize(int i)const{return form[i]==CUBOID?span[i]*.5f:V{1,1,1}*(blockSide*.5f);}
+ V halfSize(int i)const{return form[i]==CUBOID?span[i]*.5f:V{1,1,1}*(side(i)*.5f);}
  float bakeMass(int i,const Options& settings)const{
   return settings.adaptive()&&settings.impact.byDensity?
    referenceDensity(i)*paintVolume(paint(i),dims.edge):kg[i];
@@ -480,8 +511,9 @@ struct Scene {
  }
  Options inWorld(Options o)const{o.unitScale=dims.unit();o.gravity/=o.unitScale;return o;}
  int preset,n,count,phase; V home[MAX_N];float kg[MAX_N];Surface surface[MAX_N];Event events[MAX_SHOTS];
- Paint paint(int i)const{return {surface[i],kg[i],form[i],recipe[i],part[i],span[i],member[i],shift[i]};}
+ Paint paint(int i)const{return {surface[i],kg[i],form[i],recipe[i],part[i],span[i],member[i],shift[i],orientation[i],diameter[i]};}
  void set(int i,Paint m){
+  orientation[i]=m.orientation;diameter[i]=m.diameter;
   shift[i]=m.shift;span[i]=m.form==CUBOID?m.span:V{};
   member[i]=m.member;part[i]=m.part;recipe[i]=m.recipe;
   form[i]=m.form;surface[i]=m.surface;kg[i]=m.kg;

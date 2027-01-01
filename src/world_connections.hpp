@@ -14,6 +14,10 @@ struct Connections {
   V offset,arm; // original A to B and A to contact centroid
   float bearing;
  };
+ // Arms are stored in world space at bake time. Rotate them only by
+ // the change in attitude, so differently oriented parts start unstressed.
+ Q inverseRest[MAX_N];
+ Q delta(const Pose* p,int i)const{return spin(p[i].q,inverseRest[i]);}
  Seam seam[MAX_CONNECTIONS];
  Degrees impulse[MAX_CONNECTIONS];
 
@@ -22,6 +26,7 @@ struct Connections {
   broken=0;firstCut=mesh?mesh->firstJoint:s.jointCount;
   if(s.jointCount<0||s.jointCount>MAX_CONNECTIONS)return false;
   if(firstCut<0||firstCut>s.jointCount||!(unit>0))return false;
+  for(int i=0;i<s.n;i++)inverseRest[i]=unturn(pose[i].q);
   for(int k=0;k<s.jointCount;k++){
    auto c=s.joints[k];V point;
    if(c.a<0||c.a>=s.n||c.b<0||c.b>=s.n||c.a==c.b)return false;
@@ -119,7 +124,7 @@ struct Connections {
   bool fixedA=a.pinned||a.part,fixedB=b.pinned||b.part;
   if(fixedA&&fixedB)return;
   auto& u=v[c.a];auto& w=v[c.b];
-  Q qa=p[c.a].q,qb=p[c.b].q;
+  Q qa=delta(p,c.a),qb=delta(p,c.b);
   V va={qa.x,qa.y,qa.z},vb={qb.x,qb.y,qb.z};
   V rot=(vb*qa.w-va*qb.w+cross(va,vb))*(qa.w*qb.w+dot(va,vb)<0?-2.f:2.f);
   V d=p[c.b].p-p[c.a].p;

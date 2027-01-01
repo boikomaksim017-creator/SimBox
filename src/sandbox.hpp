@@ -6,8 +6,8 @@ inline void Application::mapFocus(bool top){
  if(scene.n){
   a=b=scene.center(0);
   for(int i=0;i<scene.n;i++){
-   V p=scene.center(i),q=p;
-   if(scene.form[i]==CUBOID){p=scene.center(i)-scene.halfSize(i)-scene.paint(i).profile().centroid;q=p+scene.span[i];}
+   auto bounds=fitBounds(scene.home[i],scene.paint(i));
+   V p=bounds.center-bounds.half,q=bounds.center+bounds.half;
    a={minv(a.x,p.x),minv(a.y,p.y),minv(a.z,p.z)};
    b={maxv(b.x,q.x),maxv(b.y,q.y),maxv(b.z,q.z)};
   }
@@ -47,6 +47,7 @@ inline void Application::changeTool(int next){
   return;
  }
  map.groupTool=0;map.tool=next;
+ if(next!=SELECT)map.handleMode=0;
  if(next==SELECT){map.screenMode=true;materialTab=false;shownJoint=-1;}
  if(map.brush.form==CUBOID&&(next==LINE||next==BOX||next==FRAME||next==FILL||next==COAT))
   setForm(BLOCK);
@@ -85,9 +86,16 @@ static RayCell hitCell(const Scene& scene,const MapEditor& m,V eye,V ray){
  for(int i=0;i<scene.n;i++){
   if(!m.inSlice(scene,i))continue;
   int axis,sign;
-  float t=scene.member[i].profile()?profileEntry(eye-scene.center(i),ray,scene.paint(i).profile(),axis,sign):
-   solidEntry(eye-scene.center(i),ray,scene.form[i],axis,sign,
-                      scene.form[i]?blockSide*.5f:pitch*.5f,scene.halfSize(i));
+  Q inv=unturn(scene.rotation(i));
+  V p=rotate(inv,eye-scene.center(i)),dir=rotate(inv,ray);
+  float t=scene.member[i].profile()?profileEntry(p,dir,scene.paint(i).profile(),axis,sign):
+   solidEntry(p,dir,scene.form[i],axis,sign,
+                      scene.form[i]||scene.shifted(i)?scene.side(i)*.5f:pitch*.5f,scene.halfSize(i));
+  if(t<best&&scene.turned(i)){
+   V n=rotate(scene.rotation(i),directionOf(axis+1)*float(sign));
+   axis=ab(n.y)>=maxv(ab(n.x),ab(n.z))?1:ab(n.x)>ab(n.z)?0:2;
+   sign=component(n,axis+1)<0?-1:1;
+  }
   if(t<best){best=t;hit={i,axis,sign,t};}
  }
  return hit;
@@ -108,6 +116,11 @@ static bool planeCell(const Scene& scene,V p,V ray,Cell origin,int axis,Cell& ou
 }
 inline void Application::studioPointer(){
  MapEditor& m=map;mapHover=-1;m.clearPlan();m.aligned=false;m.propShift={};
+ if(m.transform.active){
+  if(input.blurred||input.right||hidden||meter.loads||meter.ruler)m.cancel();
+  else screenSelect();
+  return;
+ }
  bool over=hidden||(input.y>63&&input.y<Ht-71&&input.x>247&&input.x<W-315&&
    !hover(W*.5f-222,73,400,44)&&!hover(W*.5f-306,Ht-122,560,39));
  bool marquee=m.dragging&&m.tool==SELECT&&m.screenMode;
@@ -211,7 +224,7 @@ inline void Application::studioPointer(){
  if(!valid){if(!input.hold)m.cancel();return;}
  m.tip=target;mapHover=m.at(target);
  if(m.tool==PICK){
-  if(input.click&&mapHover>=0){m.brush=scene.paint(mapHover);m.brush.shift={};changeTool(BRUSH);
+  if(input.click&&mapHover>=0){m.brush=scene.paint(mapHover);m.brush.shift={};m.brush.orientation={};changeTool(BRUSH);
    if(m.placingBar())m.syncSize(scene);notify("Материал и свойства скопированы");}
   return;
  }
@@ -432,7 +445,19 @@ inline void Application::studioUI(){
   if(btn(x+111,y+39,97,31,"По слоям",!m.screenMode,13)&&m.screenMode){
    m.cancel();m.clearSelection();m.screenMode=false;
   }
-  if(m.screenMode){
+  if(m.screenMode&&m.selection.active){
+   const char* actions[]={"Перемещение","Вращение","Размер"};
+   const char* shortcuts[]={"G","J","N"};
+   for(int i=0;i<3;i++){
+    float top=y+77+35*i;
+    bool use=m.handleMode==i;
+    if(btn(x+10,top,198,30,"",use)||(!ctrl&&key[int(shortcuts[i][0])])){
+     m.cancel();m.handleMode=i;materialTab=false;notice=nullptr;
+    }
+    label(x+23,top+15,actions[i],14,use?orange:white);
+    label(x+194,top+15,shortcuts[i],13,use?orange:muted,2);
+   }
+  }else if(m.screenMode){
    label(x+14,y+92,"ЛКМ    Видимая деталь",13,white);
    label(x+14,y+118,"Рамка   Только видимые",13,muted);
    label(x+14,y+145,"Shift    Добавить / убрать",13,muted);
@@ -689,7 +714,21 @@ inline void Application::studioUI(){
   formatText(s,"Пересечение     /     %s   № %d",scene.objectTitle(m.obstruction),m.obstruction+1);tip=s;
  }
  else if(m.movingXZ&&!m.blocked)tip="Отпустите ЛКМ для перемещения      Esc   Отмена";
- else if(m.tool==SELECT&&m.screenMode&&count&&!m.groupBrush()&&!m.blocked)tip="Тяните за X, Y, Z     R   Повернуть     Shift   Выбор     Del   Удалить";
+ else if(m.transform.active){
+  auto& t=m.transform;
+  if(t.error)tip=t.error;
+  else{
+   const char* axis=axisIndex(t.axis)==1?"X":axisIndex(t.axis)==2?"Y":"Z";
+   if(t.mode==m.TURN_TOOL)formatText(s,"%s    %.2f°      Shift   Шаг 15°      Esc   Отмена",axis,double(t.angle*360/TransformHandles::tau));
+   else formatText(s,"%s    %.4g м      %.2f %%      Esc   Отмена",axis,double(component(t.frame.half,t.axis)*2*t.factor*scene.dims.unit()),double(t.factor*100));
+   tip=s;
+  }
+ }
+ else if(m.tool==SELECT&&m.screenMode&&count&&!m.groupBrush()&&!m.blocked){
+  tip=m.handleMode==m.TURN_TOOL?"Тяните кольцо      Shift при вращении   Шаг 15°      G   Двигать":
+   m.handleMode==m.SIZE_TOOL?"Тяните квадрат      Shift при растяжении   Сохранять пропорции":
+   "Тяните за X, Y, Z     J   Вращать     N   Размер     Del   Удалить";
+ }
  else if(m.blocked)tip="Нет места. Проверьте положение и размеры";
  else if(m.aligned&&m.placingBar())tip="Встык    /    ЛКМ   Установить       R   Повернуть       9   Соединения";
  else if(m.overflow)tip="За границей карты или превышен лимит блоков";
@@ -706,13 +745,20 @@ inline void Application::studioFrame(int w,int h,double dt){
   renderer.draw(cam,poses,scene,-1,w,h,&map);
   renderer.overlay();input.reset();return;
  }
+ if(map.transform.active){
+  if(p[27]||input.blurred||input.right){map.cancel();p[27]=false;}
+  else{
+   // Don't let shortcuts replace the shared draft during a gesture.
+   memset(input.press,0,sizeof(input.press));input.wheel=0;
+  }
+ }
  if(p[9]){hidden=!hidden;meter.reset();}
  if(p[27]&&map.groupBrush()){changeTool(SELECT);p[27]=false;}
  if(p[27]&&(map.dragging||map.movingXZ||map.placingFree||hidden)){map.cancel();hidden=false;p[27]=false;}
  if(input.right){
   cam.yaw+=input.dx*.004f;cam.tilt=clamp(cam.tilt-input.dy*.004f,-1.535f,1.535f);cam.basis();
  }
- if(!k[17]&&!field.active()){
+ if(!map.transform.active&&!k[17]&&!field.active()){
   V motion=cam.d*float(k['W']-k['S'])+cam.r*float(k['D']-k['A'])+V{0,float(k['E']-k['Q']),0};
   cam.p+=motion*(float(minv(dt,.09))*cam.speed*(k[16]?3.f:1.f));
  }
@@ -730,10 +776,11 @@ inline void Application::studioFrame(int w,int h,double dt){
  studioPointer();
  if(!hidden)studioUI();
  else if(p[32])start(false);
+ Scene& shown=map.showTransform()?map.history.temp:scene;
  for(int i=0;i<scene.n;i++){
-  V p=scene.center(i);
+  V p=shown.center(i);
   if(map.movingXZ&&map.selected(scene,i))p+=map.moveDelta;
-  poses[i]={p,{0,0,0,1}};
+  poses[i]={p,shown.rotation(i)};
  }
  if(!hidden&&!meter.info&&!meter.loads&&mapHover>=0&&mapHover<scene.n&&map.tool==PICK){
   char msg[128];Paint ink=scene.paint(mapHover);
@@ -742,7 +789,7 @@ inline void Application::studioFrame(int w,int h,double dt){
   float x=clamp(input.x+16,250.f,W-610.f),y=clamp(input.y+16,118.f,Ht-162.f);
   box(x,y,278,34,panel);label(x+13,y+17,msg,14);
  }
- if(!hidden&&!meter.loads&&!meter.ruler&&building)connectionOverlay(false);
+ if(!hidden&&!meter.loads&&!meter.ruler&&building&&!map.transform.active)connectionOverlay(false);
  drawHandles();
  if(map.dragging&&map.tool==SELECT&&map.screenMode)drawSelection();
  else if(!hidden&&map.dragging&&map.tool!=FILL&&map.tool!=STAMP){
@@ -758,7 +805,7 @@ inline void Application::studioFrame(int w,int h,double dt){
  }
  if(!hidden&&building&&mode==EDIT)instruments();
  faultBanner();
- renderer.draw(cam,poses,scene,meter.loads?meter.focus:map.tool==PICK?mapHover:-1,w,h,building?&map:nullptr);
+ renderer.draw(cam,poses,shown,meter.loads?meter.focus:map.tool==PICK?mapHover:-1,w,h,building?&map:nullptr);
  renderer.overlay();input.reset();
 }
 

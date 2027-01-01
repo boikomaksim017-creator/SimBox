@@ -179,7 +179,8 @@ struct Simulation {
   for(int i=0;i<n;++i)if(owner[i]==largest){
    if(scene.jointCount&&rest.active(i))supported=true;
    measured.add(pos(body[i]),scene.kg[i]);if(body[i].part)guided=body[i].part;
-   Q q=now[i].q;angle=maxv(angle,opt.nodes?(1.f-body[i].axis[1].y)*.5f:q.x*q.x+q.z*q.z);
+   Q q=spin(now[i].q,unturn(scene.rotation(i)));
+   angle=maxv(angle,opt.nodes?(1.f-body[i].axis[1].y)*.5f:q.x*q.x+q.z*q.z);
   }
   for(int j=0;j<structure.count;j++){
    const Joint& e=structure.joints[j];
@@ -296,7 +297,7 @@ struct Simulation {
    auto p=body[i].adjacent;
    for(int j=0;j<4&&p[j];j++)for(int k=0;k<j;k++){
     int a=p[j]-1,b=p[k]-1;
-    V d=scene.center(a)-scene.center(b);
+    V d=rotate(unturn(scene.rotation(i)),scene.center(a)-scene.center(b));
     if((ab(d.x)>.00001f)+(ab(d.y)>.00001f)+(ab(d.z)>.00001f)==2){
      add(a,b,4);add(b,a,4);
     }
@@ -314,11 +315,14 @@ struct Simulation {
   for(int i=0;i<n;i++){V p=scene.center(i);body[i]={};
    body[i].radii=axis3(scene.halfSize(i));
    if(scene.member[i].profile())loadProfile(body[i],scene.paint(i).profile());
-   if(scene.form[i]==CUBOID)width=maxv(width,2*len(vector3(body[i].radii)));
-   body[i].form=scene.form[i];body[i].kg=scene.kg[i];
+   // Scaled fixtures retain their map type, but need the variable-size
+   // box collider, inertia and broad phase of a rectangular solid.
+   body[i].form=scene.form[i]==BLOCK&&scene.diameter[i]?CUBOID:scene.form[i];
+   body[i].kg=scene.kg[i];
+   if(body[i].form==CUBOID||scene.diameter[i])width=maxv(width,2*boundingRadius(&body[i]));
    body[i].mu=scene.surface[i].friction;body[i].bounce=scene.surface[i].restitution;
    body[i].pinned=!scene.form[i]&&!scene.shifted(i)&&p.y<pitch&&scene.surface[i].bond>0;
-   body[i].x=p.x;body[i].y=p.y;body[i].z=p.z;now[i]={p,{0,0,0,1}};orient(body[i],now[i].q);}
+   body[i].x=p.x;body[i].y=p.y;body[i].z=p.z;now[i]={p,scene.rotation(i)};orient(body[i],now[i].q);}
   float scale=width>0?1.f/(maxv(1.04f,width)+.026f):1.f;
   for(int i=0;i<n;i++)body[i].cellScale=scale;
   structure.build(scene,opt.strength);
@@ -423,9 +427,13 @@ struct Simulation {
   // Determine the incident impulse before cutting any joints. Results
   // must not depend on which end of an edge was enumerated first.
   float shock[MAX_N]={};V kick[MAX_N];
+  auto surfacePoint=[](const Particle& a,V d){
+   if(a.form==SPHERE)return d*(-minv(1.f,a.radii.x/maxv(len(d),1.e-6f)));
+   return vector3(closestSolid(&a,axis3(d*(-1))));
+  };
   for(int i=0;i<n;++i){
    V d=pos(body[i])-center;
-   if(body[i].form==CUBOID)d+=vector3(closestSolid(&body[i],axis3(d*(-1))));
+   if(body[i].form==CUBOID||scene.diameter[i])d+=surfacePoint(body[i],d);
    float dist=len(d);
    if(dist>=e.radius)continue;
    float strength=e.power*(1-dist/e.radius)*(.84f+.32f*rnd(i+79));
@@ -454,9 +462,9 @@ struct Simulation {
    a.vx+=impulse.x;a.vy+=impulse.y;a.vz+=impulse.z;
    V d=pos(a)-center;
    float span=maxv(.001f,maxv(ab(d.x),maxv(ab(d.y),ab(d.z))));
-   V point=d*(-.5f*blockSide/span);
-   if(a.form==CUBOID){
-    point=vector3(closestSolid(&a,axis3(d*(-1))));
+   V point=d*(-a.radii.x/span);
+   if(a.form==CUBOID||scene.diameter[i]){
+    point=surfacePoint(a,d);
     a.omega=plus3(a.omega,inverseTurn(&a,axis3(cross(point,impulse))));
    }else a.omega=axis3(vector3(a.omega)+cross(point,impulse)*Joint::invInertia);
   }
@@ -483,8 +491,8 @@ struct Simulation {
      const auto& a=body[i];
      for(int k=0;k<a.sections;k++)
       sweep.box(center+rotate(now[i].q,vector3(a.centers[k])),now[i].q,vector3(a.sizes[k]));
-    }else if(scene.form[i]==CUBOID)sweep.box(center,now[i].q,scene.halfSize(i));
-    else sweep.solid(center,now[i].q,scene.form[i]);
+    }else if(body[i].form==CUBOID)sweep.box(center,now[i].q,scene.halfSize(i));
+    else sweep.solid(center,now[i].q,scene.form[i],scene.halfSize(i).x);
    }else if(lattice.shape[i].broken&NodeShape::rubble){
     for(int k=0;k<8;k++){
      constexpr float a=NodeLattice::chip;

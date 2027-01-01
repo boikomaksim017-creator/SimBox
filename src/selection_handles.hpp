@@ -1,4 +1,5 @@
 #pragma once
+#include "transform_handles.hpp"
 
 inline V Application::selectionCenter(){
  V lo={},hi={};bool first=true;
@@ -47,7 +48,8 @@ static bool axisGrip(V eye,V ray,V anchor,int axis,float& result){
 inline void Application::drawHandles(){
  auto& m=map;
  if(m.tool!=SELECT||!m.screenMode||!m.selection.active||m.dragging||m.groupBrush()||
-    meter.loads||meter.ruler||hidden||m.itemEdit.open||input.key[16]||input.key[17])return;
+    meter.loads||meter.ruler||hidden||m.itemEdit.open||(!m.transform.active&&(input.key[16]||input.key[17])))return;
+ if(m.handleMode){TransformHandles(cam,m,scene).draw(m);return;}
  Point c=cam.project(selectionCenter(),W,Ht);
  if(c.x<248||c.x>W-316||c.y<82||c.y>Ht-120)return;
  const u32 colors[]={0xff8061,0x68ebb3,0x6bbaff};

@@ -5,6 +5,7 @@ inline void Application::screenSelect(){
  auto& m=map;
  if(input.blurred){m.cancel();return;}
  V ray=cam.ray(input.x,input.y,W,Ht);
+ if(m.transform.active){TransformHandles::drag(*this,ray);return;}
  if(m.movingXZ){
   if(m.moveAxis){
    float position;
@@ -28,7 +29,11 @@ inline void Application::screenSelect(){
   mapHover=hit.index;
   if(mapHover>=0)m.tip=gridCell(scene.home[mapHover],scene.phase);
   if(!input.click)return;
-  m.moveAxis=handleHit();
+  if(m.handleMode&&m.selection.active&&input.hold&&!hidden&&!input.key[16]&&!input.key[17]&&
+     TransformHandles(cam,m,scene).start(m,scene,ray)){
+   notice=fault=nullptr;return;
+  }
+  m.moveAxis=m.handleMode?0:handleHit();
   if(m.moveAxis){
    m.grip=selectionCenter();m.moveDelta={};
    m.movingXZ=input.hold&&axisGrip(cam.p,ray,m.grip,m.moveAxis,m.gripPosition);

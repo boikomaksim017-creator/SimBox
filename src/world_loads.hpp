@@ -35,11 +35,29 @@ struct LoadPath {
    return {maxv(x0,b.x0),minv(x1,b.x1),maxv(z0,b.z0),minv(z1,b.z1)};
   }
   float area()const{return x1>x0&&z1>z0?(x1-x0)*(z1-z0):0;}
+  float hx()const{return .5f*(x1-x0);}
+  float hz()const{return .5f*(z1-z0);}
  };
  struct Shape {
   Rect bounds,face[4];float bottom,top;
   int base,cap;
   bool gridCube,point;
+  // Faces are rectangles in a horizontal basis. Only the spatial index
+  // uses world-aligned bounds, never the contact area or lever arm.
+  V x,z;
+  V local(V p)const{return {dot(x,p),p.y,dot(z,p)};}
+  V center(Rect r)const{return x*(.5f*(r.x0+r.x1))+z*(.5f*(r.z0+r.z1));}
+  void worldBounds(){
+   if(x.x==1&&x.z==0)return;
+   V mid=center(bounds);
+   float dx=ab(x.x)*bounds.hx()+ab(z.x)*bounds.hz();
+   float dz=ab(x.z)*bounds.hx()+ab(z.z)*bounds.hz();
+   bounds={mid.x-dx,mid.x+dx,mid.z-dz,mid.z+dz};
+  }
+  void patch(Rect r,FacePatch& t)const{
+   t.center=center(r);t.count=4;t.area=r.area();
+   for(int k=0;k<4;k++)t.p[k]=x*(k&1?r.x1:r.x0)+z*(k&2?r.z1:r.z0);
+  }
   bool floor()const{return bottom>=-.001f&&bottom<=.005f;}
  };
  Shape shapes[MAX_N];
@@ -52,32 +70,42 @@ struct LoadPath {
  }
  static V absolute(V a){return {ab(a.x),ab(a.y),ab(a.z)};}
  static bool shape(Shape& out,const Scene& s,int i,Pose p){
-  out.gridCube=false;out.point=s.form[i]==SPHERE;
+  out.gridCube=false;out.point=s.form[i]==SPHERE;out.x={1,0,0};out.z={0,0,1};
   if(out.point){
    // A sphere transmits weight through its bottom pole, independent of
    // rotation. A small symmetric patch gives the force solver nonzero area.
    constexpr float h=.0001f;
    out.face[0]=out.bounds={p.p.x-h,p.p.x+h,p.p.z-h,p.p.z+h};
    out.base=1;out.cap=0;
-   out.bottom=p.p.y-.5f*blockSide;out.top=p.p.y+.5f*blockSide;
+   out.bottom=p.p.y-.5f*s.side(i);out.top=p.p.y+.5f*s.side(i);
    return true;
   }
-  V a=cardinal(rotate(p.q,{1,0,0})),b=cardinal(rotate(p.q,{0,1,0})),c=cardinal(rotate(p.q,{0,0,1}));
-  if(dot(a,a)*dot(b,b)*dot(c,c)==0)return false;
+  V offset=p.p-s.home[i];
+  V u=rotate(p.q,{1,0,0}),v=rotate(p.q,{0,1,0}),w=rotate(p.q,{0,0,1});
+  V a=cardinal(u),b=cardinal(v),c=cardinal(w);
+  if(dot(a,a)*dot(b,b)*dot(c,c)==0){
+   // A yaw preserves horizontal bearings. Inclined faces remain the
+   // responsibility of the contact solver, not the vertical preload.
+   if(!a.y&&!b.y&&!c.y)return false;
+   V along=a.y?v:u;
+   out.x=unit({along.x,0,along.z});out.z={-out.x.z,0,out.x.x};
+   a=cardinal(out.local(u));b=cardinal(out.local(v));c=cardinal(out.local(w));
+   if(dot(a,a)*dot(b,b)*dot(c,c)==0)return false;
+   p.p=out.local(p.p);
+  }
   if(prismForm(s.form[i])){
    // PRISM and PRISM_X both have a square base. Their centroid is a
    // third of the way up. The top ridge is not a bearing surface.
    if(b.y!=1)return false;
-   constexpr float h=.5f*blockSide;
+   float h=.5f*s.side(i);
    out.face[0]=out.bounds={p.p.x-h,p.p.x+h,p.p.z-h,p.p.z+h};
    out.base=1;out.cap=0;
-   out.bottom=p.p.y-blockSide/3;out.top=p.p.y+2*blockSide/3;
+   out.bottom=p.p.y-s.side(i)/3;out.top=p.p.y+2*s.side(i)/3;out.worldBounds();
    return true;
   }
   if(s.form[i]!=BLOCK&&s.form[i]!=CUBOID)return false;
   // Interior pieces use the exact same cube collider and their own mass.
   // Reserve the legacy mortar clearance for stationary lattice cubes.
-  V offset=p.p-s.home[i];
   out.gridCube=s.form[i]==BLOCK&&!s.shifted(i)&&dot(offset,offset)<1.e-10f;
   Profile g=s.paint(i).profile();
   if(!g.count){g.count=1;g.boxes[0]={{},s.halfSize(i)};}
@@ -97,24 +125,30 @@ struct LoadPath {
    if(low[k]-out.bottom<.00002f)out.base|=1<<k;
    if(out.top-high[k]<.00002f)out.cap|=1<<k;
   }
+  out.worldBounds();
   return true;
  }
  template<class Visit> void patches(int i,int j,Visit fn)const{
   const auto& a=shapes[i];
   for(int k=0;k<4;k++)if(a.base&(1<<k)){
-   if(j<0){fn(a.face[k]);continue;}
+   FacePatch t;Rect u=a.face[k];
+   if(j<0){a.patch(u,t);fn(t);continue;}
    const auto& b=shapes[j];
    for(int f=0;f<4;f++)if(b.cap&(1<<f)){
+    Rect v=b.face[f];
     if(a.point){
-     const auto& t=a.face[k];const auto& support=b.face[f];
-     float x=(t.x0+t.x1)*.5f,z=(t.z0+t.z1)*.5f;
-     if(x>support.x0&&x<support.x1&&z>support.z0&&z<support.z1)fn(t);
-     continue;
+     V p=b.local(a.center(u));
+     if(p.x>v.x0&&p.x<v.x1&&p.z>v.z0&&p.z<v.z1){a.patch(u,t);fn(t);}
+    }else if(a.x.x==b.x.x&&a.x.z==b.x.z){
+     // Adjacent faces can overlap by a few float ulps at grid boundaries.
+     Rect r=u.overlap(v);
+     if(r.x1-r.x0>fitTolerance&&r.z1-r.z0>fitTolerance){a.patch(r,t);fn(t);}
+    }else{
+     V origin=a.center(u);
+     if(!t.clip(a.x,a.z,u.hx(),u.hz(),b.center(v)-origin,b.x*v.hx(),b.z*v.hz()))continue;
+     t.center+=origin;for(int q=0;q<t.count;q++)t.p[q]+=origin;
+     fn(t);
     }
-    Rect r=a.face[k].overlap(b.face[f]);
-    // Adjacent faces can overlap by a few float ulps at grid boundaries.
-    // An edge alone cannot carry a bearing reaction.
-    if(r.x1-r.x0>1.e-5f&&r.z1-r.z0>1.e-5f)fn(r);
    }
   }
  }
@@ -141,8 +175,8 @@ struct LoadPath {
  }
  void addContact(int i,int j){
   double area=0,x=0,z=0;
-  patches(i,j,[&](Rect r){
-   double w=r.area();area+=w;x+=w*.5*(r.x0+r.x1);z+=w*.5*(r.z0+r.z1);
+  patches(i,j,[&](const FacePatch& r){
+   double w=r.area;area+=w;x+=w*r.center.x;z+=w*r.center.z;
   });
   if(area<=0)return;
   if(count==limit){overflow=true;return;}
@@ -273,12 +307,12 @@ struct LoadPath {
   }
   if(!n||!distribute(n,x,z)){
    n=0;
-   auto face=[&](int k,Rect t){
-    if(n>pointLimit-4){overflow=true;return;}
-    for(int j=0;j<4;j++)points[n++]={j&1?t.x1:t.x0,j&2?t.z1:t.z0,t.area()*.25f,k,0};
+   auto face=[&](int k,const FacePatch& t){
+    if(n>pointLimit-t.count){overflow=true;return;}
+    for(int j=0;j<t.count;j++)points[n++]={t.p[j].x,t.p[j].z,t.area/t.count,k,0};
    };
-   if(shapes[i].floor())patches(i,-1,[&](Rect t){face(-1,t);});
-   else for(int k=r.begin;k<r.end;k++)patches(i,links[k].below,[&](Rect t){face(k,t);});
+   if(shapes[i].floor())patches(i,-1,[&](const FacePatch& t){face(-1,t);});
+   else for(int k=r.begin;k<r.end;k++)patches(i,links[k].below,[&](const FacePatch& t){face(k,t);});
    if(overflow||!distribute(n,x,z))return;
   }
   r.balanced=true;
@@ -327,7 +361,7 @@ struct LoadPath {
 struct FrameRest {
  int group[MAX_N];
  bool frame[MAX_N],invalid[MAX_N],moving[MAX_N],enabled;
- V origin[MAX_N];
+ V origin[MAX_N],initialX[MAX_N],initialY[MAX_N];
  float force[MAX_N],residual[MAX_N];
  int root(int i){
   while(group[i]!=i){group[i]=group[group[i]];i=group[i];}
@@ -338,7 +372,10 @@ struct FrameRest {
   if(opt.nodes||opt.gravity<=0||!LoadPath::available(s))return;
   loads.solve(s,pose,opt.gravity*opt.unitScale);
   if(loads.overflow)return;
-  for(int i=0;i<s.n;i++){group[i]=i;frame[i]=invalid[i]=moving[i]=false;origin[i]=pose[i].p;}
+  for(int i=0;i<s.n;i++){
+   group[i]=i;frame[i]=invalid[i]=moving[i]=false;origin[i]=pose[i].p;
+   initialX[i]=rotate(pose[i].q,{1,0,0});initialY[i]=rotate(pose[i].q,{0,1,0});
+  }
   for(int i=0;i<s.n;i++){
    const auto& r=loads.item[i];
    for(int k=r.begin;k<r.end;k++)group[root(i)]=root(loads.links[k].below);
@@ -370,7 +407,8 @@ struct FrameRest {
   for(int i=0;i<n;i++)if(frame[group[i]]){
    const auto& a=body[i];V d=V{a.x,a.y,a.z}-origin[i];
    if(dot(d,d)>1.e-10f||a.vx||a.vy||a.vz||a.omega.x||a.omega.y||a.omega.z||
-      a.axis[0].x<.999999f||a.axis[1].y<.999999f)moving[group[i]]=true;
+      dot(initialX[i],{a.axis[0].x,a.axis[0].y,a.axis[0].z})<.999999f||
+      dot(initialY[i],{a.axis[1].x,a.axis[1].y,a.axis[1].z})<.999999f)moving[group[i]]=true;
   }
  }
 };

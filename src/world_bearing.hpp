@@ -16,7 +16,7 @@ struct BearingGap {
    float gap=a.bottom-b.top;
    if(gap<-.001f||gap>result.distance)continue;
    bool overlaps=false;
-   loads.patches(id,j,[&](LoadPath::Rect){overlaps=true;});
+   loads.patches(id,j,[&](const FacePatch&){overlaps=true;});
    if(!overlaps)continue;
    bool mortar=a.gridCube&&b.gridCube&&ab(gap-(pitch-blockSide))<=.001f;
    result={j,maxv(0.f,gap),gap<=.001f||mortar};

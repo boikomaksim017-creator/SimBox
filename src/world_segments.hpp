@@ -9,7 +9,7 @@ struct MemberMesh {
  int firstExtra[MAX_N];
 
  struct Cut {
-  int u,v,nx,ny; // positive world axes. v=0 for a one-dimensional member.
+  int u,v,nx,ny; // positive local axes. v=0 for a one-dimensional member.
   int count()const{return nx*ny;}
   int links()const{return (nx-1)*ny+(ny-1)*nx;}
   static int pieces(float length,bool slab){
@@ -41,7 +41,7 @@ struct MemberMesh {
    auto divide=[&](int along,int n){
     float& span=along==1?paint.span.x:along==2?paint.span.y:paint.span.z;
     span/=n;
-    return directionOf(along)*span;
+    return rotate(paint.rotation(),directionOf(along)*span);
    };
    du=divide(cut.u,cut.nx);
    if(cut.v)dv=divide(cut.v,cut.ny);

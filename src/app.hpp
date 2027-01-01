@@ -104,11 +104,11 @@ static float profileEntry(V eye,V ray,const Profile& g,int& axis,int& sign){
 static int pick(Pose* ps,int n,V p,V dir,const Scene* scene=nullptr,float* distance=nullptr,int slice=-1,bool seamless=false){
  float best=300;int found=-1;
  for(int i=0;i<n;++i){
-  if(slice>=0&&scene&&scene->home[i].y>(slice+1)*pitch)continue;
+  if(slice>=0&&scene&&scene->center(i).y-envelope(scene->home[i],scene->paint(i)).half.y>=(slice+1)*pitch)continue;
   Q q=ps[i].q;q.w=-q.w;int axis,sign,form=scene?scene->form[i]:0;
   V eye=rotate(q,p-ps[i].p),ray=rotate(q,dir);
   float t=scene&&scene->member[i].profile()?profileEntry(eye,ray,scene->paint(i).profile(),axis,sign):
-    solidEntry(eye,ray,form,axis,sign,seamless&&!form?.3f:blockSide*.5f,scene?scene->halfSize(i):V{});
+    solidEntry(eye,ray,form,axis,sign,seamless&&!form&&(!scene||!scene->shifted(i))?.3f:(scene?scene->side(i):blockSide)*.5f,scene?scene->halfSize(i):V{});
   if(t<best){best=t;found=i;}
  }
  if(distance)*distance=best;
@@ -361,7 +361,7 @@ struct Application {
  void edit(){
   restoreDesign();
   issue=NO_ISSUE;workshop={};showTrace=showEnergy=false;showImpact=options.adaptive();environment.open=false;meter.reset();audio.pause();sim.stop();mode=EDIT;t=0;playing=scrub=hidden=false;selected=-1;dragItem=0;
-  for(int i=0;i<scene.n;i++)poses[i]={scene.center(i),{0,0,0,1}};
+  for(int i=0;i<scene.n;i++)poses[i]=scene.pose(i);
  }
  void load(int k){
   restoreDesign();
@@ -506,7 +506,7 @@ struct Application {
    if(btn(W-335,11,139,35,"Экспорт    V",2,14))showVideo();
    if(btn(W-186,11,166,35,"В редактор    Esc"))edit();
   }
-  else{label(W-108,29,"v0.15.0",13,muted,2);if(btn(W-94,12,74,34,"Tab",0,14))hidden=true;}
+  else{label(W-108,29,"v0.16.0",13,muted,2);if(btn(W-94,12,74,34,"Tab",0,14))hidden=true;}
  }
  void sidebar(){
   float x=17,y=76,w=213;
@@ -1194,7 +1194,7 @@ inline void Application::resumeRun(){
  field.finish(false);meter.reset();map.reset(scene);map.copied=0;map.dirty=true;
  building=hidden=measure=playing=scrub=false;selected=-1;notice=nullptr;
  mapChanged(true);syncTools();setMaterial(0);started=true;mode=BAKE;
- for(int i=0;i<scene.n;i++)poses[i]={scene.center(i),{0,0,0,1}};
+ for(int i=0;i<scene.n;i++)poses[i]=scene.pose(i);
 }
 inline void Application::recoverPanel(){
  auto& h=recovery.last;

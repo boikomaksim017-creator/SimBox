@@ -7,7 +7,7 @@ inline bool Application::overInstruments()const{
 inline void Application::setForm(int shape){
  Paint& ink=map.brush;
  float density=ink.kg/paintVolume(ink,scene.dims.edge);
- ink.shift={};ink.part=0;ink.form=shape;ink.member={};
+ ink.shift={};ink.orientation={};ink.diameter=0;ink.part=0;ink.form=shape;ink.member={};
  ink.span=shape==CUBOID?map.meters*(1.f/scene.dims.unit()):V{};
  ink.kg=clamp(density*paintVolume(ink,scene.dims.edge),.000001f,1.e9f);
  if(shape==CUBOID)notify("9    Выделите две детали, чтобы их соединить");
@@ -15,9 +15,7 @@ inline void Application::setForm(int shape){
 }
 inline void Application::setMaterial(int kind){
  meter.densityInput=true;
- int form=map.brush.form;V span=map.brush.span;Member member=map.brush.member;
- map.brush=palette[kind].paint;map.brush.form=form;
- map.brush.span=span;map.brush.member=member;
+ map.brush.surface=palette[kind].paint.surface;map.brush.recipe=0;
  map.brush.kg=clamp(densities[kind]*paintVolume(map.brush,scene.dims.edge),.000001f,1.e9f);
 }
 inline void Application::instruments(){

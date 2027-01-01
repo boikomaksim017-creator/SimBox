@@ -820,7 +820,7 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
    if(edit){
     Cell c=gridCell(scene.home[i],scene.phase);
     if(!edit->inSlice(scene,i))continue;
-    if(edit->selected(scene,i))highlight=edit->movingXZ&&edit->blocked?4.f:2.f;
+    if(edit->selected(scene,i))highlight=(edit->movingXZ||edit->transform.active)&&edit->blocked?4.f:2.f;
     if(edit->tool==FIXTURE&&!edit->blocked&&!edit->overflow&&edit->object<5&&inside(c)&&edit->planned[address(c)])continue;
    }
    if(scene.member[i].profile()){
@@ -828,11 +828,11 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
     continue;
    }
    if(scene.part[i]&&!(cells&&(cells[i].broken&NodeShape::rubble))){
-    drawFixture(all,n,panes,glass,scene.part[i],pose[i],cells?cells+i:nullptr,highlight);
+    drawFixture(all,n,panes,glass,scene.part[i],pose[i],cells?cells+i:nullptr,highlight,scene.diameter[i]?scene.diameter[i]:pitch);
     continue;
    }
    if(scene.form[i]==SPHERE){
-    balls[shots++]={pose[i],.5f*blockSide,1,highlight,float(9+scene.surface[i].kind)};balls[shots-1].tint=tint(scene.recipe[i]);
+    balls[shots++]={pose[i],.5f*scene.side(i),1,highlight,float(9+scene.surface[i].kind)};balls[shots-1].tint=tint(scene.recipe[i]);
     continue;
    }
    float tone=scene.surface[i].kind+((scene.home[i].y>(scene.preset==2?9.6f:scene.preset==1?17.4f:50.f)||scene.home[i].y<.56f)?.5f:0.f);
@@ -840,7 +840,7 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
    if(cells&&(cells[i].broken&NodeShape::rubble)){
     continue; // draw loose chips in the fragment batch
    }else{
-    all[n]={pose[i],cells?-1.f:.5f*blockSide,shade,highlight,tone};all[n].tint=tint(scene.recipe[i]);
+    all[n]={pose[i],cells?-1.f:.5f*scene.side(i),shade,highlight,tone};all[n].tint=tint(scene.recipe[i]);
     int mask=d?(d->log.exposed(i,time)|(d->log.marks[i].crackFaces<<6)):0;
     // Faces behind chipped lips are still inside the joined wall.
     // Avoid bright strips of exterior paint in a deep cavity.
@@ -849,9 +849,9 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
     all[n].detail={d?d->log.crack(i,time):0.f,float(mask),hideGrid?1.f:0.f,rnd(87*i+19)};
     bool metal=cells&&scene.surface[i].kind==3;
     if(metal)all[n].detail.z=1;
-    if(hideGrid||metal){all[n].shade=1;all[n].mode=float(scene.surface[i].kind);if(!cells)all[n].half=.3f;}
+    if(hideGrid||metal){all[n].shade=1;all[n].mode=float(scene.surface[i].kind);if(!cells&&!scene.form[i]&&!scene.shifted(i))all[n].half=.3f;}
     if(scene.form[i]==CUBOID){all[n].detail.z=4;all[n].nodes[0]=scene.halfSize(i);}
-    else if(prismForm(scene.form[i])){all[n].detail.z=float(scene.form[i]);all[n].half=.5f*blockSide;}
+    else if(prismForm(scene.form[i])){all[n].detail.z=float(scene.form[i]);all[n].half=.5f*scene.side(i);}
     if(cells)for(int j=0;j<8;j++){
      V p=cells[i].p[j];
      if(joined&&(hideGrid||metal)){
@@ -887,8 +887,8 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
   }
   if(edit&&edit->tool==FIXTURE&&!edit->overflow)for(int k=0;k<edit->amount;k++){
    auto ink=edit->inks[k];if(!ink.part||(!edit->action(scene,k)&&edit->object>=5))continue;
-   Pose at={solidCenter(position(edit->plan[k],scene.phase),ink),{0,0,0,1}};
-   drawFixture(all,n,panes,glass,ink.part,at,nullptr,2);
+   Pose at={solidCenter(position(edit->plan[k],scene.phase),ink),ink.rotation()};
+   drawFixture(all,n,panes,glass,ink.part,at,nullptr,2,ink.diameter?ink.diameter:pitch);
   }
   all[n]={{{},{0,0,0,1}},0,1,0,-1};
   // This scratch range is reused for particles after both solid passes.
@@ -937,13 +937,13 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
     float highlight=(edit->removeAt(k)||edit->blocked||edit->overflow)?4.f:3.f;
     p=solidCenter(p,ink);
     if(ink.member.profile()){
-     pending+=drawProfile(ink,{p,{0,0,0,1}},highlight,n+1+pending);
+     pending+=drawProfile(ink,{p,ink.rotation()},highlight,n+1+pending);
     }else if(ink.form==SPHERE){
      auto& obj=balls[shots+ghosts++];
-     obj={{p,{0,0,0,1}},.299f,1.f,highlight,float(9+ink.surface.kind)};
+     obj={{p,ink.rotation()},ink.side()*.5f+.003f,1.f,highlight,float(9+ink.surface.kind)};
      obj.tint=tint(ink.recipe);
     }else{
-     all[n+1+pending++]={{p,{0,0,0,1}},.299f,1.f,highlight,float(ink.surface.kind)};
+     all[n+1+pending++]={{p,ink.rotation()},ink.side()*.5f+.003f,1.f,highlight,float(ink.surface.kind)};
      if(ink.form==CUBOID)all[n+pending].nodes[0]=ink.span*.5f;
      all[n+pending].detail.z=float(ink.form);all[n+pending].tint=tint(ink.recipe);
     }

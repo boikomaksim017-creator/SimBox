@@ -15,9 +15,8 @@ inline void Application::readRecipe(int slot){
  for(int i=0;i<3;i++)w.rgb[i]=(w.recipe.color>>(16-8*i))&255;
 }
 inline void Application::useRecipe(int slot){
- auto& r=scene.recipes.get(slot);int form=map.brush.form;
- V span=map.brush.span;
- map.brush={r.surface,0,form,slot,0,span,map.brush.member};
+ auto& r=scene.recipes.get(slot);
+ map.brush.surface=r.surface;map.brush.recipe=slot;
  map.brush.kg=clamp(r.rho*paintVolume(map.brush,scene.dims.edge),.000001f,1.e9f);
  meter.densityInput=true;
 }

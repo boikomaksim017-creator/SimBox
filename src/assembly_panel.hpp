@@ -38,6 +38,26 @@ inline void Application::selectionPanel(){
 
  y=280;
  box(x,y,w,174,panel,9);
+ if(m.screenMode&&count&&m.selection.active&&m.handleMode){
+  const bool turn=m.handleMode==m.TURN_TOOL;
+  bool uniform=!turn&&m.transformFrame(scene,m.handleMode).proportional;
+  label(x+15,y+22,turn?"Вращение вокруг центра":uniform?"Масштаб группы":"Размер по местным осям",16);
+  label(x+15,y+49,turn?"Тяните кольцо или введите угол":uniform?"Все оси меняются одновременно":"Тяните грань или задайте процент",13,muted);
+  if(turn)number(x+14,y+69,260,"Поворот, °",m.degrees,-3600,3600,1,"%.2f");
+  else number(x+14,y+69,260,"Масштаб, %",m.percent,.01f,10000,1,"%.2f");
+  const char* captions[]={"X","Y","Z"};
+  const u32 colors[]={0xff8061,0x68ebb3,0x6bbaff};
+  for(int i=0;i<3;i++){
+   float left=x+12+89*i;
+   if(btn(left,y+106,85,32,"")&&m.beginTransform(scene,m.handleMode,i+1)){
+    m.previewTransform(scene,turn?m.degrees*TransformHandles::tau/360:m.percent*.01f);
+    if(m.finishTransform(scene))mapChanged();
+    else if(m.transform.error)notify(m.transform.error);
+   }
+   label(left+42,y+122,captions[i],15,colors[i],1);
+  }
+  label(x+15,y+154,turn?"Кнопка оси применит поворот":"Кнопка оси изменит размер",13,muted);
+ }else{
  if(count>1){
   int ref=m.reference>0&&m.reference<=scene.n&&m.selected(scene,m.reference-1)?m.reference-1:last;
   formatText(s,"По высоте детали № %d",ref+1);label(x+14,y+20,s,15);
@@ -56,6 +76,7 @@ inline void Application::selectionPanel(){
   else notify(count!=2?"Выберите две детали":"Нужны две грани с зазором до одной ячейки");
  }
 
+ }
  y=464;
  box(x,y,w,203,panel,9);
  label(x+15,y+24,"Соединения",17);
@@ -111,7 +132,7 @@ inline void Application::connectionOverlay(bool replay){
   V point;if(!jointContact(scene,c.a,c.b,point))continue;
   for(int j=0;j<=int(failed);j++){
    int i=j?c.b:c.a;
-   Point p=cam.project(poses[i].p+rotate(poses[i].q,point-scene.center(i)),W,Ht);
+   Point p=cam.project(poses[i].p+rotate(spin(poses[i].q,unturn(scene.rotation(i))),point-scene.center(i)),W,Ht);
    if(p.x<(replay?16:248)||p.x>W-315||p.y<(replay?125:164)||p.y>Ht-(replay?195:123))continue;
    marks++;
    circle(p.x,p.y,8,0x111921);

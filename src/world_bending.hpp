@@ -118,7 +118,7 @@
    auto c=s.joints[k];auto& r=row[k];
    const auto& a=body[c.a];const auto& b=body[c.b];
    if(fixed(a)&&fixed(b)){r={};continue;}
-   Q qa=p[c.a].q,qb=p[c.b].q;
+   Q qa=delta(p,c.a),qb=delta(p,c.b);
    V aa=rotate(qa,seam[k].arm),bb=rotate(qb,seam[k].arm-seam[k].offset);
    V gap=(p[c.b].p-p[c.a].p)+(bb-aa);
    r.a=aa+gap*.5f;r.b=bb-gap*.5f;

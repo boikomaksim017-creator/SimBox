@@ -126,7 +126,7 @@
     int j=weldEdge[t].id;
     if(depth[j]>depth[i]||(depth[j]==depth[i]&&shapes[j].bottom>=shapes[i].bottom))continue;
     V p;if(!jointContact(s,i,j,p))continue;
-    p=poses[j].p+rotate(poses[j].q,p-s.center(j));
+    p=poses[j].p+rotate(spin(poses[j].q,unturn(s.rotation(j))),p-s.center(j));
     if(count==limit){overflow=true;return;}
     links[count++]={j,p.x,p.z,0,0,p.y};
    }

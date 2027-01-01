@@ -2,23 +2,52 @@
 
 // The editor lattice indexes objects. Fit and weld tests use the actual solids
 // in solver coordinates, including the empty parts of a rolled section.
+constexpr float fitTolerance=.00001f; // roundoff near coplanar faces
+#include "world_oriented.hpp"
+
+// Keep the pivot at the stock centre, including for asymmetric sections.
+// For a sphere the world extents do not depend on rotation.
 inline ProfileBox envelope(V anchor,Paint p){
- V center=solidCenter(anchor,p);
- if(p.form==CUBOID)return {center-p.profile().centroid,p.span*.5f};
- // A prism's centre of mass is below its geometric bounding centre.
- return {anchor+p.shift,V{1,1,1}*(blockSide*.5f)};
+ V center=anchor+p.shift,h=V{1,1,1}*(p.side()*.5f);
+ if(p.form==CUBOID){
+  center=solidCenter(anchor,p)-rotate(p.rotation(),p.profile().centroid);
+  h=p.span*.5f;
+ }
+ if(p.turned()&&p.form!=SPHERE)h=fitExtents(p.rotation(),h);
+ return {center,h};
 }
 inline Profile occupiedBoxes(V anchor,Paint p){
- Profile parts=p.profile();
- if(!parts.count){parts.boxes[0]=envelope(anchor,p);parts.count=1;}
- else{
-  V origin=solidCenter(anchor,p);
-  for(int i=0;i<parts.count;i++)parts.boxes[i].center+=origin;
+ Profile parts=orientedBoxes(anchor,p);
+ if(p.turned()&&p.form!=SPHERE)for(int i=0;i<parts.count;i++){
+  V& h=parts.boxes[i].half;h=fitExtents(p.rotation(),h);
  }
  return parts;
 }
+// Use the exact support of the material at the map boundary. A rotated
+// prism or an L-section may have an empty corner beyond the wall.
+inline ProfileBox fitBounds(V anchor,Paint p){
+ if(!p.turned())return envelope(anchor,p);
+ if(prismForm(p.form)){
+  FitBasis basis(p.rotation(),p.form);
+  V h=V{1,1,1}*(p.side()*.5f),lo={},hi={};
+  for(int axis=1;axis<=3;axis++){
+   V n=directionOf(axis);
+   hi+=n*basis.reach(h,n);lo+=n*(-basis.reach(h,n*(-1)));
+  }
+  return {anchor+p.shift+(hi+lo)*.5f,(hi-lo)*.5f};
+ }
+ if(!p.member.profile())return envelope(anchor,p);
+ auto pieces=occupiedBoxes(anchor,p);
+ V low={},high={};
+ for(int i=0;i<pieces.count;i++){
+  auto box=pieces.boxes[i];V a=box.center-box.half,b=box.center+box.half;
+  low=i?V{minv(low.x,a.x),minv(low.y,a.y),minv(low.z,a.z)}:a;
+  high=i?V{maxv(high.x,b.x),maxv(high.y,b.y),maxv(high.z,b.z)}:b;
+ }
+ return {(low+high)*.5f,(high-low)*.5f};
+}
 inline bool fitsMap(const Scene& s,V anchor,Paint p){
- auto box=envelope(anchor,p);
+ auto box=fitBounds(anchor,p);
  V low=position({-40,0,-40},s.phase)-V{1,1,1}*(pitch*.5f);
  V high=low+V{80,64,80}*pitch;
  V a=box.center-box.half-low,b=high-(box.center+box.half);
@@ -26,7 +55,6 @@ inline bool fitsMap(const Scene& s,V anchor,Paint p){
         b.x>=-.00001f&&b.y>=-.00001f&&b.z>=-.00001f;
 }
 inline bool fitsMap(const Scene& s,int i){return fitsMap(s,s.home[i],s.paint(i));}
-constexpr float fitTolerance=.00001f; // roundoff near coplanar faces
 inline bool boxesOverlap(ProfileBox a,ProfileBox b){
  V d=a.center-b.center,h=a.half+b.half;
  return ab(d.x)<h.x-fitTolerance&&ab(d.y)<h.y-fitTolerance&&ab(d.z)<h.z-fitTolerance;
@@ -49,29 +77,27 @@ inline bool sphereOverlap(ProfileBox sphere,ProfileBox b,int form){
  }else d={maxv(0.f,ab(d.x)-b.half.x),maxv(0.f,ab(d.y)-b.half.y),maxv(0.f,ab(d.z)-b.half.z)};
  return dot(d,d)<r*r;
 }
-inline bool partsOverlap(ProfileBox a,int formA,ProfileBox b,int formB){
- if(formA==SPHERE)return sphereOverlap(a,b,formB);
- if(formB==SPHERE)return sphereOverlap(b,a,formA);
- if(prismForm(formA)||prismForm(formB)){
-  // Editor prisms are upright. Their horizontal slices only shrink
-  // with height, so the lowest common slice is the widest possible.
-  float y=maxv(a.center.y-a.half.y,b.center.y-b.half.y);
-  auto slice=[&](ProfileBox& p,int form){
-   float width=(p.center.y+p.half.y-y)*.5f;
-   if(form==PRISM)p.half.x=width;
-   if(form==PRISM_X)p.half.z=width;
-  };
-  slice(a,formA);slice(b,formB);
- }
- return boxesOverlap(a,b);
-}
 inline bool solidsOverlap(V a,Paint pa,V b,Paint pb){
  auto ea=envelope(a,pa),eb=envelope(b,pb);
- if(!pa.member.profile()&&!pb.member.profile())return partsOverlap(ea,pa.form,eb,pb.form);
  if(!boxesOverlap(ea,eb))return false;
- Profile x=occupiedBoxes(a,pa),y=occupiedBoxes(b,pb);
- for(int i=0;i<x.count;i++)for(int j=0;j<y.count;j++)
-  if(partsOverlap(x.boxes[i],pa.form,y.boxes[j],pb.form))return true;
+ bool angled=pa.turned()||pb.turned()||prismForm(pa.form)||prismForm(pb.form);
+ if(!angled&&!pa.member.profile()&&!pb.member.profile()){
+  if(pa.form==SPHERE)return sphereOverlap(ea,eb,pb.form);
+  if(pb.form==SPHERE)return sphereOverlap(eb,ea,pa.form);
+  return true;
+ }
+ Profile x=orientedBoxes(a,pa),y=orientedBoxes(b,pb);
+ FitBasis u(pa.rotation(),pa.form),v(pb.rotation(),pb.form);
+ for(int i=0;i<x.count;i++)for(int j=0;j<y.count;j++){
+  auto p=x.boxes[i],q=y.boxes[j];
+  if(pa.form==SPHERE){
+   p.center=rotate(unturn(pb.rotation()),p.center-q.center);
+   q.center={};if(sphereOverlap(p,q,pb.form))return true;
+  }else if(pb.form==SPHERE){
+   q.center=rotate(unturn(pa.rotation()),q.center-p.center);
+   p.center={};if(sphereOverlap(q,p,pa.form))return true;
+  }else if(angled?orientedOverlap(p,u,q,v):boxesOverlap(p,q))return true;
+ }
  return false;
 }
 inline bool solidsOverlap(const Scene& s,int a,int b){
@@ -80,10 +106,15 @@ inline bool solidsOverlap(const Scene& s,int a,int b){
 inline bool faceCentroid(V a,Paint pa,V b,Paint pb,V& point){
  if((pa.form!=CUBOID&&pb.form!=CUBOID)||pa.part||pb.part||
     (pa.form!=CUBOID&&pa.form!=BLOCK)||(pb.form!=CUBOID&&pb.form!=BLOCK))return false;
- Profile x=occupiedBoxes(a,pa),y=occupiedBoxes(b,pb);
+ Profile x=orientedBoxes(a,pa),y=orientedBoxes(b,pb);
+ FitBasis frameA(pa.rotation(),pa.form),frameB(pb.rotation(),pb.form);
  V sum={};float area=0;
  for(int i=0;i<x.count;i++)for(int j=0;j<y.count;j++){
   const auto& u=x.boxes[i];const auto& v=y.boxes[j];
+  if(pa.turned()||pb.turned()){
+   V center={};float w=orientedContact(u,frameA,v,frameB,center);
+   sum+=center*w;area+=w;continue;
+  }
   V l=u.center-u.half,r=u.center+u.half,p=v.center-v.half,q=v.center+v.half;
   V lo={maxv(l.x,p.x),maxv(l.y,p.y),maxv(l.z,p.z)};
   V hi={minv(r.x,q.x),minv(r.y,q.y),minv(r.z,q.z)};

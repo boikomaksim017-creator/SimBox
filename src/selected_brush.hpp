@@ -21,13 +21,17 @@
    indices[i]=matches(i)?i:-1;
    if(indices[i]>=0&&(s.form[i]==CUBOID||s.shifted(i)))physical=true;
   }
-  // Lattice cubes have a small intentional seam. Keep that adjacency
-  // when a whole row was moved by the same displacement.
-  for(int i=0;i<s.n;i++)if(indices[i]>=0&&s.form[i]==BLOCK){
+  // Keep the lattice seam only if both cubes still share the original
+  // spacing in their own frames, including after a rigid group turn.
+  for(int i=0;i<s.n;i++)if(indices[i]>=0&&s.form[i]==BLOCK&&!s.diameter[i]){
    Cell c=gridCell(s.home[i],s.phase);
    for(int k=0;k<3;k++){
     int j=ownerAt({c.x+(k==0),c.y+(k==1),c.z+(k==2)});
-    if(j>=0&&indices[j]>=0&&s.form[j]==BLOCK&&len(s.shift[i]-s.shift[j])<fitTolerance)join(i,j);
+    if(j<0||indices[j]<0||s.form[j]!=BLOCK||s.diameter[j])continue;
+    V delta=(s.home[j]+s.shift[j])-(s.home[i]+s.shift[i]);
+    V step=directionOf(k+1)*pitch;
+    if(len(delta-rotate(s.rotation(i),step))<fitTolerance&&
+       len(delta-rotate(s.rotation(j),step))<fitTolerance)join(i,j);
    }
   }
   if(physical)sweep.pairs(s,[&](int a,int b){
@@ -36,9 +40,12 @@
    // Coincident edges, points and empty space in a tube do not connect.
    Paint x=s.paint(a),y=s.paint(b);
    x.part=y.part=0;
-   if(x.form==BLOCK){x.form=CUBOID;x.span=V{1,1,1}*blockSide;}
    V contact;
-   if(faceCentroid(s.home[a],x,s.home[b],y,contact))join(a,b);
+   if(x.form==BLOCK&&y.form==BLOCK){
+    // Two cubes can share a face without being eligible for a weld.
+    ProfileBox u={s.home[a]+x.shift,s.halfSize(a)},v={s.home[b]+y.shift,s.halfSize(b)};
+    if(orientedContact(u,{x.rotation(),BLOCK},v,{y.rotation(),BLOCK},contact)>0)join(a,b);
+   }else if(faceCentroid(s.home[a],x,s.home[b],y,contact))join(a,b);
    return true;
   });
   return brushRoot(hit);
@@ -60,15 +67,12 @@
   }
   if(operation!=COAT&&operation!=FILL)return false;
   int root=operation==FILL&&hit>=0?selectedComponent(s,hit):-1;
-  float rho=brush.kg/paintVolume(brush,s.dims.edge);
   bool changed=false;
   bool single=operation==COAT&&hit>=0;
   for(int i=single?hit:0;i<(single?hit+1:s.n);i++){
    if(root>=0){if(indices[i]<0||brushRoot(i)!=root)continue;}
    else if(!selected(s,i))continue;
-   Paint ink=s.paint(i);
-   ink.surface=brush.surface;ink.recipe=brush.recipe;
-   ink.kg=clamp(rho*paintVolume(ink,s.dims.edge),.000001f,1.e9f);
+   Paint ink=repaint(s,i,true);
    if(samePaint(ink,s.paint(i)))continue;
    if(!strokeChanged)markSelection(s);
    s.set(i,ink);strokeChanged=dirty=changed=true;s.preset=3;

@@ -4,7 +4,7 @@ struct Instance {Pose pose;float half,shade,select,mode;V nodes[8];Q detail;V sp
 // Model a grid cell in local [-.5,.5] coordinates. Evaluate its eight
 // deformed corners for each submesh so trims follow the solver in playback.
 inline void drawFixture(Instance* solids,int& count,Instance* panes,int& glass,
-                        int code,Pose pose,const NodeShape* cell,float highlight){
+                        int code,Pose pose,const NodeShape* cell,float highlight,float side=pitch){
  int type=code&15,turns=(code>>4)&3,mask=code>>6;
  bool left=mask&1,right=mask&2,bottom=mask&4,top=mask&8;
  auto piece=[&](V at,V span,int material,u32 rgb,float slope=0.f,bool pane=false){
@@ -16,7 +16,7 @@ inline void drawFixture(Instance* solids,int& count,Instance* panes,int& glass,
    V p=at+V{(j&1?.5f:-.5f)*span.x,(j&2?.5f:-.5f)*span.y,(j&4?.5f:-.5f)*span.z};
    p.x+=slope*(p.y-at.y);
    for(int r=0;r<turns;r++)p={-p.z,p.y,p.x};
-   if(!cell)v.nodes[j]=pose.p+rotate(pose.q,p*pitch);
+   if(!cell)v.nodes[j]=pose.p+rotate(pose.q,p*side);
    else{
     V q={};
     for(int k=0;k<8;k++)q+=cell->p[k]*((.5f+(k&1?p.x:-p.x))*(.5f+(k&2?p.y:-p.y))*(.5f+(k&4?p.z:-p.z)));

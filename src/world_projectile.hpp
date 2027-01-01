@@ -157,10 +157,9 @@ struct BallSweep {
    for(int k=1;k<=4;k<<=1)if(!(j&k))edge(p[j],p[j^k]);
   }
  }
- void solid(V center,Q q,int form){
-  constexpr float b=blockSide*.5f;
+ void solid(V center,Q q,int form,float b=blockSide*.5f){
   if(!form){box(center,q,{b,b,b});return;}
-  if(!near(center,.52f))return;
+  if(!near(center,b*1.76f))return;
   if(form==SPHERE){
    float r=radius;radius+=b;
    float t=crossing(origin-center,travel);radius=r;

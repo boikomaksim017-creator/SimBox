@@ -49,8 +49,8 @@ struct Geometry {
   }
   box(p);
  }
- void prism(Pose pose,bool alongX){
-  int a=points.n;float r=blockSide*.5f;
+ void prism(Pose pose,bool alongX,float r=blockSide*.5f){
+  int a=points.n;
   for(int j=0;j<6;j++){
    V v={float(j%3==2?0:j%3?1:-1),j%3==2?4.f/3:-2.f/3,j<3?-1.f:1.f};
    if(alongX)v={v.z,v.y,-v.x};
@@ -88,7 +88,7 @@ struct Geometry {
    }
   }else if(s.part[i]){
    Instance pieces[16],pane[1];int n=0,m=0;
-   drawFixture(pieces,n,pane,m,s.part[i],pose,cell,0);
+   drawFixture(pieces,n,pane,m,s.part[i],pose,cell,0,s.diameter[i]?s.diameter[i]:pitch);
    for(int j=0;j<n;j++)box(pieces[j].nodes);
    if(m)box(pane[0].nodes);
   }else if(s.member[i].profile()){
@@ -98,8 +98,8 @@ struct Geometry {
     rigid({pose.p+rotate(pose.q,part.center),pose.q},part.half);
    }
   }else if(cell)box(cell->p);
-  else if(s.form[i]==SPHERE)ball(pose,blockSide*.5f);
-  else if(prismForm(s.form[i]))prism(pose,s.form[i]==PRISM_X);
+  else if(s.form[i]==SPHERE)ball(pose,s.side(i)*.5f);
+  else if(prismForm(s.form[i]))prism(pose,s.form[i]==PRISM_X,s.side(i)*.5f);
   else rigid(pose,s.halfSize(i));
  }
  bool store(Archive& out,Track& track,double time){

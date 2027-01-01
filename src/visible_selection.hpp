@@ -31,14 +31,14 @@ void main(){id=uint(meta.z);}
   int n=0,shots=0,glass=0;
   for(int i=0;i<scene.n;i++){
    if(!m.inSlice(scene,i)||(scene.form[i]!=BLOCK&&!area.hits(scene,i)))continue;
-   Pose pose={scene.center(i),{0,0,0,1}};
+   Pose pose=scene.pose(i);
    float id=float(i+1); // zero is the background
    if(scene.part[i]){
-    drawFixture(all,n,panes,glass,scene.part[i],pose,nullptr,id);
+    drawFixture(all,n,panes,glass,scene.part[i],pose,nullptr,id,scene.diameter[i]?scene.diameter[i]:pitch);
    }else if(scene.form[i]==SPHERE){
-    balls[shots++]={pose,blockSide*.5f,1,id,9};
+    balls[shots++]={pose,scene.side(i)*.5f,1,id,9};
    }else if(scene.form[i]==CUBOID){
-    Profile profile=occupiedBoxes(scene.home[i],scene.paint(i));
+    Profile profile=orientedBoxes(scene.home[i],scene.paint(i));
     for(int k=0;k<profile.count;k++){
      auto& box=profile.boxes[k];auto& v=all[n++];
      v={{box.center,pose.q},.5f,1,id,0};v.detail.z=4;v.nodes[0]=box.half;
@@ -46,7 +46,7 @@ void main(){id=uint(meta.z);}
    }else{
     // Match click picking on lattice cubes. The solver's tiny clearance
     // between adjacent cells must not reveal a strip of the back wall.
-    float side=scene.form[i]==BLOCK&&!scene.shifted(i)?pitch:blockSide;
+    float side=scene.form[i]==BLOCK&&!scene.shifted(i)?pitch:scene.side(i);
     all[n]={pose,side*.5f,1,id,0};
     all[n++].detail.z=float(scene.form[i]);
    }

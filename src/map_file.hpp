@@ -20,11 +20,14 @@ struct MapFile {
  // {a,b,limit} records. v14 appends the enabled flex flag to v13 so
  // it is covered by the checksum. v15 keeps the flag (now 0 or 1) and
  // appends an object name per piece. Only the anchor must be unique.
+ // v16 appends the local rotation and optional primitive size after names.
+ // Earlier tables, including the variable-length joint list, stay intact.
  // Never persist generated sections.
  struct Record {
   Cell cell;
   struct {Surface surface;float kg;int form;int recipe:16,part:16;} paint;
  };
+ struct Transform {Q orientation;float diameter;};
  struct Data {
   u32 magic,version,checksum;
   int n,count,phase,preset;
@@ -39,10 +42,11 @@ struct MapFile {
   Record blocks[MAX_N];
   V extension[MAX_N];Member members[MAX_N];V shifts[MAX_N];
   int jointCount;Connection joints[MAX_CONNECTIONS];int flex;ObjectName names[MAX_N];
+  Transform transforms[MAX_N];
  } data;
- static constexpr u32 header=sizeof(Data)-(sizeof(Record)+2*sizeof(V)+sizeof(Member)+sizeof(ObjectName))*MAX_N
+ static constexpr u32 header=sizeof(Data)-(sizeof(Record)+2*sizeof(V)+sizeof(Member)+sizeof(ObjectName)+sizeof(Transform))*MAX_N
   -2*sizeof(int)-sizeof(Connection)*MAX_CONNECTIONS;
- static_assert(sizeof(Connection)==12&&sizeof(ObjectName)==48);
+ static_assert(sizeof(Connection)==12&&sizeof(ObjectName)==48&&sizeof(Transform)==20);
  static_assert(sizeof(Record)==44&&sizeof(Event)==76&&header==132+76*MAX_SHOTS+36+sizeof(Limits)+sizeof(Recipes));
  byte used[mapVolume];
  PathChar path[1024],temporary[1032];
@@ -51,6 +55,12 @@ struct MapFile {
  static bool valid(Paint p){
   Surface s=p.surface;
   if(!valid(p.shift))return false;
+  // The all-zero sentinel is the identity. Reject non-unit rotations
+  // before they can affect bounds, collision tests or contact anchors.
+  Q q=p.orientation;
+  if(p.turned()){
+   if(!range(q.x*q.x+q.y*q.y+q.z*q.z+q.w*q.w,.999998f,1.000002f))return false;
+  }else if(q.w!=0)return false;
   return (!p.part||(p.form==BLOCK&&p.part>0&&p.part<2048&&(p.part&15)>=1&&(p.part&15)<=SHELVES))&&s.kind>=0&&s.kind<materialCount&&p.form>=BLOCK&&p.form<=CUBOID&&p.validSpan()&&range(p.kg,.000001f,1.e9f)&&range(s.bond,0,10)
    &&range(s.hardness,.05f,10)&&range(s.friction,0,2)&&range(s.restitution,0,1);
  }
@@ -69,6 +79,7 @@ struct MapFile {
   int flag;memcpy(&flag,(const byte*)&data+jointOffset(jointCount()),sizeof(flag));return flag;
  }
  u32 nameOffset(int i)const{return jointOffset(jointCount())+sizeof(int)+i*sizeof(ObjectName);}
+ u32 transformOffset(int i)const{return nameOffset(data.n)+i*sizeof(Transform);}
  ObjectName objectName(int i)const{
   ObjectName result={};
   if(data.version>=15)memcpy(&result,(const byte*)&data+nameOffset(i),sizeof(result));
@@ -81,12 +92,18 @@ struct MapFile {
   if(data.version==12)return shiftOffset(0);
   int count=jointCount();
   if(count<0||count>MAX_CONNECTIONS)return 0;
-  if(data.version>=15)return nameOffset(data.n);
+  if(data.version>=16)return transformOffset(data.n);
+  if(data.version==15)return nameOffset(data.n);
   return jointOffset(count)+(data.version==14?sizeof(int):0);
  }
  Paint ink(int i)const{
   auto& p=data.blocks[i].paint;
   Paint result={p.surface,p.kg,p.form,p.recipe,p.part};
+  if(data.version>=16){
+   Transform t;
+   memcpy(&t,(const byte*)&data+transformOffset(i),sizeof(t));
+   result.orientation=t.orientation;result.diameter=t.diameter;
+  }
   if(data.version>=13)memcpy(&result.shift,(const byte*)&data+shiftOffset(i),sizeof(V));
   if(data.version>=12)memcpy(&result.member,(const byte*)&data+memberOffset(i),sizeof(Member));
   if(data.version>=11)memcpy(&result.span,(const byte*)&data+spanOffset(i),sizeof(V));
@@ -105,7 +122,7 @@ struct MapFile {
  }
  bool verify(u32 length){
   const Data& d=data;
-  if(length<header||d.magic!=0x31584253u||(d.version<9||d.version>15)||d.spatialMM<10||d.spatialMM>500||!d.limits.valid()||d.n>d.limits.blocks||!d.recipes.valid()||!d.impact.valid()||(!d.nodes&&d.impact.enabled)||!d.air.valid()||!d.dims.valid()||!d.detail.valid()||d.nodes<0||d.nodes>1||d.quality<0||d.quality>2||
+  if(length<header||d.magic!=0x31584253u||(d.version<9||d.version>16)||d.spatialMM<10||d.spatialMM>500||!d.limits.valid()||d.n>d.limits.blocks||!d.recipes.valid()||!d.impact.valid()||(!d.nodes&&d.impact.enabled)||!d.air.valid()||!d.dims.valid()||!d.detail.valid()||d.nodes<0||d.nodes>1||d.quality<0||d.quality>2||
     d.n<0||d.n>MAX_N||d.count<0||d.count>MAX_SHOTS||d.phase<0||d.phase>3||
     d.preset<0||d.preset>4||(d.version>=13&&length<jointOffset(0))||length!=size()||checksum()!=d.checksum)return false;
   if(d.version>=14){
@@ -152,12 +169,13 @@ struct MapFile {
   }
   // Use the oldest compatible layout. A collision of rounded footprints
   // only changes the layout; verifyAssembly still checks the real volumes.
-  bool compact=false;
+  bool compact=false,transformed=false;
   memset(used,0,sizeof(used));
   for(int i=0;i<d.n;i++){
    Paint p=scene.paint(i);
    if(!valid(p)||!valid(scene.home[i]))return false;
    d.blocks[i]={gridCell(scene.home[i],scene.phase),{p.surface,p.kg,p.form,p.recipe,p.part}};
+   if(p.turned()||p.diameter!=0)transformed=true;
    if(!compact&&(scene.name[i].value[0]||!reserve(d.blocks[i].cell,footprint(p))))compact=true;
    if(p.shifted())d.version=13;
    else if(p.member.kind&&d.version<12)d.version=12;
@@ -167,6 +185,7 @@ struct MapFile {
   if(scene.jointCount)d.version=13;
   if(settings.flex)d.version=14;
   if(compact)d.version=15;
+  if(transformed)d.version=16;
   if(d.version>=13){
    byte* bytes=(byte*)&data;
    memcpy(bytes+shiftOffset(0),scene.shift,d.n*sizeof(V));
@@ -177,6 +196,10 @@ struct MapFile {
     int len=scene.name[i].length();
     if(len<0)return false;
     if(len)memcpy(bytes+nameOffset(i),scene.name[i].value,len);
+   }
+   if(d.version>=16)for(int i=0;i<d.n;i++){
+    Transform t={scene.orientation[i],scene.diameter[i]};
+    memcpy(bytes+transformOffset(i),&t,sizeof(t));
    }
   }
   if(d.version>=12)for(int i=0;i<d.n;i++)

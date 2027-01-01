@@ -36,6 +36,7 @@ struct MapEditor {
 #include "assembly.hpp"
 #include "editor_free.hpp"
 #include "rotate_selection.hpp"
+#include "transform.hpp"
  int groupTool;bool groupStroke;
  bool groupBrush()const{return tool==SELECT&&groupTool>=COAT&&groupTool<=FILL;}
 #include "selected_brush.hpp"
@@ -190,17 +191,21 @@ struct MapEditor {
    return (additive&&savedPick[i])||(inSlice(s,i)&&match(i));
   });
  }
- Paint repaint(const Scene& s,int i)const{
-  Paint p=brush;p.shift=s.shift[i];
-  if(s.form[i]==CUBOID||p.form==CUBOID){
-   float rho=p.kg/paintVolume(p,s.dims.edge);
-   p.form=s.form[i];p.part=s.part[i];p.span=s.span[i];p.member=s.member[i];
-   p.kg=clamp(rho*paintVolume(p,s.dims.edge),.000001f,1.e9f);
+ Paint repaint(const Scene& s,int i,bool materialOnly=false)const{
+  // The legacy lattice brush can change a primitive's form. A selected
+  // stroke or a transformed object transfers only the material. Measure
+  // density on the original brush, before using the target's dimensions.
+  if(!materialOnly&&s.form[i]!=CUBOID&&brush.form!=CUBOID&&
+     !s.diameter[i]&&!s.turned(i)&&!brush.diameter&&!brush.turned()){
+   Paint p=brush;p.shift=s.shift[i];return p;
   }
+  Paint p=s.paint(i);p.surface=brush.surface;p.recipe=brush.recipe;
+  float source=paintVolume(brush,s.dims.edge),target=paintVolume(p,s.dims.edge);
+  p.kg=source==target?brush.kg:clamp(brush.kg/source*target,.000001f,1.e9f);
   return p;
  }
  void defaults(){
-  autoHeight=true;atHeight=false;heightM=0;
+  autoHeight=true;atHeight=false;heightM=0;degrees=15.f;percent=125.f;
   meters={2.4f,.3f,.3f};brush=palette[1].paint;tool=BRUSH;radius=0;height=1;slot=1;
   round=true;onSurface=true;fullHeight=true;screenMode=true;propShift={};fineMM=10;limitKN=100;
  }
@@ -213,10 +218,10 @@ struct MapEditor {
    selection=beforeDrag;explicitSet=wasExplicit;
    if(explicitSet)memcpy(picked,savedPick,sizeof(picked));
   }
-  groupStroke=movingXZ=dragging=placingFree=false;strokeChanged=false;clearPlan();
+  transform.active=false;groupStroke=movingXZ=dragging=placingFree=false;strokeChanged=false;clearPlan();
  }
  void reset(const Scene& s){
-  cancel();clearSelection();groupTool=0;level=0;slice=false;propShift={};atHeight=false;
+  cancel();clearSelection();groupTool=handleMode=0;level=0;slice=false;propShift={};atHeight=false;
   reindex(s);
  }
  int at(Cell c)const{
@@ -243,7 +248,7 @@ struct MapEditor {
  bool undo(Scene& s,bool redo,Options& options){
   if(redo?history.cursor>=history.length:history.cursor<=0)return false;
   auto& v=history.stack[(history.first+history.cursor-(redo?0:1))%MapHistory::limit];
-  int priorRef=reference;
+  int priorRef=reference,priorMode=handleMode;
   cancel();
   if(v.withSelection)for(int i=0;i<s.n;i++)savedPick[i]=selected(s,i);
   if(!history.swap(s,redo,options))return false;
@@ -251,7 +256,7 @@ struct MapEditor {
   if(v.withSelection){
    if(tool==SELECT){
     selectMatching(s,[&](int i){return v.selected[i];});
-    reference=v.reference;screenMode=true;
+    reference=v.reference;screenMode=true;handleMode=priorMode;
    }
    memcpy(v.selected,savedPick,history.temp.n);v.reference=priorRef;
   }
@@ -654,9 +659,9 @@ struct ScreenMarquee {
   return false;
  }
  bool hits(const Scene& s,int i)const{
-  if(s.form[i]==SPHERE)return sphere(s.center(i)-eye,blockSide*.5f);
+  if(s.form[i]==SPHERE)return sphere(s.center(i)-eye,s.side(i)*.5f);
   Profile geometry=occupiedBoxes(s.home[i],s.paint(i));
-  for(int k=0;k<geometry.count;k++)if(piece(geometry.boxes[k],s.form[i]))return true;
+  for(int k=0;k<geometry.count;k++)if(piece(geometry.boxes[k],s.turned(i)?CUBOID:s.form[i]))return true;
   return false;
  }
 };

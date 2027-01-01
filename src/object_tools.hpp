@@ -46,7 +46,7 @@
   }
  } itemEdit;
  static V objectPosition(const Scene& s,int i){
-  auto b=envelope(s.home[i],s.paint(i));
+  auto b=fitBounds(s.home[i],s.paint(i));
   V p=b.center;p.y-=b.half.y+(pitch-blockSide)*.5f;
   if(ab(p.y)<.000001f)p.y=0;
   return p*s.dims.unit();
@@ -76,6 +76,11 @@
     p.member.wall=d.wallMM==wall*(1000*unit)?wall:d.wallMM/(1000*unit);
     if(!(p.member.wall>=.0005f&&p.member.wall<=p.member.maxWall(p.span)))return "Проверьте толщину стенок";
    }
+  }else if((p.form!=BLOCK||p.part)&&d.size.x!=s.side(i)*unit){
+   // Spheres, prisms and fixtures have a single size. Zero in the map
+   // means the unscaled primitive, never a zero-width object.
+   if(!(d.size.x>0))return "Проверьте размер детали";
+   p.diameter=d.size.x==s.dims.edge?0:d.size.x/unit;
   }
   if(!p.validSpan())return "Проверьте размеры детали";
   float volume=paintVolume(p,s.dims.edge);
@@ -85,7 +90,7 @@
   if(!(d.mass>=.000001f&&d.mass<=1.e9f))return "Масса вне диапазона";
   p.kg=d.mass;
   V displacement=(d.location-objectPosition(s,i))*(1.f/unit);
-  auto a=envelope(s.home[i],s.paint(i)),b=envelope(s.home[i],p);
+  auto a=fitBounds(s.home[i],s.paint(i)),b=fitBounds(s.home[i],p);
   displacement.x+=a.center.x-b.center.x;
   displacement.z+=a.center.z-b.center.z;
   displacement.y+=(a.center.y-a.half.y)-(b.center.y-b.half.y);
@@ -136,7 +141,7 @@
   if(reference<0)for(int i=s.n-1;i>=0;i--)if(selected(s,i)){reference=i;break;}
   if(reference<0||reference>=s.n||!selected(s,reference))return false;
   auto heightAt=[&](int i){
-   auto b=envelope(s.home[i],s.paint(i));return b.center.y+mode*b.half.y;
+   auto b=fitBounds(s.home[i],s.paint(i));return b.center.y+mode*b.half.y;
   };
   auto& draft=history.temp;draft=s;
   float target=heightAt(reference);bool changed=false;

@@ -62,6 +62,7 @@ inline void Application::objectFrame(int w,int h){
   label(x,y+275,"Размеры, м",15);
   auto& r=d.ink.member;
   if(d.ink.form==CUBOID){
+   if(d.ink.turned())label(x+wide,y+275,"Локальные оси",13,muted,2);
    number(x,y+292,wide,"X    Длина",d.size.x,.01f*unit,80*pitch*unit,.001f,"%.3f");
    number(x,y+326,wide,"Y    Высота",d.size.y,.01f*unit,64*pitch*unit,.001f,"%.3f");
    number(x,y+360,wide,"Z    Глубина",d.size.z,.01f*unit,80*pitch*unit,.001f,"%.3f");
@@ -76,10 +77,12 @@ inline void Application::objectFrame(int w,int h){
     number(x,y+433,wide,"Стенка, мм",d.wallMM,.5f*unit,maxMM,.1f,"%.2f");
    }
   }else{
-   formatText(msg,"%.5g × %.5g × %.5g",d.size.x,d.size.y,d.size.z);
-   label(x,y+310,msg,16,mint);
-   label(x,y+349,"Для этой формы размер",14,muted);
-   label(x,y+372,"задаёт масштаб карты.",14,muted);
+   if(d.ink.form==BLOCK&&!part){
+    formatText(msg,"%.5g × %.5g × %.5g",d.size.x,d.size.y,d.size.z);
+    label(x,y+310,msg,16,mint);
+   }else number(x,y+292,wide,d.ink.form==SPHERE?"Диаметр":"Размер",d.size.x,.01f*unit,64*pitch*unit,.001f,"%.3f");
+   label(x,y+349,"9    Выделите деталь",14,muted);
+   label(x,y+372,"N    Потяните за квадрат на оси",14,muted);
    if(prismForm(d.ink.form)&&btn(x,y+398,wide,28,"Повернуть призму",0,14))d.ink.form=d.ink.form==PRISM?PRISM_X:PRISM;
   }
  }else{
@@ -137,7 +140,7 @@ inline void Application::objectFrame(int w,int h){
   }else notify(error);
  }
  auto& shown=d.open?draft:scene;
- for(int i=0;i<shown.n;i++)poses[i]={shown.center(i),{0,0,0,1}};
+ for(int i=0;i<shown.n;i++)poses[i]=shown.pose(i);
  renderer.draw(cam,poses,shown,id,w,h,&map);
  renderer.overlay();input.reset();
 }
