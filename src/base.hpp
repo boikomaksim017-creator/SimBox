@@ -284,10 +284,12 @@ struct Paint {
  float kg;int form;int recipe:16,part:16;
  V span; // Full cuboid dimensions in solver units. Other forms ignore these.
  Member member;
+ V shift; // Subcell offset from the grid reservation, in solver units.
+ bool shifted()const{return shift.x!=0||shift.y!=0||shift.z!=0;}
  const char* shapeTitle()const{return member.kind?memberName(member.kind):formTitle(form);}
  Profile profile()const{return Profile::build(member,span);}
  void yaw(){
-  if(form==CUBOID){span={span.z,span.y,span.x};member.yaw();}
+  if(form==CUBOID){span={span.z,span.y,span.x};shift={-shift.z,shift.y,shift.x};member.yaw();}
   else if(prismForm(form))form=form==PRISM?PRISM_X:PRISM;
  }
  bool validSpan()const{
@@ -310,7 +312,7 @@ constexpr Material palette[materialCount]={
 };
 inline bool samePaint(Paint a,Paint b){
  Surface x=a.surface,y=b.surface;
- if(!(a.member==b.member))return false;
+ if(!(a.member==b.member)||a.shift.x!=b.shift.x||a.shift.y!=b.shift.y||a.shift.z!=b.shift.z)return false;
  if(a.form==CUBOID&&(a.span.x!=b.span.x||a.span.y!=b.span.y||a.span.z!=b.span.z))return false;
  return a.recipe==b.recipe&&a.part==b.part&&a.form==b.form&&a.kg==b.kg&&x.kind==y.kind&&x.bond==y.bond&&x.hardness==y.hardness&&x.friction==y.friction&&x.restitution==y.restitution;
 }
@@ -417,10 +419,15 @@ template<class F> bool visitCells(Cell origin,Cell size,F visit){
 inline V solidCenter(V anchor,Paint p){
  if(p.form!=CUBOID)return anchor-V{0,prismForm(p.form)?blockSide/6:0,0};
  Cell size=footprint(p);
- V center=anchor+V{(size.x-1)*pitch,p.span.y-blockSide,(size.z-1)*pitch}*.5f;
+ V center=anchor+V{(size.x-1)*pitch,p.span.y-blockSide,(size.z-1)*pitch}*.5f+p.shift;
  return p.member.profile()?center+p.profile().centroid:center;
 }
+constexpr int MAX_CONNECTIONS=MAX_N*3;
+struct Connection {int a,b;float limit;}; // Unordered pair of scene indices, strength in kN.
 struct Scene {
+ int jointCount;
+ Connection joints[MAX_CONNECTIONS];
+ V shift[MAX_N];
  V span[MAX_N];Member member[MAX_N];
  Dimensions dims;
  Limits limits;
@@ -450,12 +457,28 @@ struct Scene {
  }
  Options inWorld(Options o)const{o.unitScale=dims.unit();o.gravity/=o.unitScale;return o;}
  int preset,n,count,phase; V home[MAX_N];float kg[MAX_N];Surface surface[MAX_N];Event events[MAX_SHOTS];
- Paint paint(int i)const{return {surface[i],kg[i],form[i],recipe[i],part[i],span[i],member[i]};}
- void set(int i,Paint m){member[i]=m.member;span[i]=m.form==CUBOID?m.span:V{};part[i]=m.part;recipe[i]=m.recipe;form[i]=m.form;surface[i]=m.surface;kg[i]=m.kg;}
+ Paint paint(int i)const{return {surface[i],kg[i],form[i],recipe[i],part[i],span[i],member[i],shift[i]};}
+ void set(int i,Paint m){
+  shift[i]=m.form==CUBOID?m.shift:V{};span[i]=m.form==CUBOID?m.span:V{};
+  member[i]=m.member;part[i]=m.part;recipe[i]=m.recipe;
+  form[i]=m.form;surface[i]=m.surface;kg[i]=m.kg;
+ }
  void add(float x,float y,float z,float mass=blockKg){if(!limits.blocks)limits=Limits::standard();if(n>=limits.blocks)return;if(!n&&!dims.edge)dims=Dimensions::standard();set(n,palette[0].paint);kg[n]=mass;home[n++]={x*pitch,(y+.5f)*pitch,z*pitch};}
- void erase(int i){--n;home[i]=home[n];set(i,paint(n));}
+ void erase(int i){
+  --n;home[i]=home[n];set(i,paint(n));
+  // Remove incident connections and follow the last piece into its new slot.
+  int out=0;
+  for(int k=0;k<jointCount;k++){
+   Connection c=joints[k];
+   if(c.a==i||c.b==i)continue;
+   if(c.a==n)c.a=i;
+   if(c.b==n)c.b=i;
+   joints[out++]=c;
+  }
+  jointCount=out;
+ }
  void make(int type){
-  limits=Limits::standard();recipes={};dims=Dimensions::standard();n=count=0;preset=type;phase=type==2?1:type==0?2:0;
+  limits=Limits::standard();recipes={};dims=Dimensions::standard();n=count=jointCount=0;preset=type;phase=type==2?1:type==0?2:0;
   if(type==3)return;
   if(type==4){apartments();return;}
   if(type==0){
@@ -489,3 +512,4 @@ struct Scene {
 };
 
 #include "apartments.hpp"
+#include "world_fit.hpp"

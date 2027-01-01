@@ -7,10 +7,11 @@ inline bool Application::overInstruments()const{
 inline void Application::setForm(int shape){
  Paint& ink=map.brush;
  float density=ink.kg/paintVolume(ink,scene.dims.edge);
- ink.part=0;ink.form=shape;ink.member={};
+ ink.shift={};ink.part=0;ink.form=shape;ink.member={};
  ink.span=shape==CUBOID?map.meters*(1.f/scene.dims.unit()):V{};
  ink.kg=clamp(density*paintVolume(ink,scene.dims.edge),.000001f,1.e9f);
- if(shape)notify("Свободное тело   /   Модель Блоки   /   Без сварки");
+ if(shape==CUBOID)notify("9    Выделите две детали, чтобы их соединить");
+ else if(shape)notify("Свободное тело   /   Модель Блоки");
 }
 inline void Application::setMaterial(int kind){
  meter.densityInput=true;

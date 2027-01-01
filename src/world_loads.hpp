@@ -21,6 +21,7 @@ struct LoadPath {
  double weight,ground;
  bool overflow;
  static bool available(const Scene& scene){
+  if(scene.jointCount)return true;
   for(int i=0;i<scene.n;i++)if(scene.member[i].kind)return true;
   return false;
  }
@@ -300,6 +301,12 @@ struct FrameRest {
   for(int i=0;i<s.n;i++){
    const auto& r=loads.item[i];
    for(int k=r.begin;k<r.end;k++)group[root(i)]=root(loads.links[k].below);
+  }
+  // Plain cuboids can also be welded without an explicit profile.
+  // Leave unrelated loose cuboids on their original contact solver.
+  if(s.jointCount<=MAX_CONNECTIONS)for(int k=0;k<s.jointCount;k++){
+   auto c=s.joints[k];
+   if(c.a>=0&&c.a<s.n&&c.b>=0&&c.b<s.n)frame[root(c.a)]=frame[root(c.b)]=true;
   }
   for(int i=0;i<s.n;i++){
    const auto& r=loads.item[i];int g=group[i]=root(i);

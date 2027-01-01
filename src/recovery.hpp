@@ -39,7 +39,7 @@ struct Recovery {
  const char* framesPath()const{return testing?"Test-Frames.sbd":"SimBox-Frames.sbd";}
  const char* scratchPath()const{return testing?"Test-Resume.tmp":"SimBox-Resume.tmp";}
  bool testing;
- static constexpr u32 magic=0x52425853,version=903;
+ static constexpr u32 magic=0x52425853,version=904;
  static constexpr u32 layout=sizeof(Particle)*127+sizeof(Options)*13+sizeof(ShardWorld::Fragment)*31+sizeof(Scene);
  bool inspect(bool test=false){
   testing=test;enabled=true;pending=warning=false;last={};savedAt=seconds();
@@ -87,6 +87,9 @@ struct Recovery {
   f.many(s.pieces,s.pieceCount+1);f.many(s.owner,n);f.one(s.largest);f.one(s.linksLost);
   f.many(s.grounded,n);f.one(s.awake);f.one(s.previous);f.one(s.fired);f.one(s.recheck);
   f.many(s.damage,n);f.many(s.body,n);f.many(s.now,n);f.many(s.released,n);
+  auto& c=s.connections;int joints=s.scene.jointCount;
+  f.one(c.broken);f.many(c.brokenAt,joints);f.many(c.peak,joints);f.many(c.demand,joints);
+  if(!f.ok||c.broken<0||c.broken>joints)return false;
   f.one(g.broken);f.many(g.degree,n);f.many(g.joints,g.count);
   if(!f.ok)return false;
   if(f.reading){

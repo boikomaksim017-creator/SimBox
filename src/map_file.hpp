@@ -15,7 +15,9 @@ using PathChar=char;
 // SBX1, little endian. Persist the experiment, never process state, device
 // identifiers, hidden cells, temporary files, or stale data beyond the counts.
 struct MapFile {
- // v11 appends a size table to v9/v10. v12 appends the section descriptors.
+ // v11 appends a size table to v9/v10. v12 appends section descriptors.
+ // v13 adds one shift per piece, a 32-bit connection count and that many
+ // {a,b,limit} records. Earlier maps keep their original binary layout.
  struct Record {
   Cell cell;
   struct {Surface surface;float kg;int form;int recipe:16,part:16;} paint;
@@ -32,9 +34,12 @@ struct MapFile {
   ImpactConfig impact;
   Limits limits;Recipes recipes;int spatialMM;
   Record blocks[MAX_N];
-  V extension[MAX_N];Member members[MAX_N];
+  V extension[MAX_N];Member members[MAX_N];V shifts[MAX_N];
+  int jointCount;Connection joints[MAX_CONNECTIONS];
  } data;
- static constexpr u32 header=sizeof(Data)-(sizeof(Record)+sizeof(V)+sizeof(Member))*MAX_N;
+ static constexpr u32 header=sizeof(Data)-(sizeof(Record)+2*sizeof(V)+sizeof(Member))*MAX_N
+  -sizeof(int)-sizeof(Connection)*MAX_CONNECTIONS;
+ static_assert(sizeof(Connection)==12);
  static_assert(sizeof(Record)==44&&sizeof(Event)==76&&header==132+76*MAX_SHOTS+36+sizeof(Limits)+sizeof(Recipes));
  byte used[mapVolume];
  PathChar path[1024],temporary[1032];
@@ -42,32 +47,47 @@ struct MapFile {
  static bool valid(V v){return range(v.x,-1.e6f,1.e6f)&&range(v.y,-1.e6f,1.e6f)&&range(v.z,-1.e6f,1.e6f);}
  static bool valid(Paint p){
   Surface s=p.surface;
+  if(!valid(p.shift)||(p.form!=CUBOID&&p.shifted()))return false;
   return (!p.part||(p.form==BLOCK&&p.part>0&&p.part<2048&&(p.part&15)>=1&&(p.part&15)<=SHELVES))&&s.kind>=0&&s.kind<materialCount&&p.form>=BLOCK&&p.form<=CUBOID&&p.validSpan()&&range(p.kg,.000001f,1.e9f)&&range(s.bond,0,10)
    &&range(s.hardness,.05f,10)&&range(s.friction,0,2)&&range(s.restitution,0,1);
  }
- u32 size()const{return header+data.n*(sizeof(Record)+(data.version>=11?sizeof(V):0)+(data.version==12?sizeof(Member):0));}
  // Packed size table begins immediately after the used records, independent
  // of MAX_N. Read it only after checking n and the exact file length.
  u32 spanOffset(int i)const{return header+data.n*sizeof(Record)+i*sizeof(V);}
  u32 memberOffset(int i)const{return spanOffset(data.n)+i*sizeof(Member);}
+ u32 shiftOffset(int i)const{return memberOffset(data.n)+i*sizeof(V);}
+ u32 jointOffset(int k)const{return shiftOffset(data.n)+sizeof(int)+k*sizeof(Connection);}
+ int jointCount()const{
+  if(data.version!=13)return 0;
+  int n;memcpy(&n,(const byte*)&data+shiftOffset(data.n),sizeof(n));return n;
+ }
+ u32 size()const{
+  if(data.n<0||data.n>MAX_N)return 0;
+  if(data.version<11)return spanOffset(0);
+  if(data.version==11)return memberOffset(0);
+  if(data.version==12)return shiftOffset(0);
+  int count=jointCount();
+  return count>=0&&count<=MAX_CONNECTIONS?jointOffset(count):0;
+ }
  Paint ink(int i)const{
   auto& p=data.blocks[i].paint;
   Paint result={p.surface,p.kg,p.form,p.recipe,p.part};
-  if(data.version==12)memcpy(&result.member,(const byte*)&data+memberOffset(i),sizeof(Member));
+  if(data.version==13)memcpy(&result.shift,(const byte*)&data+shiftOffset(i),sizeof(V));
+  if(data.version>=12)memcpy(&result.member,(const byte*)&data+memberOffset(i),sizeof(Member));
   if(data.version>=11)memcpy(&result.span,(const byte*)&data+spanOffset(i),sizeof(V));
   return result;
  }
  u32 checksum()const{
   const byte* bytes=(const byte*)&data;
   u32 value=2166136261u;
-  for(u32 i=12;i<size();++i)value=(value^bytes[i])*16777619u;
+  for(u32 i=12,end=size();i<end;++i)value=(value^bytes[i])*16777619u;
   return value;
  }
  bool verify(u32 length){
   const Data& d=data;
-  if(length<header||d.magic!=0x31584253u||(d.version<9||d.version>12)||d.spatialMM<10||d.spatialMM>500||!d.limits.valid()||d.n>d.limits.blocks||!d.recipes.valid()||!d.impact.valid()||(!d.nodes&&d.impact.enabled)||!d.air.valid()||!d.dims.valid()||!d.detail.valid()||d.nodes<0||d.nodes>1||d.quality<0||d.quality>2||
+  if(length<header||d.magic!=0x31584253u||(d.version<9||d.version>13)||d.spatialMM<10||d.spatialMM>500||!d.limits.valid()||d.n>d.limits.blocks||!d.recipes.valid()||!d.impact.valid()||(!d.nodes&&d.impact.enabled)||!d.air.valid()||!d.dims.valid()||!d.detail.valid()||d.nodes<0||d.nodes>1||d.quality<0||d.quality>2||
     d.n<0||d.n>MAX_N||d.count<0||d.count>MAX_SHOTS||d.phase<0||d.phase>3||
-    d.preset<0||d.preset>4||length!=size()||checksum()!=d.checksum)return false;
+    d.preset<0||d.preset>4||(d.version==13&&length<jointOffset(0))||length!=size()||checksum()!=d.checksum)return false;
   if(d.duration<1||d.duration>60||d.hz<10||d.hz>1000||d.rate<1||d.rate>d.hz||
     d.sub<1||d.sub>8||d.iterations<1||d.iterations>8||!range(d.gravity,0,50)||
     !range(d.drag,0,3)||!range(d.friction,0,1)||!range(d.restitution,0,1)||!range(d.strength,.1f,5))return false;
@@ -92,9 +112,10 @@ struct MapFile {
     if(!range(e.diameter,.05f,d.limits.diameter)||!d.recipes.matches(e)||!e.validBall(d.limits)||ab(e.mass-e.massKg())>.00001f*e.massKg())return false;
    }else if(e.projectile!=0||e.radius<.5f||e.power<1)return false;
   }
-  return true;
+  return d.version<13||verifyAssembly();
  }
  bool encode(const Scene& scene,const Options& settings){
+  if(scene.jointCount<0||scene.jointCount>MAX_CONNECTIONS)return false;
   if(scene.n<0||scene.n>MAX_N||scene.count<0||scene.count>MAX_SHOTS)return false;
   memset(&data,0,sizeof(data));Data& d=data;
   d.magic=0x31584253u;d.version=9;d.spatialMM=settings.spatialMM;d.limits=scene.limits;d.recipes=scene.recipes;d.impact=settings.impact;d.air=settings.air;d.dims=scene.dims;d.detail=settings.detail;d.nodes=settings.nodes;d.quality=settings.quality;d.n=scene.n;d.count=scene.count;d.phase=scene.phase;d.preset=scene.preset;
@@ -108,11 +129,19 @@ struct MapFile {
   for(int i=0;i<d.n;i++){
    Paint p=scene.paint(i);
    d.blocks[i]={gridCell(scene.home[i],scene.phase),{p.surface,p.kg,p.form,p.recipe,p.part}};
-   if(p.member.kind)d.version=12;
+   if(p.shifted())d.version=13;
+   else if(p.member.kind&&d.version<12)d.version=12;
    else if(p.form==CUBOID&&d.version<11)d.version=11;
    else if(p.part&&d.version==9)d.version=10;
   }
-  if(d.version==12)for(int i=0;i<d.n;i++)
+  if(scene.jointCount)d.version=13;
+  if(d.version==13){
+   byte* bytes=(byte*)&data;
+   memcpy(bytes+shiftOffset(0),scene.shift,d.n*sizeof(V));
+   memcpy(bytes+shiftOffset(d.n),&scene.jointCount,sizeof(int));
+   memcpy(bytes+jointOffset(0),scene.joints,scene.jointCount*sizeof(Connection));
+  }
+  if(d.version>=12)for(int i=0;i<d.n;i++)
    memcpy((byte*)&data+memberOffset(i),scene.member+i,sizeof(Member));
   if(d.version>=11)for(int i=0;i<d.n;i++)if(scene.form[i]==CUBOID)
    memcpy((byte*)&data+spanOffset(i),scene.span+i,sizeof(V));
@@ -124,10 +153,54 @@ struct MapFile {
   scene.dims=d.dims;o.unitScale=d.dims.unit();scene.n=d.n;scene.count=d.count;scene.phase=d.phase;scene.preset=d.preset;
   for(int i=0;i<scene.count;i++)scene.events[i]=d.events[i];
   for(int i=0;i<scene.n;i++){scene.home[i]=position(d.blocks[i].cell,d.phase);scene.set(i,ink(i));}
+  scene.jointCount=jointCount();
+  if(scene.jointCount)memcpy(scene.joints,(const byte*)&data+jointOffset(0),scene.jointCount*sizeof(Connection));
   o.spatialMM=d.spatialMM;o.impact=d.impact;o.air=d.air;o.detail=d.detail;o.nodes=d.nodes!=0;o.quality=d.quality;
   if(o.nodes){o.video=false;o.device=0;}
   o.duration=d.duration;o.hz=d.hz;o.rate=d.rate;o.sub=d.sub;o.iterations=d.iterations;
   o.gravity=d.gravity;o.drag=d.drag;o.friction=d.friction;o.restitution=d.restitution;o.strength=d.strength;
+ }
+ // A v13 file may have disjoint grid reservations but overlapping physical
+ // pieces. Check it in isolation before touching the scene or its history.
+ struct AssemblyCheck {
+  Scene s;
+  SolidSweep sweep;
+  static constexpr u32 slots=1u<<18;
+  static_assert(slots>=2*MAX_CONNECTIONS);
+  u32 pairs[slots];
+  bool valid(){
+   bool shifted=false;
+   for(int i=0;i<s.n;i++)if(s.paint(i).shifted()){
+    if(!fitsMap(s,i))return false;
+    shifted=true;
+   }
+   if(shifted&&!sweep.pairs(s,[&](int a,int b){
+    return (!s.paint(a).shifted()&&!s.paint(b).shifted())||!solidsOverlap(s,a,b);
+   }))return false;
+   memset(pairs,0,sizeof(pairs));
+   for(int k=0;k<s.jointCount;k++){
+    Connection c=s.joints[k];
+    int a=minv(c.a,c.b),b=maxv(c.a,c.b);
+    if(a<0||b>=s.n||a==b||!range(c.limit,.01f,1.e8f))return false;
+    V point;
+    if(!jointContact(s,a,b,point))return false;
+    // Unordered endpoint pair. Zero is reserved for an empty slot.
+    u32 key=a*MAX_N+b,pos=hash32(key)&(slots-1);
+    while(pairs[pos]){
+     if(pairs[pos]==key)return false;
+     pos=(pos+1)&(slots-1);
+    }
+    pairs[pos]=key;
+   }
+   return true;
+  }
+ };
+ bool verifyAssembly(){
+  AssemblyCheck* test=(AssemblyCheck*)malloc(sizeof(AssemblyCheck));
+  if(!test)return false;
+  Options tmp={};unpack(test->s,tmp);
+  bool ok=test->valid();
+  free(test);return ok;
  }
  void quick(int slot){
   char name[64];formatText(name,"SimBox-Map-%02d.sbx",slot);

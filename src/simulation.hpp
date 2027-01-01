@@ -123,6 +123,7 @@ inline Q compose(Q a,Q b){
  V axis=V{a.x,a.y,a.z}*b.w+V{b.x,b.y,b.z}*a.w+cross({a.x,a.y,a.z},{b.x,b.y,b.z});
  return {axis.x,axis.y,axis.z,a.w*b.w-a.x*b.x-a.y*b.y-a.z*b.z};
 }
+#include "world_connections.hpp"
 struct Piece {
  V home,center,pivot,axis,velocity;
  double massKg,inertiaKgM2;
@@ -158,7 +159,7 @@ struct Piece {
 };
 struct Simulation {
  Flight flights[MAX_SHOTS];
- ProbeTrack probe;LoadPath loads;FrameRest rest;
+ ProbeTrack probe;LoadPath loads;FrameRest rest;Connections connections;
  LocalTrace local;
  Options opt;Scene scene;Compute compute;Cache cache;
  int n,tick,moving,grid[BUCKETS+MAX_N],pieceCount;
@@ -173,9 +174,10 @@ struct Simulation {
  double startTime,elapsed,estimate;int endTick;
  const char* error;
  MassFrame heaviest()const{
-  if(largest<0){MassFrame m={};m.struts=opt.nodes?lattice.fractures:0;m.total=structure.count;m.failed=structure.broken;return m;}
-  MassProperties measured={};float angle=0,peak=0;int guided=0;
+  if(largest<0){MassFrame m={};m.struts=opt.nodes?lattice.fractures:0;m.total=structure.count+scene.jointCount;m.failed=structure.broken+connections.broken;return m;}
+  MassProperties measured={};float angle=0,peak=0;int guided=0;bool supported=grounded[largest];
   for(int i=0;i<n;++i)if(owner[i]==largest){
+   if(scene.jointCount&&rest.active(i))supported=true;
    measured.add(pos(body[i]),scene.kg[i]);if(body[i].part)guided=body[i].part;
    Q q=now[i].q;angle=maxv(angle,opt.nodes?(1.f-body[i].axis[1].y)*.5f:q.x*q.x+q.z*q.z);
   }
@@ -183,9 +185,13 @@ struct Simulation {
    const Joint& e=structure.joints[j];
    if(!e.broken&&owner[e.a]==largest)peak=maxv(peak,e.demand);
   }
-  MassFrame m={measured.center(),{},float(measured.kg),grounded[largest]?-1-largest:1+largest,false};
+  for(int k=0;k<scene.jointCount;k++){
+   auto c=scene.joints[k];
+   if(connections.brokenAt[k]<0&&owner[c.a]==largest)peak=maxv(peak,connections.demand[k]/c.limit);
+  }
+  MassFrame m={measured.center(),{},float(measured.kg),supported?-1-largest:1+largest,false};
   m.angle=float(acos(clamp(1.-2.*angle,-1.,1.)));m.demand=peak;
-  m.total=structure.count;m.failed=structure.broken;m.struts=opt.nodes?lattice.fractures:0;
+  m.total=structure.count+scene.jointCount;m.failed=structure.broken+connections.broken;m.struts=opt.nodes?lattice.fractures:0;
   if(guided&&pieces[guided].hinged){m.pivot=pieces[guided].pivot;m.bearing=true;}
   return m;
  }
@@ -202,6 +208,7 @@ struct Simulation {
    }
    if(count>1&&kg>best){best=kg;largest=i;}
   }
+  if(scene.jointCount)largest=connections.heaviest(scene,owner,grounded);
  }
  void detect(){compute.detect();}
  bool flightFailure(){return fail("Не хватило памяти для записи траектории снаряда");}
@@ -281,6 +288,8 @@ struct Simulation {
   float scale=width>0?1.f/(maxv(1.04f,width)+.026f):1.f;
   for(int i=0;i<n;i++)body[i].cellScale=scale;
   structure.build(scene,opt.strength);
+  rest.prepare(loads,scene,opt,now,structure.degree);
+  if(!connections.prepare(scene,now,loads,rest))return fail("Проверьте стыки и пределы нагрузок");
   labelComponents();
   if(opt.nodes){
    Options settings=opt;if(scanning){settings.quality=0;settings.iterations=1;}
@@ -291,7 +300,6 @@ struct Simulation {
    auto& f=structure.joints[k];f.measure(f.direction(),opt.strength);
    if(f.demand>1)awake=true;
   }
-  rest.prepare(loads,scene,opt,now,structure.degree);
   previous=heaviest();
   probe.reset(n);memset(lattice.debris.normalImpulse,0,n*sizeof(float));
   if(rest.enabled)for(int i=0;i<n;i++)if(rest.active(i))
@@ -734,7 +742,7 @@ struct Simulation {
    a.omega=axis3(v[i].r);
   }
  }
- bool integrate(float h,int passes){
+ bool integrate(float h,int passes,int slice=0){
   rest.update(body,n);
   float damp=1.f/(1+opt.airDrag()*h);
   for(int j=1;j<=pieceCount;j++)if(pieces[j].active){
@@ -760,6 +768,11 @@ struct Simulation {
    }
   }
   solveJoints(h);
+  if(scene.jointCount){
+   double time=(tick+(slice+1.)/opt.slices())/(opt.hz*opt.sub);
+   int failed=connections.solve(scene,opt,now,body,rest,structure.velocity,h,time);
+   if(failed){linksLost+=failed;labelComponents();}
+  }
   for(int i=0;i<n;i++)body[i].normalImpulse=0;
   for(int i=0;i<n;i++){
    auto& a=body[i];if(a.pinned)continue;
@@ -955,7 +968,7 @@ struct Simulation {
    for(int s=0;s<slices;s++){
     if(!fly(s,slices,frequency))return flightFailure();
     if(!awake)continue;
-    if(!integrate(dt/slices,s+1==slices?opt.iterations:1))
+    if(!integrate(dt/slices,s+1==slices?opt.iterations:1,s))
      return fail("Ошибка вычислителя. Расчёт прерван");
     if(recheck)supports();
    }

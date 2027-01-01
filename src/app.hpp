@@ -193,7 +193,7 @@ struct Application {
  }
  void faultBanner(){
   if(!fault)return;
-  float w=width(fault,14)+71,x=(W-w)*.5f,y=69;
+  float w=width(fault,14)+71,x=(W-w)*.5f,y=building&&mode==EDIT?169.f:69.f;
   box(x,y,w,42,0xff381f22);label(x+16,y+21,fault,14,0xffba91);
   if(closeX(x+w-37,y+6)){fault=nullptr;input.click=false;}
  }
@@ -320,6 +320,12 @@ struct Application {
  void setForm(int shape);
  void setMaterial(int kind);
  void studioPointer();
+ void screenSelect();
+ void drawSelection();
+ void selectionPanel();
+ void connectionOverlay(bool replay);
+ int shownJoint;
+ bool materialTab;
  void mapFocus(bool top=false);
  void mapChanged(bool focus=false);
  void changeTool(int tool);
@@ -472,7 +478,7 @@ struct Application {
    if(btn(W-335,11,139,35,"Экспорт    V",2,14))showVideo();
    if(btn(W-186,11,166,35,"В редактор    Esc"))edit();
   }
-  else{label(W-108,29,"v0.12.0",13,muted,2);if(btn(W-94,12,74,34,"Tab",0,14))hidden=true;}
+  else{label(W-108,29,"v0.13.0",13,muted,2);if(btn(W-94,12,74,34,"Tab",0,14))hidden=true;}
  }
  void sidebar(){
   float x=17,y=76,w=213;
@@ -1029,7 +1035,7 @@ struct Application {
    audio.pause();if(offer)recoverPanel();else issuePanel();renderer.draw(cam,poses,scene,-1,winW,winH);
    renderer.overlay();input.reset();return;
   }
-  if(fault&&hover(W*.5f+width(fault,14)*.5f-1.5f,75,30,30)&&input.click){
+  if(fault&&hover(W*.5f+width(fault,14)*.5f-1.5f,building&&mode==EDIT?175.f:75.f,30,30)&&input.click){
    fault=nullptr;input.reset();
   }
   options.unitScale=scene.dims.unit();
@@ -1119,7 +1125,7 @@ struct Application {
   if(mode==PLAYBACK&&playing&&options.nodes&&options.detail.sound)
    audio.tick(sim.lattice.debris.log,t,speed(),cam.p,cam.r);
   else audio.pause();
-  if(!hidden&&mode==PLAYBACK){nodeOverlay();massOverlay();if(!meter.loads)inspector();}
+  if(!hidden&&mode==PLAYBACK){connectionOverlay(true);nodeOverlay();massOverlay();if(!meter.loads)inspector();}
   if(!hidden&&mode!=BAKE)instruments();
   pointer();
   if(modified){sim.estimate=0;map.dirty=true;}

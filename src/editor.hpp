@@ -30,6 +30,7 @@ struct MapHistory {
 enum MapTool {BRUSH,LINE,BOX,FRAME,COAT,ERASE,FILL,PICK,SELECT,STAMP,FIXTURE};
 enum FillMode {FACE_FILL,VOLUME_FILL,EMPTY_FILL};
 struct MapEditor {
+#include "assembly.hpp"
  int object,orientation,wide,tall,depth;
  void chooseObject(int id){
   cancel();tool=FIXTURE;selection.active=false;object=id;
@@ -76,6 +77,10 @@ struct MapEditor {
  int grid[mapVolume];byte planned[mapVolume];
  Cell plan[MAX_N];Paint inks[MAX_N];
  ClipboardBlock clipboard[MAX_N];
+ Connection clipboardJoints[MAX_CONNECTIONS];
+ int copiedJoints;
+ // Scratch storage shared by preview, clipboard indexing and group deletion.
+ int indices[MAX_N],obstacles,shiftedObstacles;
  int amount,copied,turns,tool,level,radius,height,slot;
  bool round,mirrorX,mirrorZ,onSurface,slice,fullHeight,replace;
  bool dragging,strokeChanged,overflow,dirty;
@@ -124,33 +129,76 @@ struct MapEditor {
    grid[address(c)]=value;return true;
   });
  }
- // A selection through either end selects the complete object.
+ // Logical regions select whole objects through either end. Screen selections
+ // can have holes, so their bounding cells alone cannot describe membership.
+ Region selection,beforeDrag;
+ bool screenMode,explicitSet,wasExplicit,additive;
+ byte picked[MAX_N],savedPick[MAX_N];
  bool selected(const Scene& s,int i)const{
+  if(!selection.active)return false;
+  if(explicitSet)return picked[i]!=0;
   Cell c=gridCell(s.home[i],s.phase),end=lastCell(c,footprint(s.paint(i)));
-  return selection.active&&c.x<=selection.b.x&&end.x>=selection.a.x&&
+  return c.x<=selection.b.x&&end.x>=selection.a.x&&
    c.y<=selection.b.y&&end.y>=selection.a.y&&c.z<=selection.b.z&&end.z>=selection.a.z;
+ }
+ void clearSelection(){selection.active=explicitSet=false;}
+ template<class Match> void selectMatching(const Scene& s,Match match){
+  Cell lo={39,63,39},hi={-40,0,-40};
+  for(int i=0;i<s.n;i++){
+   picked[i]=match(i);
+   if(!picked[i])continue;
+   Cell c=gridCell(s.home[i],s.phase);
+   lo=lower(lo,c);hi=upper(hi,lastCell(c,footprint(s.paint(i))));
+  }
+  if(lo.x>hi.x){clearSelection();return;}
+  selection.set(lo,hi);explicitSet=true;
+ }
+ void selectAll(const Scene& s){
+  cancel();screenMode=true;
+  selectMatching(s,[&](int i){return !slice||s.home[i].y<=(level+1)*pitch;});
+ }
+ void beginScreen(const Scene& s,bool adding){
+  beforeDrag=selection;wasExplicit=explicitSet;additive=adding;
+  for(int i=0;i<s.n;i++)savedPick[i]=selected(s,i);
+  dragging=true;paintedDrag=false;
+ }
+ void screenClick(const Scene& s,int hit){
+  selectMatching(s,[&](int i){return (i==hit)!=(additive&&savedPick[i]);});
+ }
+ template<class Match> void screenDrag(const Scene& s,Match match){
+  paintedDrag=true;
+  // Rebuild against the original set on every frame, including when a
+  // growing marquee is pulled back or dragged over the press position.
+  selectMatching(s,[&](int i){
+   return (additive&&savedPick[i])||((!slice||s.home[i].y<=(level+1)*pitch)&&match(i));
+  });
  }
  Paint repaint(const Scene& s,int i)const{
   Paint p=brush;
   if(s.form[i]==CUBOID||p.form==CUBOID){
    float rho=p.kg/paintVolume(p,s.dims.edge);
-   p.form=s.form[i];p.part=s.part[i];p.span=s.span[i];p.member=s.member[i];
+   p.form=s.form[i];p.part=s.part[i];p.span=s.span[i];p.member=s.member[i];p.shift=s.shift[i];
    p.kg=clamp(rho*paintVolume(p,s.dims.edge),.000001f,1.e9f);
   }
   return p;
  }
- Region selection;
  void defaults(){
   meters={2.4f,.3f,.3f};brush=palette[1].paint;tool=BRUSH;radius=0;height=1;slot=1;
-  round=true;onSurface=true;fullHeight=true;
+  round=true;onSurface=true;fullHeight=true;screenMode=true;fineMM=10;limitKN=100;
  }
  void clearPlan(){
   for(int i=0;i<amount;i++)planned[address(plan[i])]=0;
   amount=0;overflow=openContour=blocked=false;
  }
- void cancel(){dragging=false;strokeChanged=false;clearPlan();}
+ void cancel(){
+  if(dragging&&tool==SELECT&&screenMode){
+   selection=beforeDrag;explicitSet=wasExplicit;
+   if(explicitSet)memcpy(picked,savedPick,sizeof(picked));
+  }
+  dragging=false;strokeChanged=false;clearPlan();
+ }
  void reset(const Scene& s){
-  cancel();selection.active=false;level=0;slice=false;
+  cancel();clearSelection();level=0;slice=false;
   memset(grid,0,sizeof(grid));
   for(int i=0;i<s.n;i++)indexBlock(s,i,i+1);
  }
@@ -158,11 +206,11 @@ struct MapEditor {
  void erase(Scene& s,int i){
   indexBlock(s,i,0);
   s.erase(i);
-  if(i<s.n)indexBlock(s,i,i+1);
+  if(i<s.n){indexBlock(s,i,i+1);picked[i]=picked[s.n];}
  }
  void put(Scene& s,Cell c,Paint ink){
   int i=at(c);
-  if(i<0){i=s.n++;s.home[i]=position(c,s.phase);}
+  if(i<0){i=s.n++;s.home[i]=position(c,s.phase);picked[i]=0;}
   else indexBlock(s,i,0);
   s.set(i,ink);indexBlock(s,i,i+1);
  }
@@ -242,11 +290,35 @@ struct MapEditor {
    add(p,brush);
   }
  }
+ // Two unshifted bodies cannot overlap if their grid reservations are
+ // disjoint. Only compare actual shapes when one has a subcell offset.
+ void gatherObstacles(const Scene& s,bool moving){
+  obstacles=shiftedObstacles=0;
+  for(int i=0;i<s.n;i++){
+   if(moving&&selected(s,i))continue;
+   indices[obstacles++]=i;
+   if(s.paint(i).shifted()){
+    indices[obstacles-1]=indices[shiftedObstacles];
+    indices[shiftedObstacles++]=i;
+   }
+  }
+ }
+ bool physicallyFree(const Scene& s,Cell dst,Paint ink,int ignore=-1)const{
+  V p=position(dst,s.phase);
+  if(ink.shifted()&&!fitsMap(s,p,ink))return false;
+  int n=ink.shifted()?obstacles:shiftedObstacles;
+  for(int k=0;k<n;k++){
+   int i=indices[k];
+   if(i!=ignore&&solidsOverlap(p,ink,s.home[i],s.paint(i)))return false;
+  }
+  return true;
+ }
  void preview(const Scene& s,Cell a,Cell b){
   clearPlan();
   if(placingBar())add(b,brush);
   else if(tool==FIXTURE)placeObject(s,b);
   else if(tool==STAMP){
+   if(s.jointCount+copiedJoints>MAX_CONNECTIONS){overflow=true;return;}
    for(int i=0;i<copied;i++){
     Cell p=clipboard[i].offset;
     Paint ink=clipboard[i].ink;ink.part=rotatedPart(ink.part,turns);
@@ -261,16 +333,23 @@ struct MapEditor {
   else if(tool!=PICK&&tool!=SELECT)path(a,b,s.phase);
   // A cuboid is indivisible, including under a multi-cell erase or coat.
   // Reserve every cell before changing history or mutating the scene.
+  bool placing=tool!=ERASE&&tool!=COAT&&(tool!=FILL||fillMode==EMPTY_FILL);
+  if(placing&&amount)gatherObstacles(s,false);
   for(int k=0;k<amount&&!overflow;k++){
    int id=at(plan[k]);
    if(tool==ERASE)continue;
+   // Never attach a copied joint to an existing piece skipped by the stamp.
+   if(tool==STAMP&&copiedJoints&&id>=0){blocked=true;break;}
    if(id>=0&&s.form[id]==CUBOID){
     if(tool==COAT||tool==FILL){inks[k]=repaint(s,id);continue;}
     if(!(replace&&placingBar()&&equal(plan[k],gridCell(s.home[id],s.phase))))
      blocked=true;
    }
+   if(inks[k].form==CUBOID&&(!inks[k].validSpan()||!inside(lastCell(plan[k],footprint(inks[k]))))){
+    overflow=true;break;
+   }
+   if(placing&&!removeAt(k)&&action(s,k)&&!physicallyFree(s,plan[k],inks[k],id))blocked=true;
    if(inks[k].form!=CUBOID)continue;
-   if(!inks[k].validSpan()||!inside(lastCell(plan[k],footprint(inks[k])))){overflow=true;break;}
    bool fits=visitCells(plan[k],footprint(inks[k]),[&](Cell c){
     int other=at(c);
     return other<0||(placingBar()&&replace&&other==id);
@@ -305,9 +384,15 @@ struct MapEditor {
    if(i>=0&&s.form[i]==CUBOID&&(tool==COAT||tool==FILL))s.set(i,inks[k]);
    else put(s,plan[k],inks[k]);
   }
+  if(s.jointCount)pruneJoints(s);
+  if(tool==STAMP&&amount==copied)for(int k=0;k<copiedJoints;k++){
+   Connection c=clipboardJoints[k];
+   s.joints[s.jointCount++]={at(plan[c.a]),at(plan[c.b]),c.limit};
+  }
   return true;
  }
  void select(Cell a,Cell b){
+  explicitSet=false;
   Cell lo,hi;bounds(a,b,lo,hi);
   if(fullHeight){lo.y=0;hi.y=slice?level:mapHeight-1;}
   lo=upper(lo,{-40,0,-40});selection.set(lo,upper(lo,lower(hi,{39,mapHeight-1,39})));
@@ -318,50 +403,154 @@ struct MapEditor {
  }
  bool editSelected(Scene& s,bool remove,bool bondOnly=false){
   if(!selection.active)return false;
+  if(remove){
+   if(!selectionCount(s))return false;
+   history.mark(s);
+   // Compact once even when deleting thousands of interconnected pieces.
+   int n=0;
+   for(int i=0;i<s.n;i++){
+    if(selected(s,i)){indices[i]=-1;continue;}
+    if(n!=i){s.home[n]=s.home[i];s.set(n,s.paint(i));}
+    indices[i]=n++;
+   }
+   int count=0;
+   for(int k=0;k<s.jointCount;k++){
+    Connection c=s.joints[k];int a=indices[c.a],b=indices[c.b];
+    if(a>=0&&b>=0)s.joints[count++]={a,b,c.limit};
+   }
+   s.jointCount=count;s.n=n;
+   memset(grid,0,sizeof(grid));
+   for(int i=0;i<s.n;i++)indexBlock(s,i,i+1);
+   clearSelection();dragging=false;dirty=true;s.preset=3;
+   return true;
+  }
   bool changed=false;
   for(int i=s.n-1;i>=0;i--)if(selected(s,i)){
    Paint ink=repaint(s,i);
    if(bondOnly){if(s.form[i])continue;ink=s.paint(i);ink.surface.bond=brush.surface.bond;}
-   if(!remove&&samePaint(s.paint(i),ink))continue;
+   if(samePaint(s.paint(i),ink))continue;
    if(!changed)history.mark(s);
-   if(remove)erase(s,i);else s.set(i,ink);
+   s.set(i,ink);
    dirty=changed=true;s.preset=3;
   }
-  if(remove)selection.active=false;
+  if(changed&&s.jointCount)pruneJoints(s);
   return changed;
  }
  bool translate(Scene& s,Cell d){
   if(!selection.active)return false;
-  clearPlan();
+  clearPlan();gatherObstacles(s,true);
   Cell lo={39,63,39},hi={-40,0,-40};
   for(int i=0;i<s.n;i++){
    Cell src=gridCell(s.home[i],s.phase);
    if(!selected(s,i))continue;
    Cell dst={src.x+d.x,src.y+d.y,src.z+d.z};
    Cell size=footprint(s.paint(i));
-   if(!visitCells(dst,size,[&](Cell c){int j=at(c);return j<0||selected(s,j);})){
+   if(!visitCells(dst,size,[&](Cell c){int j=at(c);return j<0||selected(s,j);})||
+      !physicallyFree(s,dst,s.paint(i))){
     clearPlan();return false;
    }
    lo=lower(lo,dst);hi=upper(hi,lastCell(dst,size));add(dst,s.paint(i));
   }
   if(!amount)return false;
   history.mark(s);
-  for(int i=s.n-1;i>=0;i--)if(selected(s,i))erase(s,i);
-  for(int i=0;i<amount;i++)put(s,plan[i],inks[i]);
+  // Keep body IDs stable so internal connections survive the translation.
+  for(int i=0;i<s.n;i++)if(selected(s,i))indexBlock(s,i,0);
+  int k=0;
+  for(int i=0;i<s.n;i++)if(selected(s,i)){
+   s.home[i]=position(plan[k++],s.phase);indexBlock(s,i,i+1);
+  }
+  if(s.jointCount)pruneJoints(s);
   selection.set(lo,hi);s.preset=3;dirty=true;clearPlan();return true;
  }
  bool copy(const Scene& s){
   if(!selection.active||!selectionCount(s))return false;
   Cell origin={39,63,39},end={-40,0,-40};
-  copied=turns=0;
+  copied=copiedJoints=turns=0;
   for(int i=0;i<s.n;i++){
-   Cell c=gridCell(s.home[i],s.phase);if(!selected(s,i))continue;
+   if(!selected(s,i)){indices[i]=-1;continue;}
+   Cell c=gridCell(s.home[i],s.phase);indices[i]=copied;
    origin=lower(origin,c);end=upper(end,lastCell(c,footprint(s.paint(i))));clipboard[copied++]={c,s.paint(i)};
+  }
+  for(int k=0;k<s.jointCount;k++){
+   Connection c=s.joints[k];int a=indices[c.a],b=indices[c.b];
+   if(a>=0&&b>=0)clipboardJoints[copiedJoints++]={a,b,c.limit};
   }
   origin.x+=(end.x-origin.x)/2;origin.z+=(end.z-origin.z)/2;
   for(int j=0;j<copied;j++){
    Cell& c=clipboard[j].offset;c={c.x-origin.x,c.y-origin.y,c.z-origin.z};
   }
   return true;
+ }
+};
+
+// A marquee is a rectangle in perspective, not a region on the ground.
+// Its four slopes are the screen bounds relative to the optical axis,
+// divided by the focal length in pixels. All geometry is in solver units.
+struct ScreenMarquee {
+ static constexpr float nearZ=.12f,farZ=300;
+ V eye,right,up,forward,plane[6];
+ float lowX,highX,lowY,highY;
+ ScreenMarquee(V p,V r,V u,V d,float x0,float x1,float y0,float y1):
+  eye(p),right(r),up(u),forward(d),lowX(minv(x0,x1)),highX(maxv(x0,x1)),
+  lowY(minv(y0,y1)),highY(maxv(y0,y1)){
+  plane[0]=r-d*lowX;plane[1]=d*highX-r;
+  plane[2]=u-d*lowY;plane[3]=d*highY-u;
+  plane[4]=d;plane[5]=d*(-1);
+ }
+ float distance(V point,int k)const{
+  return dot(plane[k],point)+(k==4?-nearZ:k==5?farZ:0.f);
+ }
+ bool sphere(V delta,float radius)const{
+  float x=dot(delta,right),y=dot(delta,up),z=dot(delta,forward);
+  // Closest point to the centre is inside, on a side, or on an edge.
+  float xs[]={0,lowX,highX},ys[]={0,lowY,highY};
+  for(float a:xs)for(float b:ys){
+   float depth=clamp((a*x+b*y+z)/(1+a*a+b*b),nearZ,farZ);
+   V offset={x-clamp(x,lowX*depth,highX*depth),y-clamp(y,lowY*depth,highY*depth),z-depth};
+   if(dot(offset,offset)<=radius*radius)return true;
+  }
+  return false;
+ }
+ bool piece(ProfileBox box,int form)const{
+  V c=box.center-eye,h=box.half;
+  bool inside=true;
+  for(int k=0;k<6;k++){
+   V n=plane[k];float d=distance(c,k);
+   if(d+ab(n.x)*h.x+ab(n.y)*h.y+ab(n.z)*h.z<0)return false;
+   if(d<0)inside=false;
+  }
+  if(inside)return true;
+  // Clip each face to the marquee. Corner tests alone miss a strip through
+  // a large plate, while a projected bounding rectangle can hit empty sky.
+  V corners[8];
+  for(int k=0;k<8;k++){
+   V v={k&1?h.x:-h.x,k&2?h.y:-h.y,k&4?h.z:-h.z};
+   if(k&2){if(form==PRISM)v.x=0;if(form==PRISM_X)v.z=0;}
+   corners[k]=c+v;
+  }
+  constexpr int faces[][4]={{0,1,3,2},{4,5,7,6},{0,1,5,4},{2,3,7,6},{0,2,6,4},{1,3,7,5}};
+  for(auto& face:faces){
+   // Clipping a convex quad by six planes adds at most six vertices.
+   V a[10],b[10];V* src=a;V* dst=b;int n=4;
+   for(int i=0;i<4;i++)src[i]=corners[face[i]];
+   for(int k=0;k<6&&n;k++){
+    int out=0;
+    for(int i=0;i<n;i++){
+     V u=src[i],v=src[(i+1)%n];
+     float du=distance(u,k),dv=distance(v,k);
+     if(du>=0)dst[out++]=u;
+     if((du<0&&dv>0)||(du>0&&dv<0))dst[out++]=u+(v-u)*(du/(du-dv));
+    }
+    V* tmp=src;src=dst;dst=tmp;n=out;
+   }
+   if(n)return true;
+  }
+  return false;
+ }
+ bool hits(const Scene& s,int i)const{
+  if(s.form[i]==SPHERE)return sphere(s.center(i)-eye,blockSide*.5f);
+  Profile geometry=occupiedBoxes(s.home[i],s.paint(i));
+  for(int k=0;k<geometry.count;k++)if(piece(geometry.boxes[k],s.form[i]))return true;
+  return false;
  }
 };
