@@ -27,7 +27,14 @@ inline void Application::enterStudio(){
  meter.reset();field.finish(true);building=true;hidden=false;dragItem=0;selected=mapHover=-1;notice=nullptr;
  map.reset(scene);shownJoint=-1;mapFocus();
 }
+inline void Application::buildMode(bool parts){
+ field.finish(true);notice=nullptr;
+ map.switchWorkspace(scene,parts,meter.densityInput);
+ mapHover=shownJoint=-1;materialTab=false;
+ meter.reset();
+}
 inline void Application::mapChanged(bool focus){
+ map.partCount=map.partSeed=0;
  meter.locked=meter.focus=-1;
  sim.estimate=0;selected=mapHover=-1;
  options.unitScale=scene.dims.unit();
@@ -40,6 +47,9 @@ inline void Application::mapChanged(bool focus){
  if(focus){map.reset(scene);shownJoint=-1;mapFocus();}
 }
 inline void Application::changeTool(int next){
+ if(map.construction&&(next==LINE||next==BOX||next==FRAME||next==FIXTURE)){
+  notify("Этот инструмент доступен в режиме Кубы    K");return;
+ }
  if(next==STAMP&&!map.copied){notify("Сначала выделите область и скопируйте её");return;}
  map.cancel();notice=nullptr;
  if(map.tool==SELECT&&map.selection.active&&next>=COAT&&next<=FILL){
@@ -49,9 +59,7 @@ inline void Application::changeTool(int next){
  map.groupTool=0;map.tool=next;
  if(next!=SELECT)map.handleMode=0;
  if(next==SELECT){map.screenMode=true;materialTab=false;shownJoint=-1;}
- if(map.brush.form==CUBOID&&(next==LINE||next==BOX||next==FRAME||next==FILL||next==COAT))
-  setForm(BLOCK);
- if(next==FILL&&map.fillMode==EMPTY_FILL)map.onSurface=false;
+ if(!map.construction&&next==FILL&&map.fillMode==EMPTY_FILL)map.onSurface=false;
  if(next!=SELECT&&next!=STAMP)map.selection.active=false;
 }
 inline void Application::fileCommand(bool save,bool quick){
@@ -72,7 +80,13 @@ inline void Application::fileCommand(bool save,bool quick){
   if(!file.encode(mapScene(),options)||!file.write()){fault="Ошибка записи .sbx. Проверьте папку и параметры карты";return;}
  }else{
   if(!file.read()){fault="Карта не найдена или файл .sbx повреждён";return;}
-  map.history.mark(scene,&options);file.unpack(scene,options);map.copied=0;syncTools();setMaterial(map.brush.surface.kind);mapChanged(true);
+  map.history.mark(scene,&options);file.unpack(scene,options);map.copied=0;
+  bool parts=false,blocks=false;
+  for(int i=0;i<scene.n;i++){
+   if(scene.form[i]==CUBOID)parts=true;else blocks=true;
+  }
+  if(parts!=blocks&&map.construction!=parts)buildMode(parts);
+  changeTool(BRUSH);syncTools();mapChanged(true);
  }
  map.dirty=false;confirmUntil=0;
  if(quick){
@@ -104,6 +118,7 @@ static RayCell hitCell(const Scene& scene,const MapEditor& m,V eye,V ray){
 }
 #include "screen_selection.hpp"
 #include "free_pointer.hpp"
+#include "part_pointer.hpp"
 #include "dock_pointer.hpp"
 #include "assembly_panel.hpp"
 
@@ -118,7 +133,7 @@ static bool planeCell(const Scene& scene,V p,V ray,Cell origin,int axis,Cell& ou
  return inside(out);
 }
 inline void Application::studioPointer(){
- MapEditor& m=map;mapHover=-1;m.clearPlan();m.flushRow=m.aligned=false;m.propShift={};
+ MapEditor& m=map;mapHover=-1;m.partCount=0;m.clearPlan();m.flushRow=m.aligned=false;m.propShift={};
  if(m.transform.active){
   if(input.blurred||input.right||hidden||meter.loads||meter.ruler)m.cancel();
   else screenSelect();
@@ -176,6 +191,16 @@ inline void Application::studioPointer(){
  }else{
   RayCell hit=hitCell(scene,m,cam.p,ray);
   m.normal=1;m.negative=false;m.planeOffset=0;m.faceSide=1;
+  if(m.partBrush()){partPointer(hit.index);return;}
+  if(m.tool==PICK){
+   mapHover=hit.index;
+   if(input.click&&mapHover>=0){
+    bool whole=m.sampleBrush(scene,mapHover);
+    changeTool(BRUSH);
+    notify(whole?"Материал и свойства скопированы":"Скопирован материал. Форма кисти сохранена");
+   }
+   return;
+  }
   bool singleCube=m.tool==BRUSH&&!m.brush.form&&!m.radius&&m.height==1&&!m.mirrorX&&!m.mirrorZ;
   if(m.continuous()||(m.onSurface&&singleCube&&hit.index>=0&&
        (scene.form[hit.index]==CUBOID||scene.shifted(hit.index)))){
@@ -183,6 +208,10 @@ inline void Application::studioPointer(){
   }
   bool empty=m.tool==FILL&&m.fillMode==EMPTY_FILL;
   bool needsBlock=m.tool==PICK||m.tool==COAT||m.tool==ERASE||(m.tool==FILL&&!empty);
+  if(needsBlock&&m.onSurface&&hit.index>=0&&scene.form[hit.index]==CUBOID){
+   if(input.click)notify("Для работы с этой деталью выберите Конструкции    K");
+   return;
+  }
   if(freeStamp){
    if(hit.index>=0){
     m.normal=hit.axis;m.faceSide=hit.side;stampPoint=cam.p+ray*hit.distance;
@@ -232,11 +261,6 @@ inline void Application::studioPointer(){
  }
  if(!valid){if(!input.hold)m.cancel();return;}
  m.tip=target;mapHover=m.at(target);
- if(m.tool==PICK){
-  if(input.click&&mapHover>=0){m.brush=scene.paint(mapHover);m.brush.shift={};m.brush.orientation={};changeTool(BRUSH);
-   if(m.placingBar())m.syncSize(scene);notify("Материал и свойства скопированы");}
-  return;
- }
  if(input.click&&!m.dragging){
   m.anchor=m.last=target;m.dragging=true;m.strokeChanged=m.paintedDrag=false;
   m.pressX=input.x;m.pressY=input.y;
@@ -291,6 +315,7 @@ static void swatch(float x,float y,u32 c){
 
 // End-view symbols for the sections in the member catalogue.
 static void sectionGlyph(float x,float y,int k,u32 c){
+ if(k==PLAIN){rect(x-9,y-5,18,10,c);return;}
  if(k<=SLAB){
   if(k==COLUMN)rect(x-4,y-9,8,18,c);
   else if(k==BEAM)rect(x-10,y-3,20,6,c);
@@ -316,16 +341,17 @@ inline void Application::studioUI(){
  if(fresh||example){
   m.history.mark(scene,&options);options.flex=0;
   Limits limits=scene.limits;Recipes previous=scene.recipes;
-  if(example)pavilion(scene,m);
+  if(example){if(m.construction)buildMode(false);pavilion(scene,m);}
   else{
    scene.make(3);scene.dims={1.f,1.f};
-   m.autoHeight=true;m.atHeight=false;m.heightM=0;
-   m.alignMode=0;m.replace=false;
-   m.brush=palette[0].paint;setMaterial(0);
+   m.atHeight=m.replace=false;
+   if(m.construction){m.resizeBar(scene,false);m.syncSize(scene);}
+   else{m.brush=palette[0].paint;setMaterial(0);}
   }
   scene.recipes=previous;scene.limits=limits;scene.limits.blocks=maxv(scene.n,limits.blocks);
   syncTools();
-  setMaterial(m.brush.surface.kind);mapChanged(true);m.dirty=true;m.onSurface=true;changeTool(BRUSH);
+  if(!m.construction)setMaterial(m.brush.surface.kind);
+  mapChanged(true);m.dirty=true;m.onSurface=true;changeTool(BRUSH);
  }
  if(open||save)fileCommand(save,false);
  rect(687,15,1,29,border);
@@ -352,40 +378,37 @@ inline void Application::studioUI(){
   }
   m.onSurface=true;m.replace=false;notice=nullptr;
  };
- auto brushes=[&](){
-  if(m.brush.member.kind)setForm(BLOCK);
-  changeTool(BRUSH);
- };
- if(btn(x+7,y+7,49,30,"Кисти",m.tool!=FIXTURE&&!m.framing(),12))brushes();
- if(btn(x+59,y+7,76,30,"Объекты O",m.tool==FIXTURE,12)||(!ctrl&&key['O'])){
-  if(m.tool==FIXTURE)brushes();else{m.chooseObject(1);m.orientation=0;}
- }
- if(btn(x+138,y+7,74,30,"Каркас K",m.framing(),12)||(!ctrl&&key['K'])){
-  if(m.framing())brushes();else selectMember(BEAM);
- }
- if(m.framing()&&!ctrl){
-  for(int i=0;i<10;i++)if(key[int(keys[i][0])]){
-   if(i==BRUSH)brushes();else changeTool(i);
-  }
+ // The mode bar is always visible, including during selection or a
+ // material operation. Input is routed in studioFrame before placement.
+ btn(x+7,y+7,72,30,"Кубы",!m.construction,14);
+ btn(x+83,y+7,128,30,"Конструкции  K",m.construction,13);
+ if(!ctrl&&key['O']){
+  if(m.construction)notify("Объекты находятся в режиме Кубы    K");
+  else if(m.tool==FIXTURE)changeTool(BRUSH);
+  else{m.chooseObject(1);m.orientation=0;}
  }
  bool catalog=m.tool==FIXTURE;
- if(m.framing()){
-  for(int k=BEAM;k<=TUBE;k++){
-   float t=y+43+(k-1)*31;
-   bool active=m.brush.member.kind==k,hot=hover(x+8,t,w-16,30);
-   if(active||hot)box(x+8,t,w-16,30,active?0x523522:0x303a45);
-   if(active)rect(x+8,t+4,3,22,orange);
-   sectionGlyph(x+27,t+15,k,active?orange:muted);
-   label(x+48,t+15,memberName(k),14,active?orange:white);
+ if(!catalog)for(int i=0;i<10;i++)if(key[int(keys[i][0])]&&(!ctrl||i==STAMP))changeTool(i);
+ if(m.construction&&m.tool==BRUSH){
+  for(int row=0;row<=TUBE;row++){
+   int k=row==TUBE?PLAIN:row+1;
+   float t=y+43+row*30;
+   bool active=m.brush.member.kind==k,hot=hover(x+8,t,w-16,29);
+   if(active||hot)box(x+8,t,w-16,29,active?0x523522:0x303a45);
+   if(active)rect(x+8,t+4,3,21,orange);
+   sectionGlyph(x+27,t+14,k,active?orange:muted);
+   label(x+48,t+14,memberName(k),14,active?orange:white);
    if(hot&&input.click)selectMember(k);
   }
   Member& r=m.brush.member;
-  label(x+12,y+317,r.kind==SLAB?"Нормаль":"Ось",13,muted);
-  const char* axes[]={"X","Y","Z"};
-  float prev=paintVolume(m.brush,scene.dims.edge);
-  for(int i=1;i<=3;i++)if(btn(x+77+(i-1)*45,y+302,41,29,axes[i-1],r.axis()==i,14)&&i!=r.axis()){
-   m.orientMember(i,false);m.resizeBar(scene,meter.densityInput,prev);m.syncSize(scene);
-  }
+  if(r.kind){
+   label(x+12,y+329,r.kind==SLAB?"Нормаль":"Ось",13,muted);
+   const char* axes[]={"X","Y","Z"};
+   float prev=paintVolume(m.brush,scene.dims.edge);
+   for(int i=1;i<=3;i++)if(btn(x+77+(i-1)*45,y+315,41,27,axes[i-1],r.axis()==i,14)&&i!=r.axis()){
+    m.orientMember(i,false);m.resizeBar(scene,meter.densityInput,prev);m.syncSize(scene);
+   }
+  }else label(x+14,y+329,"Сплошное сечение",13,muted);
   if(r.profile()){
    float u=scene.dims.unit();
    number(x+10,y+346,198,"Стенка, мм",m.wallMM,.5f*u,r.maxWall(m.brush.span)*1000*u,1,"%.2f");
@@ -393,6 +416,24 @@ inline void Application::studioUI(){
    formatText(s,"Объём    %.5g м³",double(paintVolume(m.brush,scene.dims.edge)));
    label(x+14,y+361,s,14,muted);
   }
+ }else if(m.construction){
+  const int edits[]={BRUSH,SELECT,COAT,ERASE,FILL,PICK,STAMP};
+  for(int i=0;i<7;i++){
+   int op=edits[i];float t=y+44+i*36;
+   bool active=(m.groupBrush()?m.groupTool:m.tool)==op,hot=hover(x+8,t,w-16,34);
+   if(active||hot)box(x+8,t,w-16,34,active?0x523522:0x303a45);
+   if(active)rect(x+8,t+4,3,26,orange);
+   u32 c=active?orange:muted;
+   if(op==BRUSH)sectionGlyph(x+27,t+17,m.brush.member.kind,c);
+   else toolGlyph(x+27,t+17,op,c);
+   label(x+49,t+17,op==BRUSH?"К деталям":names[op],14,active?orange:white);
+   label(x+w-22,t+17,keys[op],13,c,2);
+   if(hot&&input.click)changeTool(op);
+  }
+  rect(x+12,y+306,194,1,border);
+  label(x+14,y+327,"Текущая деталь",13,muted);
+  label(x+14,y+355,m.brush.shapeTitle(),16,white);
+  label(x+w-14,y+355,palette[m.brush.surface.kind].title,13,muted,2);
  }else for(int i=0;i<10;i++){
   float t=y+44+i*34;
   bool active=catalog?m.object==i:(m.groupBrush()?m.groupTool:m.tool)==i,hot=hover(x+8,t,w-16,32);
@@ -406,7 +447,7 @@ inline void Application::studioUI(){
    label(x+44,t+16,objects[i],14,active?orange:white);
   }else{toolGlyph(x+28,t+16,i,c);label(x+49,t+16,names[i],14.5f,active?orange:white);}
   label(x+w-22,t+16,keys[i],13,c,2);
-  if((hot&&input.click)||key[int(keys[i][0])]){
+  if((hot&&input.click)||(catalog&&key[int(keys[i][0])])){
    if(catalog)m.chooseObject(i);else changeTool(i);
   }
  }
@@ -450,8 +491,10 @@ inline void Application::studioUI(){
   }else label(x+14,y+103,m.groupTool==ERASE?"Del удаляет группу":"Форма сохранится",13,muted);
   if(btn(x+10,y+146,198,32,"К выделению    9",0,14))changeTool(SELECT);
  }else if(m.tool==SELECT){
-  if(btn(x+10,y+39,96,31,"На экране",m.screenMode,13)&&!m.screenMode)changeTool(SELECT);
-  if(btn(x+111,y+39,97,31,"По слоям",!m.screenMode,13)&&m.screenMode){
+  if(m.construction){
+   label(x+15,y+56,m.selectionCount(scene)==1?"Enter    Инспектор":"ЛКМ    Видимые детали",14,muted);
+  }else if(btn(x+10,y+39,96,31,"На экране",m.screenMode,13)&&!m.screenMode)changeTool(SELECT);
+  if(!m.construction&&btn(x+111,y+39,97,31,"По слоям",!m.screenMode,13)&&m.screenMode){
    m.cancel();m.clearSelection();m.screenMode=false;
   }
   if(m.screenMode&&m.selection.active){
@@ -477,8 +520,17 @@ inline void Application::studioUI(){
    else label(x+12,y+140,"Рамка по сетке X / Z",13,muted);
   }
  }else if(m.tool==PICK){
-  label(x+15,y+57,"ЛКМ по блоку копирует",14,muted);
-  label(x+15,y+82,"все свойства в кисть",14,muted);
+  label(x+15,y+57,"ЛКМ   Взять образец",14,white);
+  label(x+15,y+92,"Из другого режима",14,muted);
+  label(x+15,y+116,"копируется только",14,muted);
+  label(x+15,y+140,"материал",14,muted);
+ }else if(m.partBrush()){
+  label(x+14,y+57,m.tool==ERASE?"Удалить деталь":m.tool==COAT?"Красить по одной":"Залить соседние",15);
+  label(x+14,y+88,"Брус и детали каркаса",13,muted);
+  if(m.tool==FILL){
+   label(x+14,y+111,"С общими гранями",13,muted);
+   if(btn(x+10,y+140,198,33,"Учитывать свойства",m.strict,13))m.strict=!m.strict;
+  }else label(x+14,y+118,"9   Выбрать группу",14,muted);
  }else if(m.tool==FILL){
   const char* captions[]={"Грань","Объём","Контур"};
   for(int i=0;i<3;i++)if(btn(x+9+68*i,y+40,64,31,captions[i],m.fillMode==i,13)){
@@ -499,7 +551,7 @@ inline void Application::studioUI(){
   }else label(x+15,y+53,"Потяните от угла к углу",14,muted);
   integer(x+10,y+77,198,"Высота",m.height,1,64);
  }
- if(!catalog&&!m.placingBar()&&m.tool!=PICK&&m.tool!=FILL&&m.tool!=SELECT&&m.tool!=STAMP){
+ if(!catalog&&!m.construction&&!m.placingBar()&&m.tool!=PICK&&m.tool!=FILL&&m.tool!=SELECT&&m.tool!=STAMP){
   label(x+12,y+165,"Зеркало",14,muted);
   if(btn(x+92,y+151,56,28,"X",m.mirrorX,14))m.mirrorX=!m.mirrorX;
   if(btn(x+152,y+151,56,28,"Z",m.mirrorZ,14))m.mirrorZ=!m.mirrorZ;
@@ -535,16 +587,17 @@ inline void Application::studioUI(){
   if(btn(x+12,y+243,264,35,"К инструментам    O",0,14))changeTool(BRUSH);
  }else{
  box(x,y,w,447,panel,9);
- const int forms[]={BLOCK,SPHERE,CUBOID,PRISM,PRISM_X};
- const int left[]={10,54,98,149,215,281};
- if(m.groupBrush())label(x+15,y+23,"Материал для выделения",16);
- else for(int j=0;j<5;j++){
-  int type=forms[j];
-  if(btn(x+left[j],y+8,left[j+1]-left[j]-4,29,formTitle(type),m.brush.form==type&&!m.brush.member.kind,12.f)){
-   if(type==CUBOID||m.brush.form==CUBOID)changeTool(BRUSH);
-   if(type!=CUBOID||!m.recallTool(scene,PLAIN,meter.densityInput))setForm(type);
-   m.cancel();
+ if(m.construction||m.groupBrush()||m.tool==SELECT){
+  label(x+14,y+23,m.tool==SELECT?"Материал выделения":m.partBrush()?"Материал кисти":"Материал детали",15);
+  label(x+w-14,y+23,palette[m.brush.surface.kind].title,14,orange,2);
+ }else{
+  const int forms[]={BLOCK,SPHERE,PRISM,PRISM_X};
+  const int left[]={9,50,91,154,217};
+  for(int j=0;j<4;j++){
+   int type=forms[j];
+   if(btn(x+left[j],y+8,left[j+1]-left[j]-3,29,formTitle(type),m.brush.form==type,12.f))setForm(type);
   }
+  if(btn(x+217,y+8,63,29,"Объекты",0,12)){m.chooseObject(1);m.orientation=0;}
  }
  for(int k=0;k<materialCount;k++){
   float a=x+11+(k%2)*136,b=y+45+(k/2)*41;
@@ -575,7 +628,8 @@ inline void Application::studioUI(){
   if(scene.hasMembers()){
    if(btn(x+13,y+295,262,28,options.flex?"Изгиб и излом     Вкл":"Изгиб и излом     Выкл",options.flex,14))toggleFlex();
   }else label(x+13,y+309,"Изгиб и излом    /    Авто",14,orange);
- }else label(x+13,y+309,m.placingBar()?"Соединения    /    Выделение   9":"Свободное тело   /   Без сцепления",13,muted);
+ }else if(m.construction)label(x+13,y+309,m.placingBar()?"Брус    /    Жёсткая деталь":"Размеры деталей сохранятся",13,muted);
+ else label(x+13,y+309,"Свободное тело   /   Без сцепления",13,muted);
  number(x+13,y+332,262,"Прочность",props.hardness,.05f,10,.05f,"%.2f");
  number(x+13,y+369,262,"Трение",props.friction,0,2,.02f,"%.2f");
  number(x+13,y+406,262,"Отскок",props.restitution,0,1,.02f,"%.2f");
@@ -624,8 +678,8 @@ inline void Application::studioUI(){
   label(x+14,y+106,"9    Вернуться к перемещению",13,muted);
  }else if(m.tool==SELECT){
  if(btn(x+11,y+7,266,30,"К выделению и соединениям",1,13))materialTab=false;
- bool all=btn(x+11,y+44,130,34,"Все свойства",count?1:0,13)||key[13];
- bool bond=btn(x+147,y+44,130,34,"Только сцепление",count?1:0,12.5f);
+ bool all=btn(x+11,y+44,m.construction?266:130,34,m.construction?"Применить материал":"Все свойства",count?1:0,13)||key[13];
+ bool bond=!m.construction&&btn(x+147,y+44,130,34,"Только сцепление",count?1:0,12.5f);
  if(all||bond){
   if(count){
    if(m.editSelected(scene,false,bond)){
@@ -675,16 +729,20 @@ inline void Application::studioUI(){
  }else btn(x-139,y,133,41,"Материалы  M",0,13);
  box(x,y,398,41,panel,7);
  btn(x+403,y,98,41,"Среда   H",options.air.vacuum||!options.air.fog,14);
- if(m.tool==FILL&&m.fillMode==EMPTY_FILL)label(x+54,y+20,"Контур",13,muted,1);
- else if(btn(x+5,y+5,98,31,(m.placingBar()||m.floatingStamp())&&!m.replace?"Свободно":"По грани",m.onSurface,13))m.onSurface=true;
- if(btn(x+108,y+5,75,31,(m.placingBar()||m.floatingStamp())?"Сетка":"Слой",!m.onSurface,13)){m.onSurface=false;m.atHeight=false;}
- int prev=m.level;
- integer(x+186,y+6,127,"",m.level,0,63);
- if((m.tool!=SELECT||!count)&&(key[33]||key[34]))m.level=clamp(m.level+int(key[33])-int(key[34]),0,63);
- if(prev!=m.level)m.onSurface=false;
- if(btn(x+319,y+5,74,31,"Срез",m.slice,13)){m.slice=!m.slice;if(m.slice)m.onSurface=false;}
- if(m.dock.mode==m.SPAN_DOCK&&!m.onSurface)m.cancel();
-
+ if(m.construction){
+  const int tools[]={BRUSH,SELECT,PICK,STAMP};
+  const char* titles[]={"Детали  1","Выбор  9","Пипетка  8","Штамп  V"};
+  for(int i=0;i<4;i++)if(btn(x+5+i*98,y+5,94,31,titles[i],m.tool==tools[i],13))changeTool(tools[i]);
+ }else{
+  if(m.tool==FILL&&m.fillMode==EMPTY_FILL)label(x+54,y+20,"Контур",13,muted,1);
+  else if(btn(x+5,y+5,98,31,(m.placingBar()||m.floatingStamp())&&!m.replace?"Свободно":"По грани",m.onSurface,13))m.onSurface=true;
+  if(btn(x+108,y+5,75,31,(m.placingBar()||m.floatingStamp())?"Сетка":"Слой",!m.onSurface,13)){m.onSurface=false;m.atHeight=false;}
+  int prev=m.level;
+  integer(x+186,y+6,127,"",m.level,0,63);
+  if((m.tool!=SELECT||!count)&&(key[33]||key[34]))m.level=clamp(m.level+int(key[33])-int(key[34]),0,63);
+  if(prev!=m.level)m.onSurface=false;
+  if(btn(x+319,y+5,74,31,"Срез",m.slice,13)){m.slice=!m.slice;if(m.slice)m.onSurface=false;}
+ }
  y=Ht-68;rect(0,y,W,68,0x11171e);rect(0,y,W,1,border);
  double kg=0;for(int i=0;i<scene.n;i++)kg+=scene.kg[i];
  box(9,y+8,130,52,hover(9,y+8,130,52)?0x3c4958:well,6);
@@ -698,14 +756,17 @@ inline void Application::studioUI(){
   auto b=envelope(position(m.plan[0],scene.phase),m.inks[0]);float u=scene.dims.unit();
   label(259,y+19,"Положение, м",12,muted);
   formatText(s,"X %.3f   Y %.3f   Z %.3f",double(b.center.x*u),double((b.center.y-b.half.y-m.floorPlane)*u),double(b.center.z*u));
+ }else if(m.construction){
+  label(259,y+19,"Режим",12,muted);
+  formatText(s,"Конструкции");
  }else{
   label(259,y+19,"Клетка",12,muted);
   formatText(s,"X %d     Y %d     Z %d",m.tip.x,m.tip.y,m.tip.z);
  }
  label(259,y+44,s,minv(14.f,14.f*191/maxv(1.f,width(s,14))),white);
  if(m.tool==SELECT){
-  if(btn(458,y+16,111,36,"Кисть    1",0,14))changeTool(BRUSH);
- }else if(btn(458,y+16,111,36,"Замена",m.replace,14))m.replace=!m.replace;
+  if(btn(458,y+16,111,36,m.construction?"Детали    1":"Кисть    1",0,14))changeTool(BRUSH);
+ }else if((!m.construction||m.tool==BRUSH)&&btn(458,y+16,111,36,"Замена",m.replace,14))m.replace=!m.replace;
  if(btn(577,y+16,110,36,"Сверху   T",0,13)||key['T'])mapFocus(true);
  if(btn(695,y+16,111,36,"Общий   F",0,13)||key['F'])mapFocus();
  if(options.flex&&W>=1330){
@@ -718,14 +779,18 @@ inline void Application::studioUI(){
  integer(x+46,y+19,128,"",m.slot,1,24);
  if(btn(x+184,y+16,81,36,"Запись",0,13))fileCommand(true,true);
  if(btn(x+272,y+16,85,36,"Чтение",0,13))fileCommand(false,true);
- const char* tip=m.framing()?(m.brush.member.profile()?"ЛКМ   Поставить      R   Повернуть      J   Повернуть сечение      K   Кисти":
-  "ЛКМ   Поставить      R   Повернуть      K   Кисти"):m.placingBar()?"ЛКМ   Поставить брус      R   Повернуть      Куб   Обычная кисть":catalog?"ЛКМ   Установить      R   Повернуть      O   Инструменты":m.tool==STAMP?"ЛКМ   Вставить      R   Повернуть      9   Выделение":
+ const char* tip=m.framing()?(m.brush.member.profile()?"ЛКМ   Поставить      R   Повернуть      J   Повернуть сечение      K   Кубы":
+  "ЛКМ   Поставить      R   Повернуть      K   Кубы"):m.placingBar()?"ЛКМ   Поставить брус      R   Повернуть      K   Кубы":catalog?"ЛКМ   Установить      R   Повернуть      O   Инструменты":m.tool==STAMP?"ЛКМ   Вставить      R   Повернуть      9   Выделение":
   m.aligned&&m.tool==BRUSH&&!m.brush.form?"Встык    /    Свободное тело      Слой    По сетке":
   m.tool==SELECT?"ЛКМ   Рамка     Shift   Выбор     Ctrl + ЛКМ   Двигать     Del   Удалить":
   m.tool==LINE||m.tool==BOX||m.tool==FRAME?"ЛКМ   Потянуть и отпустить      ПКМ   Отменить      Z   Назад":
   "ЛКМ   Рисовать      ПКМ   Обзор      WASD   Полёт      Колесо   Зум";
  float center=W*.5f-34;
- if(m.tool==FILL){
+ if(m.partBrush()){
+  if(m.tool==FILL&&m.partCount){
+   formatText(s,"ЛКМ   Залить по контакту граней      Деталей   %d",m.partCount);tip=s;
+  }else tip=m.tool==ERASE?"ЛКМ   Удалить деталь      Z   Отменить":m.tool==COAT?"Проведите по деталям для покраски":"Укажите брус или деталь каркаса";
+ }else if(m.tool==FILL){
   int edits=m.changes(scene);
   if(m.openContour)tip="Контур открыт. Замкните его на этом слое";
   else if(edits){
@@ -767,7 +832,7 @@ inline void Application::studioUI(){
  else if(m.placingBar()&&m.onSurface&&m.atHeight)tip="Высота закреплена      X   Снять      Курсор   Без привязок";
  else if(m.placingBar()&&m.onSurface&&!m.autoHeight&&!m.replace)tip="Без привязки к верху опор      X   Закрепить высоту";
  else if(m.aligned&&m.placingBar())tip="Контакт граней      ЛКМ   Установить      X   Закрепить высоту";
- else if(m.spanTool())tip="ЛКМ   Установить      C   По опорам      R   Повернуть      K   Кисти";
+ else if(m.spanTool())tip="ЛКМ   Установить      C   По опорам      R   Повернуть      K   Кубы";
  else if(m.overflow)tip="За границей карты или превышен лимит блоков";
  float tw=width(tip,13)+34;
  box(center-tw*.5f,Ht-114,tw,33,0xdf131a22);
@@ -805,13 +870,24 @@ inline void Application::studioFrame(int w,int h,double dt){
   cam.p+=motion*(float(minv(dt,.09))*cam.speed*(k[16]?3.f:1.f));
  }
  if(input.wheel&&!overInstruments()&&(hidden||(input.x>247&&input.x<W-315&&input.y>120&&input.y<Ht-72))){
-  if(k[17])map.radius=clamp(map.radius+int(input.wheel),0,9);
+  if(k[17]){if(!map.construction)map.radius=clamp(map.radius+int(input.wheel),0,9);}
   else cam.p+=cam.d*(input.wheel*(k[16]?3.f:1.1f));
  }
  cam.p.y=maxv(cam.p.y,.18f);
  cam.xoff=hidden?0:-66.f/W;cam.focal=1.f;
  if(k[17]&&p['A']&&!field.active()&&!meter.loads&&!meter.ruler){
   changeTool(SELECT);map.selectAll(scene);
+ }
+ // Switch before handling a mouse release. A pending placement in the
+ // previous workspace must never be committed by the switching gesture.
+ if(!hidden&&!k[17]&&!field.active()){
+  bool cubes=clicked(23,82,72,30),parts=clicked(99,82,128,30);
+  if(p['K']||cubes||parts){
+   bool next=p['K']?!map.construction:parts;
+   if(next==map.construction){changeTool(BRUSH);meter.reset();}
+   else buildMode(next);
+   input.click=false;
+  }
  }
  map.commitDimensions(scene,meter.densityInput);
  map.rememberTool(meter.densityInput);

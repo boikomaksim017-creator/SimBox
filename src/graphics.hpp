@@ -821,6 +821,7 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
     Cell c=gridCell(scene.home[i],scene.phase);
     if(!edit->inSlice(scene,i))continue;
     if(edit->selected(scene,i))highlight=(edit->movingXZ||edit->transform.active||edit->dock.show)&&edit->blocked?4.f:2.f;
+    if(edit->partBrush()&&edit->partTarget(i))highlight=edit->tool==ERASE?4.f:2.f;
     if(edit->tool==FIXTURE&&!edit->blocked&&!edit->overflow&&edit->object<5&&inside(c)&&edit->planned[address(c)])continue;
    }
    if(scene.member[i].profile()){
@@ -978,7 +979,7 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
   glBindTexture(3553,depth);vec(main,"eye",cam.p,cam.xoff);vec(main,"forward",cam.d,0);
   vec(main,"rightAxis",cam.r,2.f*cam.focal*h/w);vec(main,"upAxis",cam.u,2.f*cam.focal);
   vec(main,"mist",{air.start/scene.dims.unit(),air.end/scene.dims.unit(),float(air.fog)},0);
-  V shift=lattice(scene.phase);vec(main,"workspace",{shift.x,shift.z,scene.dims.grid/scene.dims.unit()},edit?(edit->continuous()||edit->tool==SELECT?2.f:1.f):0.f);
+  V shift=lattice(scene.phase);vec(main,"workspace",{shift.x,shift.z,scene.dims.grid/scene.dims.unit()},edit?(edit->construction||edit->continuous()||edit->tool==SELECT?2.f:1.f):0.f);
   glDrawArraysInstanced(4,0,36,n+1);drawDetails();
   if(glass){
    glEnable(0x0be2);glBlendFunc(0x0302,0x0303);glDepthMask(0);

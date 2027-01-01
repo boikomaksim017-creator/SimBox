@@ -12,7 +12,7 @@
  }
  int replacement;
  bool floatingStamp()const{
-  if(tool==STAMP&&!replace)for(int i=0;i<copied;i++)
+  if(tool==STAMP&&(!replace||construction))for(int i=0;i<copied;i++)
    if(clipboard[i].ink.shifted()||clipboard[i].ink.form==CUBOID)return true;
   return false;
  }
@@ -52,7 +52,7 @@
  bool recallTool(const Scene& s,int kind,bool& byDensity){
   auto& memory=tools[kind];
   if(!memory.ink.kg)return false;
-  cancel();tool=BRUSH;clearSelection();
+  cancel();tool=BRUSH;clearSelection();construction=true;onSurface=true;
   meters=memory.meters;wallMM=memory.wall;brush=memory.ink;
   byDensity=memory.density;
   if(brush.recipe){

@@ -35,6 +35,7 @@ enum FillMode {FACE_FILL,VOLUME_FILL,EMPTY_FILL};
 struct MapEditor {
 #include "assembly.hpp"
 #include "editor_free.hpp"
+#include "build_modes.hpp"
 #include "rotate_selection.hpp"
 #include "transform.hpp"
  int groupTool;bool groupStroke;
@@ -106,12 +107,15 @@ struct MapEditor {
   meters=brush.span*s.dims.unit();wallMM=1000*s.dims.unit()*brush.member.wall;
  }
  void chooseMember(const Scene& s,int kind){
-  cancel();tool=BRUSH;selection.active=false;
-  constexpr V defaults[]={{},{3.6f,.6f,.3f},{.48f,3,.48f},{3.6f,.18f,2.4f}};
+  cancel();tool=BRUSH;clearSelection();construction=true;onSurface=true;
+  memberDefaults(s,kind);
+ }
+ void memberDefaults(const Scene& s,int kind){
+  constexpr V defaults[]={{2.4f,.3f,.3f},{3.6f,.6f,.3f},{.48f,3,.48f},{3.6f,.18f,2.4f}};
   int mat=kind==BEAM?2:kind<=SLAB?0:3;
   brush=palette[mat].paint;brush.form=CUBOID;
   meters=kind<=SLAB?defaults[kind]:V{3.6f,.6f,.36f};
-  brush.member.kind=kind;brush.member.align(kind==COLUMN||kind==SLAB?2:1);
+  brush.member.kind=kind;if(kind)brush.member.align(kind==COLUMN||kind==SLAB?2:1);
   wallMM=kind>=I_BEAM?20.f:0.f;
   resizeBar(s,false);
   brush.kg=densities[mat]*paintVolume(brush,s.dims.edge);
@@ -201,12 +205,16 @@ struct MapEditor {
      !s.diameter[i]&&!s.turned(i)&&!brush.diameter&&!brush.turned()){
    Paint p=brush;p.shift=s.shift[i];return p;
   }
-  Paint p=s.paint(i);p.surface=brush.surface;p.recipe=brush.recipe;
-  float source=paintVolume(brush,s.dims.edge),target=paintVolume(p,s.dims.edge);
-  p.kg=source==target?brush.kg:clamp(brush.kg/source*target,.000001f,1.e9f);
+  return paintWithMaterial(s,s.paint(i),brush);
+ }
+ static Paint paintWithMaterial(const Scene& s,Paint p,Paint sample){
+  p.surface=sample.surface;p.recipe=sample.recipe;
+  float source=paintVolume(sample,s.dims.edge),target=paintVolume(p,s.dims.edge);
+  p.kg=source==target?sample.kg:clamp(sample.kg/source*target,.000001f,1.e9f);
   return p;
  }
  void defaults(){
+  construction=false;workspaces[0]=workspaces[1]={};
   autoHeight=true;atHeight=false;heightM=0;degrees=15.f;percent=125.f;
   meters={2.4f,.3f,.3f};brush=palette[1].paint;tool=BRUSH;radius=0;height=1;slot=1;
   round=true;onSurface=true;fullHeight=true;screenMode=true;propShift={};fineMM=10;limitKN=100;
@@ -220,7 +228,7 @@ struct MapEditor {
    selection=beforeDrag;explicitSet=wasExplicit;
    if(explicitSet)memcpy(picked,savedPick,sizeof(picked));
   }
-  dock={};transform.active=false;groupStroke=movingXZ=dragging=placingFree=false;strokeChanged=false;clearPlan();
+  partCount=partSeed=0;dock={};transform.active=false;groupStroke=movingXZ=dragging=placingFree=false;strokeChanged=false;clearPlan();
  }
  void reset(const Scene& s){
   cancel();clearSelection();groupTool=handleMode=0;level=0;slice=false;propShift={};atHeight=false;
@@ -313,7 +321,7 @@ struct MapEditor {
   if(!inside(c))return;
   bool empty=fillMode==EMPTY_FILL;
   int id=at(c);
-  if(empty!=(id<0))return;
+  if(empty!=(id<0)||(!empty&&!construction&&s.form[id]==CUBOID))return;
   Paint target=empty?brush:s.paint(id);add(c,brush);
   constexpr Cell offsets[]={{1,0,0},{-1,0,0},{0,1,0},{0,-1,0},{0,0,1},{0,0,-1}};
   for(int k=0;k<amount;k++)for(int j=0;j<6;j++){
@@ -327,7 +335,7 @@ struct MapEditor {
    if(planned[address(p)]||(slice&&p.y>level))continue;
    int i=at(p);
    if(empty){if(i<0)add(p,brush);continue;}
-   if(i<0||s.recipe[i]!=target.recipe||s.surface[i].kind!=target.surface.kind||(strict&&!samePaint(target,s.paint(i))))continue;
+   if(i<0||(!construction&&s.form[i]==CUBOID)||s.recipe[i]!=target.recipe||s.surface[i].kind!=target.surface.kind||(strict&&!samePaint(target,s.paint(i))))continue;
    if(fillMode==FACE_FILL&&onSurface){
     Cell out=offsets[2*normal+(faceSide<0)];
     Cell q={p.x+out.x,p.y+out.y,p.z+out.z};
@@ -416,7 +424,17 @@ struct MapEditor {
   }else if(tool==BOX||tool==FRAME)rectangle(a,b,s.phase);
   else if(tool==FILL)fill(s,b);
   else if(tool!=PICK&&tool!=SELECT)path(a,b,s.phase);
-  // A cuboid is indivisible, including under a multi-cell erase or coat.
+  // A wide grid stroke can reach the reservation of a free-standing
+  // part even when the pointer itself is over an ordinary cube.
+  if(!construction&&(tool==ERASE||tool==COAT)){
+   int kept=0;
+   for(int k=0;k<amount;k++){
+    int i=at(plan[k]);
+    if(i>=0&&s.form[i]==CUBOID){planned[address(plan[k])]=0;continue;}
+    plan[kept]=plan[k];inks[kept]=inks[k];kept++;
+   }
+   amount=kept;
+  }
   // Reserve every cell before changing history or mutating the scene.
   bool placing=tool!=ERASE&&tool!=COAT&&(tool!=FILL||fillMode==EMPTY_FILL);
   bool checkShapes=tool==STAMP&&replace;

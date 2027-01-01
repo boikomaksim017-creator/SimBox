@@ -43,6 +43,9 @@ int main(){
  m.turns=1;assert(place({10,2,0},STAMP)&&s.n==3);
  assert(closeTo(s.span[2].x,.82f)&&closeTo(s.span[2].z,4.37f));
  assert(m.translate(s,{-1,0,0})&&m.at({-5,2,0})>=0&&m.at({3,2,0})<0);
+ assert(!place({2,2,1},ERASE)&&s.n==3);
+ bool byDensity=true;
+ m.switchWorkspace(s,true,byDensity);
  assert(place({2,2,1},ERASE)&&s.n==2&&m.at({-5,2,0})<0);
  assert(m.undo(s,false,opt)&&s.n==3&&m.at({-5,2,0})==m.at({2,2,1}));
  m.brush=palette[2].paint;m.brush.kg=650*volume(BLOCK,s.dims.edge);

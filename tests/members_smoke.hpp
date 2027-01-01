@@ -11,7 +11,7 @@ static int membersSmoke(){
   return !app.file.exists()&&app.file.write()&&app.file.read();
  };
  app.options.defaults();app.options.nodes=true;app.options.duration=2;app.load(0);app.enterStudio();
- m.replace=false;app.setForm(BLOCK);click(290,28);
+ m.defaults();m.replace=false;app.setForm(BLOCK);click(290,28);
  key('K');if(!m.framing()||m.brush.member.kind!=BEAM)return 290;
  click(94,226);if(m.brush.member.kind!=I_BEAM||m.brush.surface.kind!=3)return 291;
  click(155,435);key('1');key('2');key(13);

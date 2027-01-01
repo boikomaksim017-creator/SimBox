@@ -8,6 +8,10 @@ inline void Application::continuousPointer(V ray,int hit,int axis,int side,float
  if(m.ignoreCap(scene,hit,axis,side))hit=-1;
  bool exact=m.placingBar()&&m.atHeight;
  bool replacing=m.replace&&hit>=0&&!furniture&&!exact;
+ if(replacing&&((scene.form[hit]==CUBOID)!=m.construction)){
+  if(input.click||m.placingFree)notify("Замена доступна только в пределах одного режима");
+  m.cancel();return;
+ }
  V cursor;
  if(hit<0||exact){
   if(ab(ray.y)<.00001f){m.cancel();return;}

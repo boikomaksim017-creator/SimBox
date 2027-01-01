@@ -5,6 +5,7 @@ inline bool Application::overInstruments()const{
  return meter.dialog||hover(W*.5f-(meter.canLoad?338:290),mode==EDIT&&building?122.f:76.f,meter.canLoad?617:512,41);
 }
 inline void Application::setForm(int shape){
+ map.construction=shape==CUBOID;
  Paint& ink=map.brush;
  float density=ink.kg/paintVolume(ink,scene.dims.edge);
  ink.shift={};ink.orientation={};ink.diameter=0;ink.part=0;ink.form=shape;ink.member={};
@@ -73,7 +74,6 @@ inline void Application::instruments(){
    m.points==1?"ЛКМ    Конец отрезка        Esc    Выход":"ЛКМ    Новый отрезок        Esc    Выход",13,muted,1);
  }
  if(m.info&&hit&&(id>=0||shot>=0)&&!map.dragging&&!m.ruler){
-  if(studio&&map.tool==BRUSH&&!input.hold)map.clearPlan();
   circle(input.x,input.y,4,0x132937);circle(input.x,input.y,2,0x86e5e8);
   bool ball=shot>=0;
   bool fractured=!ball&&replay&&options.nodes&&(recorded[id].broken&NodeShape::rubble);
@@ -83,6 +83,12 @@ inline void Application::instruments(){
   float rho=ball?e.density():mass/paintVolume(scene.paint(id),scene.dims.edge);
   float infoX=input.x+24,infoY=clamp(input.y+16,169.f,Ht-353);
   if(infoX+284>W-(studio?315:mode==EDIT?354:315))infoX=input.x-306;
+  // Inspect the existing surface without discarding the placement plan.
+  // Keep the card in a free corner away from the contact and the cursor.
+  if(studio&&map.amount){
+   infoX=input.x<W*.5f-34?W-600:250;
+   infoY=input.y<Ht*.5f+20?Ht-330:170;
+  }
   box(infoX,infoY,282,202,0xfa131c25,8);
   int slot=ball?e.ball.recipe:scene.recipe[id];
   rect(infoX,infoY+13,3,22,scene.recipes.has(slot)?scene.recipes.get(slot).color:kind<0?orange:palette[kind].rgb);

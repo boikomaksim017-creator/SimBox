@@ -1,12 +1,14 @@
-// Part of MapEditor. Use the existing sweep scratch space to find the
-// connected component once per bucket click, never on hover.
+// Part of MapEditor. Both kinds of bucket use the same physical contacts.
+// Selection brushes restrict the search to the group, part brushes to
+// rectangular stock, including the individual walls of a profile.
  int brushRoot(int i){
   while(indices[i]!=i){indices[i]=indices[indices[i]];i=indices[i];}
   return i;
  }
- int selectedComponent(const Scene& s,int hit){
+ int brushComponent(const Scene& s,int hit,bool partsOnly){
   auto matches=[&](int i){
-   if(!selected(s,i)||!inSlice(s,i)||s.recipe[i]!=s.recipe[hit])return false;
+   if(partsOnly?s.form[i]!=CUBOID:!selected(s,i))return false;
+   if(!inSlice(s,i)||s.recipe[i]!=s.recipe[hit])return false;
    Surface a=s.surface[i],b=s.surface[hit];
    if(a.kind!=b.kind)return false;
    return !strict||(a.bond==b.bond&&a.hardness==b.hardness&&a.friction==b.friction&&
@@ -50,6 +52,15 @@
   });
   return brushRoot(hit);
  }
+ bool paintMaterial(Scene& s,int i,bool keepSelection){
+  Paint ink=repaint(s,i,true);
+  if(samePaint(ink,s.paint(i)))return false;
+  if(!strokeChanged){
+   if(keepSelection)markSelection(s);else history.mark(s);
+  }
+  s.set(i,ink);strokeChanged=dirty=true;s.preset=3;
+  return true;
+ }
  // A negative hit is reserved for the explicit group action. The pointer
  // path must dispatch a real object ID. Each stroke has one undo entry.
  bool brushSelection(Scene& s,int operation,int hit=-1){
@@ -66,16 +77,66 @@
    strokeChanged=dirty=true;s.preset=3;return true;
   }
   if(operation!=COAT&&operation!=FILL)return false;
-  int root=operation==FILL&&hit>=0?selectedComponent(s,hit):-1;
+  int root=operation==FILL&&hit>=0?brushComponent(s,hit,false):-1;
   bool changed=false;
   bool single=operation==COAT&&hit>=0;
   for(int i=single?hit:0;i<(single?hit+1:s.n);i++){
    if(root>=0){if(indices[i]<0||brushRoot(i)!=root)continue;}
    else if(!selected(s,i))continue;
-   Paint ink=repaint(s,i,true);
-   if(samePaint(ink,s.paint(i)))continue;
-   if(!strokeChanged)markSelection(s);
-   s.set(i,ink);strokeChanged=dirty=changed=true;s.preset=3;
+   changed|=paintMaterial(s,i,true);
   }
+  return changed;
+ }
+
+ // Preview is keyed by body ID, not by occupied grid cells. A scene change
+ // or cancelled gesture invalidates the seed. Always recheck on a click.
+ int partSeed,partCount,partLevel,partSize;
+ bool partStrict;
+ byte partMask[MAX_N];
+ bool partBrush()const{return construction&&tool>=COAT&&tool<=FILL;}
+ bool partTarget(int i)const{
+  return partCount&&(tool==FILL?partMask[i]!=0:partSeed==-i-1);
+ }
+ bool previewPart(const Scene& s,int hit,bool refresh=false){
+  if(!partBrush()||hit<0||hit>=s.n||s.form[hit]!=CUBOID||!inSlice(s,hit)){
+   partCount=partSeed=0;return false;
+  }
+  if(tool==FILL){
+   int cut=slice?level:-1;
+   if(refresh||partSeed!=hit+1||partStrict!=strict||partLevel!=cut){
+    int root=brushComponent(s,hit,true);
+    partSize=0;
+    for(int i=0;i<s.n;i++){
+     partMask[i]=indices[i]>=0&&brushRoot(i)==root;
+     partSize+=partMask[i];
+    }
+    partStrict=strict;partLevel=cut;partSeed=hit+1;
+   }
+   partCount=partSize;
+  }else{
+   // Negative seeds distinguish a single body from a cached component.
+   partCount=1;partSeed=-hit-1;
+  }
+  return true;
+ }
+ int brushPart(Scene& s,int hit){
+  if(!previewPart(s,hit,true))return 0;
+  int changed=0;
+  if(tool==ERASE){
+   history.mark(s);erase(s,hit);
+   dirty=true;s.preset=3;changed=1;
+  }else if(tool==COAT)changed=paintMaterial(s,hit,false);
+  else for(int i=0;i<s.n;i++)if(partMask[i])changed+=paintMaterial(s,i,false);
+  partCount=partSeed=0;
+  return changed;
+ }
+ // Only paint repeats while dragging. The eraser must never delete
+ // the object revealed by the preceding click in the same gesture.
+ int stepPartBrush(Scene& s,int hit,bool click,bool hold){
+  if(click){groupStroke=tool==COAT;strokeChanged=false;}
+  int changed=0;
+  if(click||(groupStroke&&hold))changed=brushPart(s,hit);
+  else if(!hold)previewPart(s,hit);
+  if(!hold)groupStroke=strokeChanged=false;
   return changed;
  }

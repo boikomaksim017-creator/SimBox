@@ -10,7 +10,7 @@ static int dockSmoke(){
  auto reset=[&](){
   app.options.defaults();app.load(0);s.make(3);s.dims={1.f,1.f};app.enterStudio();
   m.history.clear();m.defaults();m.keepAxes=m.replace=m.atHeight=false;m.alignMode=0;
-  app.hidden=app.materialTab=false;app.fault=nullptr;app.meter.reset();app.options.duration=2;
+  app.hidden=app.materialTab=app.meter.info=false;app.fault=nullptr;app.meter.reset();app.options.duration=2;
  };
  reset();
  float u=s.dims.unit();
@@ -43,7 +43,21 @@ static int dockSmoke(){
  mouse(edge);frame();
  if(!m.aligned||!m.flushRow||m.blocked||m.amount!=1)return 532;
  shot("slab-row");
+ // Hovering with Data enabled used to leave only the seam visible.
+ // The centre of the ghost must still render and the first click must
+ // commit exactly the same slab that was previewed.
+ Point ghost=project(world({0,.18f,2.4f}));
+ auto sample=[&](){
+  byte rgb[12];glReadPixels(int(ghost.x),839-int(ghost.y),4,1,0x1907,0x1401,rgb);
+  u32 hash=0;for(auto v:rgb)hash=hash*31+v;return hash;
+ };
+ u32 plain=sample();
+ key('I');frame();
+ if(!app.meter.info||app.mapHover!=1||!m.flushRow||m.amount!=1||m.blocked||
+    s.n!=2||m.history.cursor||sample()!=plain)return 581;
+ shot("slab-data");
  mouse(edge,true);if(s.n!=3||len(s.center(2)-world({0,.09f,2.4f}))>.00001f)return 533;
+ key('I');
  key('Z');if(s.n!=2)return 534;
  mouse({W-69,590},true);mouse(edge,true);
  if(s.n!=3||ab(s.center(2).x*u-.32f)>.001f)return 535;

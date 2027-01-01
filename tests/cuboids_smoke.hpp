@@ -12,7 +12,7 @@ static int cuboidSmoke(){
  app.options.defaults();app.options.nodes=true;app.options.duration=2;
  app.load(0);app.enterStudio();click(290,28);
  m.replace=m.mirrorX=m.mirrorZ=false;m.radius=0;m.height=1;
- click(1335,180);click(1255,98);frame();
+ key('K');click(94,369);click(1335,180);frame();
  if(!m.placingBar())return 270;
  enter(529,"3,17");enter(567,"0.24");enter(604,"0.41");
  if(len(m.brush.span*s.dims.unit()-V{3.17f,.24f,.41f})>.0001f||
@@ -21,7 +21,7 @@ static int cuboidSmoke(){
  if(s.n!=1||s.form[0]!=CUBOID||app.options.nodes||ab(s.span[0].z*s.dims.unit()-3.17f)>.0001f)return 272;
  key('Z');if(s.n)return 273;
  key('Y');if(s.n!=1||s.form[0]!=CUBOID)return 274;
- click(1160,98);if(m.brush.form!=BLOCK)return 275;
+ click(55,96);if(m.construction||m.brush.form!=BLOCK)return 275;
  click(800,403);if(s.n!=2||s.form[1]!=BLOCK)return 276;
  // Example: long, thin beams rest across piers of ordinary cubes.
  s.make(3);m.reset(s);app.setMaterial(0);
