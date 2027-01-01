@@ -5,6 +5,7 @@
 inline void Application::continuousPointer(V ray,int hit,int axis,int side,float distance){
  auto& m=map;
  bool furniture=m.tool==FIXTURE;
+ if(m.ignoreCap(scene,hit,axis,side))hit=-1;
  bool exact=m.placingBar()&&m.atHeight;
  bool replacing=m.replace&&hit>=0&&!furniture&&!exact;
  V cursor;

@@ -109,7 +109,34 @@ static void ground(float scale){
  p=place(slab,{1.79f,.18f,.37f},floor);
  near(p.center.x,1.79f);near(p.center.z,.37f);near(p.center.y,.27f);
 }
+static void capToggle(float scale){
+ reset(scale);
+ Paint slab=part({3.6f,.18f,2.4f});
+ int post=put(part({.4f,2,.4f},2,COLUMN),{0,1,0});
+ int wall=put(part({.18f,3.27f,2.4f},1),{5,1.635f,0});
+ m.brush=slab;
+ assert(!m.ignoreCap(s,post,1,1));
+ near(place(slab,{0,1.3f,.2f},post,2,1).center.y,2.09f);
+ m.autoHeight=false;
+ assert(m.ignoreCap(s,post,1,1)&&m.ignoreCap(s,wall,1,1));
+ assert(!m.ignoreCap(s,post,2,1)&&!m.ignoreCap(s,wall,1,-1));
+ near(place(slab,{0,1.3f,.2f},post,2,1).center.y,1.3f);
+ near(place(slab,{4.91f,2.25f,0},wall,0,-1).center.y,2.25f);
+ place(slab,{},-1,1,1,false);
+ // A pinned floor level may line up with a neighbouring slab. Neither
+ // aligning to it nor hovering over a post may change the typed height.
+ put(slab,{0,2.09f,-2.4f});
+ m.atHeight=true;m.heightM=2.f;
+ auto p=place(slab,{.27f,2,0},post);
+ near(p.center.x,0);near(p.center.y,2.09f);assert(m.flushRow);
+ m.alignMode=2;p=place(slab,{.27f,2,0},post);
+ near(p.center.x,.27f);assert(!m.flushRow);
+ m.alignMode=0;m.heightM=1.999f;
+ place(slab,{.27f,1.999f,0},post,1,1,false);
+ assert(m.blocked&&!m.flushRow);
+}
 int main(){
+ capToggle(1);capToggle(blockSide);
  roof(blockSide);roof(1);ground(blockSide);ground(1);
  puts("Free coordinates, coplanar roof docking, three supports, absolute height and overlap rejection PASS");
 }

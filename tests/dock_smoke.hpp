@@ -57,6 +57,30 @@ static int dockSmoke(){
  reset();
  if(!put(COLUMN,0,{-2,.8f,0},{.6f,1.6f,.6f})||!put(COLUMN,0,{2,1.5f,0},{.6f,3,.6f}))return 539;
  camera({0,1.85f,0},-.42f,-.43f,8.35f);
+ // Lock the higher level and pass over a shorter post. The cap
+ // switch is independent of the height and of slab edge alignment.
+ m.chooseMember(s,SLAB);
+ Point high=project(world({2,3,0})),low=project(world({-2,1.6f,0}));
+ auto baseY=[&](){
+  if(m.amount!=1)return -100.f;
+  auto b=envelope(position(m.plan[0],s.phase),m.inks[0]);
+  return (b.center.y-b.half.y-m.floorPlane)*u;
+ };
+ mouse(high);if(ab(baseY()-3)>.00001f||m.blocked)return 559;
+ key('X');mouse(low);frame();
+ if(!m.atHeight||ab(baseY()-3)>.00001f||m.blocked)return 560;
+ shot("fixed-level");
+ key('X');if(m.atHeight||ab(baseY()-1.6f)>.00001f)return 561;
+ mouse({W-225,634},true);mouse(low);frame();
+ if(m.autoHeight||ab(baseY())>.00001f||app.mapHover>=0)return 562;
+ Point side=project(world({-2,1.22f,.3f}));
+ mouse(side);frame();
+ if(app.mapHover!=0||m.blocked||ab(baseY()-1.13f)>.0001f)return 563;
+ shot("cap-off");
+ mouse(side,true);if(s.n!=3)return 564;
+ key('Z');if(s.n!=2)return 565;
+ mouse({W-225,634},true);if(!m.autoHeight)return 566;
+ m.history.clear();
  m.chooseMember(s,BEAM);app.meter.densityInput=true;
  mouse({W-96,554},true);frame();
  if(m.dock.mode!=m.SPAN_DOCK)return 540;

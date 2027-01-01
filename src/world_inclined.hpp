@@ -47,7 +47,7 @@ struct Stock {
  // For each face use the other box's extreme feature facing the plane.
  // A diagnostic query may also translate the load vertically to locate
  // a gap, without applying that hypothetical shift to the force solve.
- bool contact(ProfileBox a,const Stock& other,ProfileBox b,bool top,FacePatch& t,float* drop)const{
+ bool contact(ProfileBox a,const Stock& other,ProfileBox b,bool top,FacePatch& t,float* drop,float* slope2)const{
   for(int k=0;k<3;k++){
    V normal=axis[k];
    if(ab(normal.y)<=parallel)continue; // a vertical face needs a weld
@@ -71,6 +71,7 @@ struct Stock {
     if(!t.clip(x,y,hx,hy,delta,side[0],side[1]))continue;
    }else if(!clipLine(t,x,y,hx,hy,delta,side[0]))continue;
    if(drop)*drop=gap>.001f?travel:0;
+   if(slope2)*slope2=maxv(*slope2,(normal.x*normal.x+normal.z*normal.z)/(normal.y*normal.y));
    t.center+=origin;for(int n=0;n<t.count;n++)t.p[n]+=origin;
    return true;
   }
@@ -82,10 +83,11 @@ struct Stock {
    if(extreme(part[k],{0,-1,0},p,d)==1&&p.y<=bottom+fitTolerance&&line(t,p-d[0],p+d[0]))visit(t);
   }
  }
- template<class Visit> void patches(const Stock& b,Visit visit,float* drop=nullptr)const{
+ template<class Visit> void patches(const Stock& b,Visit visit,float* drop=nullptr,float* slope2=nullptr)const{
   for(int k=0;k<count;k++)for(int f=0;f<b.count;f++){
    FacePatch t;
-   if(contact(part[k],b,b.part[f],false,t,drop)||b.contact(b.part[f],*this,part[k],true,t,drop))visit(t);
+   if(contact(part[k],b,b.part[f],false,t,drop,slope2)||
+      b.contact(b.part[f],*this,part[k],true,t,drop,slope2))visit(t);
   }
  }
 };

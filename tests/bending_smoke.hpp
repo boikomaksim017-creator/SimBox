@@ -38,6 +38,8 @@ static int bendingSmoke(){
   do{app.file.path[i]=PathChar(name[i]);}while(name[i++]);
   if(app.file.exists()||!app.file.write()||!app.file.read())return 375;
  }
+ // Even a bake launched with editor data visible starts a clean replay.
+ key('I');if(!app.meter.info)return 571;
  key(32);while(app.mode==BAKE)app.work();
  if(app.mode!=PLAYBACK||!app.segmented||s.n!=28||app.mapScene().n!=12)return 376;
  auto& c=app.sim.connections;auto& mesh=app.sim.mesh;double first=3;
@@ -52,6 +54,21 @@ static int bendingSmoke(){
  if(sag<.16f||app.poses[10].p.y-app.poses[strong].p.y<.10f)return 379;
  shot("bending");
  app.t=1.18;app.selected=weak;frame();shot("bending-break");
+ if(app.meter.info)return 572;
+ // This strip contains both the total and the disconnected section ends,
+ // but no toolbar, playback controls or inspector. Compare actual pixels.
+ auto viewHash=[](){
+  static byte pixels[1088*512*3];
+  glReadPixels(16,202,1088,512,0x1907,0x1401,pixels);
+  u32 hash=0;for(auto p:pixels)hash=hash*31+p;return hash;
+ };
+ u32 plain=viewHash();
+ key(9);if(!app.hidden||viewHash()!=plain)return 573;
+ key(9);key('I');if(!app.meter.info||viewHash()==plain)return 574;
+ shot("bending-data");
+ key('I');if(app.meter.info||viewHash()!=plain)return 575;
+ key('I');key('U');if(!app.meter.loads||app.meter.info)return 576;
+ key('U');if(app.meter.loads||viewHash()!=plain)return 577;
  if(app.poses[weak].p.y>1.6f||app.poses[strong].p.y<1.8f||app.poses[11].p.y<2.5f)return 380;
  app.t=0;frame();
  if(len(app.poses[weak].p-s.center(weak))>.00001f)return 381;
@@ -61,6 +78,6 @@ static int bendingSmoke(){
  key(27);if(app.building)return 383;
  click(1215,219);if(app.options.flex||s.n!=12)return 384;
  click(1215,219);if(!app.options.flex)return 385;
- printf("Bending: two I beams, %.3f m sag, internal break at %.4f s, rewind and SBX14 PASS\n",sag,first);
+ printf("Bending: two I beams, %.3f m sag, internal break at %.4f s, clean replay, opt-in break data, rewind and SBX14 PASS\n",sag,first);
  return 0;
 }

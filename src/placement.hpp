@@ -89,6 +89,21 @@
   return desired;
  }
 
+ // Ignore a support cap without hiding its sides, changing picking for
+ // selection, or removing any solid from the final overlap test.
+ bool ignoreCap(const Scene& s,int hit,int axis,int side)const{
+  if(autoHeight||!placingBar()||hit<0||hit>=s.n||atHeight||replace)return false;
+  Paint base=s.paint(hit);
+  if(base.form!=CUBOID&&base.form!=BLOCK)return false;
+  V n=rotate(base.rotation(),directionOf(axis+1)*float(side));
+  if(n.y<.99999f)return false;
+  if(base.member.kind==SLAB)return base.member.axis()!=axis+1;
+  if(base.member.kind==COLUMN)return true;
+  if(base.member.kind)return base.member.axis()==axis+1;
+  V h=s.halfSize(hit);
+  return component(h,axis+1)>minv(component(h,(axis+1)%3+1),component(h,(axis+2)%3+1));
+ }
+
  static bool crossesFootprint(V center,V half,ProfileBox box){
   return ab(center.x-box.center.x)<half.x+box.half.x-.00001f&&
          ab(center.z-box.center.z)<half.z+box.half.z-.00001f;
@@ -158,7 +173,7 @@
    auto other=s.paint(i);
    if(!horizontalSlab(other)||(other.turned()&&(keepAxes||ab(rotate(other.rotation(),{0,1,0}).y-1.f)>1.e-6f)))continue;
    auto r=envelope(s.home[i],other);
-   if(ab(r.center.y-r.half.y-level)>.001f)continue;
+   if(ab(r.center.y-r.half.y-level)>(atHeight?.000002f:.001f))continue;
    Q q=other.rotation();
    V local=rotate(unturn(q),p-r.center),h=s.halfSize(i);
    for(int axis=1;axis<=3;axis+=2){
@@ -174,7 +189,7 @@
     best=score;along=tangent;basis=q;
     V n=directionOf(axis)*(distance<0?-1.f:1.f);
     row=r.center+rotate(q,n*(component(h,axis)+component(half,axis)));
-    row.y=r.center.y-h.y+half.y;
+    row.y=atHeight?p.y:r.center.y-h.y+half.y;
     mark=r.center+rotate(q,n*component(h,axis));mark.y=minv(row.y+half.y,r.center.y+h.y);
    }
    if(other.turned())continue;
@@ -223,8 +238,12 @@
     if(top<=bottom+.000001f)break;
     p.y=top+half.y;
    }
-   if(!alignMode)dockSlab(s,p,half,ink);
   }
+  // With the height locked, only attract edges in X/Z. In particular
+  // never correct a 1 mm penetration by raising a manually set level.
+  if(!alignMode&&horizontalSlab(ink)&&!sideSlab&&!oriented&&
+     (atHeight||!face||(axis==1&&side>0)||(slab&&axis!=1)))
+   dockSlab(s,p,half,ink);
   if(!freePosition(s,p,ink,target))return false;
   V home=position(target,s.phase);
   if(ink.turned())half=envelope(home,ink).half;

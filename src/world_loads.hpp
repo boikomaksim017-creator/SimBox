@@ -433,9 +433,20 @@ struct FrameRest {
    const auto& r=loads.item[i];int g=group[i]=root(i);
    frame[g]|=s.member[i].kind!=0;
    // Bonded masonry has its own preload solver.
-   // A vertical reaction diagram cannot establish tangential stability
-   // on a slope. Let the dynamic solver determine sliding and tipping.
-   invalid[g]|=!r.balanced||!r.eligible||loads.shapes[i].inclined||degree[i]>0;
+   invalid[g]|=!r.balanced||!r.eligible||degree[i]>0;
+   // A vertical reaction requires shear/normal = tan(slope). Use the
+   // contact solver's pair friction. All loaded seats must fit their
+   // friction cones, and a lone knife edge cannot prevent tipping.
+   const auto& a=loads.shapes[i];
+   if(a.inclined&&r.ground>0&&!r.supports)invalid[g]=true;
+   for(int k=r.begin;k<r.end&&!invalid[g];k++){
+    const auto& e=loads.links[k];
+    const auto& b=loads.shapes[e.below];
+    if(!e.force||(!a.inclined&&!b.inclined))continue;
+    float slope2=0,mu=opt.friction*((s.surface[i].friction+s.surface[e.below].friction)/1.16f);
+    a.stock.patches(b.stock,[](const FacePatch&){},nullptr,&slope2);
+    invalid[g]=slope2>mu*mu||(!e.area&&r.supports==1&&!r.ground);
+   }
    double support=r.ground+r.sent;
    force[i]=float(support/opt.unitScale);
    double net=(r.own+r.incoming-support)/(s.kg[i]*double(opt.unitScale));

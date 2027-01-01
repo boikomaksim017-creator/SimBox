@@ -115,6 +115,10 @@ static int jointsSmoke(){
  if(c.broken!=1||c.brokenAt[1]<.45||c.brokenAt[1]>.6||c.brokenAt[3]>=0)return 360;
  app.playing=false;app.t=.95;app.showMass=false;
  view({-.15f,2.6f,0},11.f,-.3f,-.22f);shot("joints-replay");
+ if(app.meter.info)return 578;
+ mouse(687,96,true);frame();
+ if(!app.meter.info)return 579;
+ shot("joints-data");key('I');if(app.meter.info)return 580;
  if(app.poses[2].p.y>2.5f||app.poses[6].p.y<3.3f)return 361;
  app.t=.2;frame();if(app.poses[2].p.y<3.3f)return 362;
  printf("Joints: screen and Shift selection, batch delete, flush fit, SBX13, overload at %.4f s, rewind PASS\n",c.brokenAt[1]);

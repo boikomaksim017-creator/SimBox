@@ -128,6 +128,9 @@ inline void Application::selectionPanel(){
 // Playback uses the recorded time of each break, never the final state of
 // the solver. Follow the original seam on both pieces after separation.
 inline void Application::connectionOverlay(bool replay){
+ // Editor snaps stay visible while building. During replay, seam marks,
+ // captions and totals are a diagnostic requested with Data (I).
+ if(replay&&(!meter.info||meter.loads||meter.ruler))return;
  const u32 good=0x65efce,bad=0xff785c;
  int broken=0,marks=0,fractures=0;
  struct Caption {float x,y,w;};
@@ -171,7 +174,7 @@ inline void Application::connectionOverlay(bool replay){
    }else{
     circle(p.x,p.y,5,good);circle(p.x,p.y,2,0x172b33);
    }
-   bool showLabel=replay?(!j&&scene.form[c.a]&&scene.form[c.b]&&!meter.loads&&!meter.info):
+   bool showLabel=replay?(!j&&scene.form[c.a]&&scene.form[c.b]):
                           map.selected(scene,c.a)&&map.selected(scene,c.b);
    if(showLabel&&marks<=8){
     char labelKN[90];formatText(labelKN,"%.5g кН",double(c.limit));
@@ -187,7 +190,7 @@ inline void Application::connectionOverlay(bool replay){
    }
   }
  }
- if(replay&&!meter.info&&!meter.loads&&!showMass){
+ if(replay&&!showMass){
   char msg[100];
   if(segmented&&!manual)formatText(msg,"Изломы внутри деталей    %d",fractures);
   else if(segmented)formatText(msg,"Стыки    %d / %d       Изломы    %d",manual-broken,manual,fractures);

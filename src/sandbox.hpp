@@ -601,14 +601,16 @@ inline void Application::studioUI(){
   if(btn(x+100,y+43,84,32,"Центр",m.onSurface&&m.alignMode==1,13)){m.onSurface=true;m.alignMode=1;m.replace=false;}
   if(btn(x+189,y+43,88,32,"Курсор",m.onSurface&&m.alignMode==2,13)){m.onSurface=true;m.alignMode=2;m.replace=false;}
 
-  if(btn(x+11,y+85,118,32,m.atHeight?"Авто   /   м":m.autoHeight?"Автовысота":"По грани",!m.atHeight&&m.autoHeight,13)){
-   if(m.atHeight){m.atHeight=false;m.autoHeight=true;}
-   else m.autoHeight=!m.autoHeight;
-   m.onSurface=true;
-  }
-  if(m.atHeight)number(x+133,y+87,144,"",m.heightM,0,64*pitch*scene.dims.unit(),.01f,"%.3f");
-  else if(btn(x+136,y+85,141,32,"Задать высоту",0,13)){
-   m.atHeight=true;m.onSurface=true;m.replace=false;
+  if(m.atHeight){
+   if(btn(x+11,y+85,118,32,"Отпустить  X",1,12))m.atHeight=false;
+   number(x+133,y+87,144,"м",m.heightM,0,64*pitch*scene.dims.unit(),.01f,"%.3f");
+  }else{
+   if(btn(x+11,y+85,138,32,m.autoHeight?"Верх опор  Вкл":"Верх опор  Выкл",m.autoHeight&&m.onSurface,13)){
+    m.autoHeight=!m.autoHeight;m.onSurface=true;m.replace=false;
+   }
+   if(btn(x+155,y+85,122,32,"Высота   X",0,13)){
+    m.atHeight=true;m.onSurface=true;m.replace=false;
+   }
   }
   }
  }else if(m.groupBrush()){
@@ -762,7 +764,9 @@ inline void Application::studioUI(){
  }
  else if(m.blocked)tip="Нет места. Проверьте положение и размеры";
  else if(m.flushRow&&m.aligned&&m.placingBar())tip="Кромки выровнены      ЛКМ   Продолжить ряд      Курсор   Свободно";
- else if(m.aligned&&m.placingBar())tip="Контакт граней      ЛКМ   Установить      R   Повернуть      9   Соединения";
+ else if(m.placingBar()&&m.onSurface&&m.atHeight)tip="Высота закреплена      X   Снять      Курсор   Без привязок";
+ else if(m.placingBar()&&m.onSurface&&!m.autoHeight&&!m.replace)tip="Без привязки к верху опор      X   Закрепить высоту";
+ else if(m.aligned&&m.placingBar())tip="Контакт граней      ЛКМ   Установить      X   Закрепить высоту";
  else if(m.spanTool())tip="ЛКМ   Установить      C   По опорам      R   Повернуть      K   Кисти";
  else if(m.overflow)tip="За границей карты или превышен лимит блоков";
  float tw=width(tip,13)+34;
@@ -811,6 +815,17 @@ inline void Application::studioFrame(int w,int h,double dt){
  }
  map.commitDimensions(scene,meter.densityInput);
  map.rememberTool(meter.densityInput);
+ // Capture the preview the player is looking at before clearing its
+ // placement plan. Ctrl+X still belongs to Cut.
+ if(p['X']&&!k[17]&&!field.active()&&!meter.ruler&&!meter.loads&&
+    map.placingBar()&&map.onSurface&&!map.replace&&!map.dock.mode){
+  if(map.atHeight)map.atHeight=false;
+  else if(map.freePlan&&map.amount==1&&!map.overflow){
+   auto b=envelope(position(map.plan[0],scene.phase),map.inks[0]);
+   map.heightM=maxv(0.f,(b.center.y-b.half.y-map.floorPlane)*scene.dims.unit());
+   map.atHeight=true;
+  }
+ }
  studioPointer();
  if(!hidden)studioUI();
  else if(p[32])start(false);

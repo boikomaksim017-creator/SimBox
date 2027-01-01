@@ -408,6 +408,8 @@ struct Application {
    // Simulation::begin converted shot coordinates into solver units.
    for(int k=0;k<scene.count;k++)scene.events[k]=design.events[k];
   }
+  // Starting or recovering a recording never inherits editor diagnostics.
+  meter.info=false;showMass=false;
   issue=NO_ISSUE;mode=PLAYBACK;focusFlight=-1;playing=autoplay;speedIndex=4;
   t=0;selected=-1;showEnergy=showTrace=scrub=false;readFrame();
  }
@@ -779,7 +781,8 @@ struct Application {
   auto m=sim.cache.massAt(t,options.rate);
   y+=41;
   if(!m.id){
-   box(x,y,w,72,panel);label(x+14,y+22,"Остались отдельные блоки",14,muted);
+   box(x,y,w,meter.info?72:45,panel);label(x+14,y+22,"Остались отдельные блоки",14,muted);
+   if(!meter.info)return;
    char line[80];formatText(line,"Разрывы на карте    %d / %d",m.failed,m.total);
    label(x+14,y+49,line,14,muted);
    return;
@@ -809,7 +812,7 @@ struct Application {
    circle(c.x,c.y,11,0x11171e);circle(c.x,c.y,8,orange);circle(c.x,c.y,4,0x11171e);
    circle(c.x,c.y,2,white);
   }
-  char msg[100];box(x,y,w,m.bearing?232:202,panel,8);
+  char msg[100];box(x,y,w,(m.bearing?232:202)-(meter.info?0:30),panel,8);
   label(x+15,y+22,"Самая тяжёлая часть",16,white);
   formatText(msg,"%.2f т     /     высота %.2f м",m.kg*.001,double(m.center.y*scene.dims.unit()));
   label(x+15,y+53,msg,15,muted);
@@ -818,11 +821,13 @@ struct Application {
   label(x+15,y+117,msg,14,white);
   formatText(msg,"Макс. нагрузка      %.0f %%",m.demand*100.);
   label(x+15,y+146,msg,14,m.demand>1?0xff9274:muted);
-  formatText(msg,"Разрывы на карте    %d / %d",m.failed,m.total);
-  label(x+15,y+176,msg,14,muted);
+  if(meter.info){
+   formatText(msg,"Разрывы на карте    %d / %d",m.failed,m.total);
+   label(x+15,y+176,msg,14,muted);
+  }
   if(m.bearing){
    formatText(msg,"Плечо силы тяжести    %.2f м",double(len(projection-m.pivot)*scene.dims.unit()));
-   label(x+15,y+206,msg,14,white);
+   label(x+15,y+(meter.info?206:176),msg,14,white);
   }
  }
  void nodeOverlay(){
@@ -872,7 +877,7 @@ struct Application {
    label(x+17,top+68,pieces.blocked?"Лимит достигнут за время записи":s,13,pieces.blocked?orange:muted);
   }
   bool section=segmented&&selected>=0&&scene.member[selected].kind;
-  box(x,y,282,selected<0?(options.nodes?206:162):(options.nodes?429:section?364:319),panel,9);
+  box(x,y,282,selected<0?(options.nodes?206:162):(options.nodes?429:section?(meter.info?364:338):319),panel,9);
   label(x+17,y+25,sim.partial?"Часть записи":"Запись",18);
   if(!sim.partial&&options.local()){
    if(btn(x+100,y+11,71,28,"Удар",1,14))showTrace=true;
@@ -884,24 +889,29 @@ struct Application {
   label(x+17,y+129,s,15,orange);
   if(options.nodes&&selected<0){
    label(x+17,y+160,options.local()?"Узлы++    /    Выберите блок":options.adaptive()?"Узлы+    /    Выберите блок":"Узлы    /    Выберите блок",14,white);
-   int broken=0;
-   for(int i=0;i<scene.n;i++)for(u32 bits=recorded[i].broken&(NodeShape::rubble-1);bits;bits&=bits-1)broken++;
-   formatText(s,"Разрывы внутри блоков    %d",broken);label(x+17,y+184,s,13,muted);
+   if(meter.info){
+    int broken=0;
+    for(int i=0;i<scene.n;i++)for(u32 bits=recorded[i].broken&(NodeShape::rubble-1);bits;bits&=bits-1)broken++;
+    formatText(s,"Разрывы внутри блоков    %d",broken);label(x+17,y+184,s,13,muted);
+   }
   }
   if(selected>=0){
    rect(x+15,y+155,250,1,border);
    if(section){
-    int id=sim.mesh.source[selected],cuts=0;double first=-1;
-    for(int k=sim.mesh.firstJoint;k<scene.jointCount;k++)if(sim.mesh.source[scene.joints[k].a]==id){
-     double when=sim.connections.brokenAt[k];
-     if(when>=0&&when<=t){cuts++;if(first<0||when<first)first=when;}
-    }
+    int id=sim.mesh.source[selected];
     formatText(s,"№ %d    %s    /    секция",id+1,scene.paint(selected).shapeTitle());label(x+17,y+182,s,15);
     formatText(s,"Секция    %.3g кг     /     Вся деталь    %.3g кг",double(scene.kg[selected]),double(design.kg[id]));
     label(x+17,y+317,s,minv(13.f,13.f*248/maxv(1.f,width(s,13))),muted);
-    if(cuts)formatText(s,"Изломов    %d    /    Первый    %.3f с",cuts,first);
-    else formatText(s,"Деталь цела");
-    label(x+17,y+343,s,14,cuts?orange:0x65efce);
+    if(meter.info){
+     int cuts=0;double first=-1;
+     for(int k=sim.mesh.firstJoint;k<scene.jointCount;k++)if(sim.mesh.source[scene.joints[k].a]==id){
+      double when=sim.connections.brokenAt[k];
+      if(when>=0&&when<=t){cuts++;if(first<0||when<first)first=when;}
+     }
+     if(cuts)formatText(s,"Изломов    %d    /    Первый    %.3f с",cuts,first);
+     else formatText(s,"Деталь цела");
+     label(x+17,y+343,s,14,cuts?orange:0x65efce);
+    }
    }else{
     formatText(s,"№ %d    %s    %.1f кг",selected+1,scene.title(selected),double(scene.bakeMass(selected,options)));label(x+17,y+182,s,16);
    }
