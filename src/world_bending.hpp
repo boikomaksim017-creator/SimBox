@@ -177,7 +177,12 @@
     rot=cross(rotate(qa,pin),rotate(qb,pin));
     r.locked=r.locked-axis;
    }
-   if(surfaceJoint(c.kind)||seam[k].layer>=0){
+   // An infinitely stiff point between two deformable members makes
+   // the reaction in a redundant weld/bolt loop depend on timestep.
+   // Give the seat finite stiffness, retaining all authored break limits.
+   bool seat=opt.flex&&k<firstCut&&s.member[c.a].kind&&s.member[c.b].kind&&
+             c.kind!=HINGE&&c.kind!=BALL_JOINT&&seam[k].layer<0;
+   if(surfaceJoint(c.kind)||seam[k].layer>=0||seat){
     float kx,kr;
     if(surfaceJoint(c.kind)){
      // An effective elastic bed in N/m³. A sliver of the seam must not
@@ -190,8 +195,8 @@
      // A rigid point bypasses the elastic bed. Keep the point's finite
      // seating stiffness (gameplay N/m) after the bed tears too, so no
      // artificial impulse closes the gap. Free axes remain unlocked.
-     kx=3.e7f;
-     float arm=fastenerResponse(c.kind).arm/opt.unitScale;
+     kx=seat?3.e8f:3.e7f;
+     float arm=c.kind==WELD?.5f*pitch:fastenerResponse(c.kind).arm/opt.unitScale;
      kr=kx*arm*arm;
     }
     biasX=bias=1.f/(h+.003f);

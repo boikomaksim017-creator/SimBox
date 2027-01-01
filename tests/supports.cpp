@@ -125,11 +125,45 @@ static void sliding(bool onSlab,float friction){
  else assert(ab(distance-1.5f)<.01f&&ab(speed-1.5f)<.01f);
  sim.stop();
 }
+// Both spans terminate in the same column. A rigid loop through the
+// roof, the two bolt/rebar pairs and the column used to concentrate
+// startup torque at a single point before the supports saw gravity.
+static void sharedColumn(){
+ reset();opt.flex=1;opt.duration=2;opt.realisticCubes=0;
+ put({0,1.5f,0},{.5f,3,.6f},0,2160,COLUMN);s.member[0].align(2);
+ for(int sign=-1;sign<=1;sign+=2){
+  int end=s.n,beam=end+1;
+  put({4.5f*sign,1.5f,0},{.5f,3,.6f},0,2160,COLUMN);s.member[end].align(2);
+  put({2.25f*sign,2.85f,0},{4,.3f,.6f},2,470,BEAM);s.member[beam].align(1);
+  for(int support=0;support<=end;support+=end){
+   s.joints[s.jointCount++]={support,beam,100,BOLT,2,35,50};
+   s.joints[s.jointCount++]={support,beam,300,REBAR,2,65,50};
+  }
+ }
+ put({0,3.05f,0},{9.5f,.1f,1.2f},0,2736,SLAB);
+ s.joints[s.jointCount++]={2,5,100};
+ s.joints[s.jointCount++]={4,5,100};
+ for(int quality=1;quality<=2;quality++){
+  opt.quality=quality;
+  assert(sim.begin(s,opt));bake();
+  auto motion=peakMotion(0,sim.n);
+  printf("Shared column: quality=%d bodies=%d peak drift=%.5f mm breaks=%d\n",
+         quality,sim.n,motion.mm,sim.connections.broken);
+  assert(!sim.connections.broken&&motion.mm<5);
+  sim.stop();
+ }
+ // A sufficiently weak seat must still release under self-weight.
+ s.joints[0].limit=.01f;
+ assert(sim.begin(s,opt));assert(sim.step());
+ assert(sim.connections.brokenAt[0]>0);sim.stop();
+}
 int main(){
  sim.detect();
  example();
  cantilevers(0,1);
  cantilevers(1,1);
+ cantilevers(1,2);
+ sharedColumn();
  stackedSlabs();
  tipping();
  sliding(false,0);sliding(false,.58f);

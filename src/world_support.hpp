@@ -118,7 +118,7 @@ struct BearingSolver {
   }
   return residual;
  }
- void solve(Particle* body,int size,const int* grid,float h,float friction){
+ void solve(Particle* body,int size,const int* grid,float h,float friction,const int* assembly=nullptr){
   count=0;
   for(int i=0;i<size;i++){
    auto& a=body[i];if(a.form!=CUBOID||a.sections||a.part)continue;
@@ -136,8 +136,13 @@ struct BearingSolver {
      if(!primitiveContact(&a,&b,axis3(d),&normal,&depth,skin))continue;
      V n=vector3(normal);
      float qa=mag1(product(a.axis[face(a,n)],normal)),qb=mag1(product(b.axis[face(b,n)],normal));
-     if(qa>=qb)patch(body,i,j,d,n,h,friction);
-     else patch(body,j,i,d*(-1),n*(-1),h,friction);
+     // On the corrective pass, two faces in the same elastic assembly
+     // already received Coulomb impulses before solving the joints.
+     // Enforcing a second sticking condition here would lock in their
+     // strain. Keep unilateral support and allow elastic recovery.
+     float mu=assembly&&assembly[i]==assembly[j]?0.f:friction;
+     if(qa>=qb)patch(body,i,j,d,n,h,mu);
+     else patch(body,j,i,d*(-1),n*(-1),h,mu);
     }
   }
   if(!count)return;

@@ -873,6 +873,19 @@ struct Simulation {
    }
   }
   solveJoints(h);
+  // Let the elastic solve see the bearing reactions to gravity in
+  // this very substep. Otherwise rigid fasteners can receive a spurious
+  // first-frame bending shock before the support under them reacts.
+  bool coupled=opt.flex&&scene.jointCount;
+  bool rectangular=false;
+  for(int i=0;i<n;i++){
+   body[i].normalImpulse=0;
+   rectangular|=body[i].form==CUBOID;
+  }
+  if(rectangular&&coupled){
+   hash(body);
+   bearings.solve(body,n,grid,h,opt.friction);
+  }
   if(scene.jointCount){
    double time=(tick+(slice+1.)/opt.slices())/(opt.hz*opt.sub);
    int failed=connections.solve(scene,opt,now,body,rest,structure.velocity,h,time,
@@ -880,14 +893,11 @@ struct Simulation {
    if(!scanning&&!trial)probe.transmitted(scene,connections,body);
    if(failed){linksLost+=failed;refreshSeams();labelComponents();}
   }
-  bool rectangular=false;
-  for(int i=0;i<n;i++){
-   body[i].normalImpulse=0;
-   rectangular|=body[i].form==CUBOID;
-  }
   if(rectangular){
-   hash(body);
-   bearings.solve(body,n,grid,h,opt.friction);
+   if(!coupled)hash(body);
+   // Apply residual reactions to the same poses. The joint solve may
+   // release faces, but never changes the spatial hash until integration.
+   bearings.solve(body,n,grid,h,opt.friction,coupled?owner:nullptr);
   }
   for(int i=0;i<n;i++){
    auto& a=body[i];if(a.pinned)continue;

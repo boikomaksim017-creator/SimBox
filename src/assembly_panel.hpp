@@ -560,7 +560,7 @@ static void edgeGuides(Camera& camera,const MapEditor::EdgeSnap& e,float unit){
 // The solid hardware is drawn separately, even with panels hidden.
 // These locators reveal buried anchors. Data adds loads and break sites.
 inline void Application::connectionOverlay(bool replay){
- if(replay&&(meter.loads||meter.ruler||heat.active))return;
+ if(replay&&(!meter.info||meter.loads||meter.ruler||heat.active))return;
  const u32 good=0x65efce,bad=0xff785c;
  int broken=0,fractures=0;
  struct Caption {float x,y,w;};
@@ -588,7 +588,6 @@ inline void Application::connectionOverlay(bool replay){
   bool internal=k>=manual;
   if(internal&&!failed)continue;
   if(internal)fractures++;else if(failed)broken++;
-  if(replay&&!meter.info&&(internal||(failed&&t-when>.18)))continue;
   // Reserve UI space for the inspector. This budget does not affect
   // the depth-tested fittings or the counts in the diagnostics.
   if(nv>int(sizeof(triangles)/sizeof(*triangles))-32000)continue;
@@ -601,10 +600,6 @@ inline void Application::connectionOverlay(bool replay){
   for(int j=0;j<=int(failed||tetherJoint(c.kind));j++){
    Point p=cam.project(j?site.b:site.a,W,Ht);
    if(p.x<(replay?16:248)||p.x>W-315||p.y<(replay?125:164)||p.y>Ht-(replay?195:123))continue;
-   if(replay&&!meter.info&&!failed){
-    rect(p.x-3,p.y-3,6,6,0xc6111921);rect(p.x-1.5f,p.y-1.5f,3,3,good);
-    continue;
-   }
    bool layer=surfaceJoint(c.kind);
    if(layer)layerMark(p,failed?bad:good);
    else circle(p.x,p.y,8,0x111921);
@@ -616,7 +611,7 @@ inline void Application::connectionOverlay(bool replay){
    }
    bool showLabel=replay?(!j&&(c.kind||(scene.form[c.a]&&scene.form[c.b]))):
                           map.selected(scene,c.a)&&map.selected(scene,c.b);
-   if(showLabel&&labels<8&&(!replay||meter.info)){
+   if(showLabel&&labels<8){
     char labelKN[128];formatText(labelKN,"%s    %.5g кН",fastenerName(c.kind),double(c.limit));
     if(internal)formatText(labelKN,"Излом  №%d    /    %.3f с",sim.mesh.source[c.a]+1,when);
     else if(failed)formatText(labelKN,"%s    %.3f с    %.4g / %.4g кН",fastenerName(c.kind),when,double(sim.connections.demand[k]),double(c.limit));

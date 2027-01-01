@@ -934,11 +934,11 @@ struct Application {
    auto p=points[i];circle(p.x,p.y,5,0xff121920);circle(p.x,p.y,3,orange);
   }
  }
- void showProbe(float x,float y,float w,Probe value,bool computed){
+ void showProbe(float x,float y,float w,Probe value,bool computed,bool section=false){
   char msg[72];
   for(int j=0;j<2;j++){
    float next=y+j*24;
-   label(x,next,j?"Давление (оценка)":"Кинетическая энергия",13,muted);
+   label(x,next,j?(section?"Сжатие (оценка)":"Давление (оценка)"):"Кинетическая энергия",13,muted);
    double number=j?value.pascals:value.joules;
    const char* scale=number>=1.e9?"Г":number>=1.e6?"М":number>=1000?"к":"";
    if(j&&!computed)formatText(msg,"После расчёта");
@@ -987,7 +987,10 @@ struct Application {
    rect(x+15,y+155,250,1,border);
    if(section){
     int id=sim.mesh.source[selected];
-    formatText(s,"№ %d    %s    /    секция",id+1,scene.paint(selected).shapeTitle());label(x+17,y+182,s,15);
+    int part=selected==id?1:selected-sim.mesh.firstExtra[id]+2;
+    int total=MemberMesh::Cut::of(design.paint(id)).count();
+    formatText(s,"№ %d    %s    /    секция %d из %d",id+1,scene.paint(selected).shapeTitle(),part,total);
+    label(x+17,y+182,s,minv(15.f,15.f*248/maxv(1.f,width(s,15))));
     formatText(s,"Секция    %.3g кг     /     Вся деталь    %.3g кг",double(scene.kg[selected]),double(design.kg[id]));
     label(x+17,y+317,s,minv(13.f,13.f*248/maxv(1.f,width(s,13))),muted);
     if(meter.info){
@@ -996,16 +999,28 @@ struct Application {
       double when=sim.connections.brokenAt[k];
       if(when>=0&&when<=t){cuts++;if(first<0||when<first)first=when;}
      }
-     if(cuts)formatText(s,"Изломов    %d    /    Первый    %.3f с",cuts,first);
+     // A section can be intact after a bolt at its end has failed.
+     // Report the first loss on this particular section at replay time.
+     int loss=-1;
+     for(int k=0;k<sim.mesh.firstJoint;k++){
+      auto c=scene.joints[k];if(c.a!=selected&&c.b!=selected)continue;
+      double when=sim.connections.brokenAt[k];
+      if(when>=0&&when<=t&&(loss<0||when<sim.connections.brokenAt[loss]))loss=k;
+     }
+     if(loss>=0){
+      auto c=scene.joints[loss];
+      int other=sim.mesh.source[c.a==selected?c.b:c.a];
+      formatText(s,"Изломы %d   /   Разрыв   %s с № %d   %.3f с",cuts,fastenerName(c.kind),other+1,sim.connections.brokenAt[loss]);
+     }else if(cuts)formatText(s,"Изломов    %d    /    Первый    %.3f с",cuts,first);
      else formatText(s,"Деталь цела");
-     label(x+17,y+343,s,14,cuts?orange:0x65efce);
+     label(x+17,y+343,s,minv(14.f,14.f*248/maxv(1.f,width(s,14))),cuts||loss>=0?orange:0x65efce);
     }
    }else{
     formatText(s,"№ %d    %s    %.1f кг",selected+1,scene.title(selected),double(scene.bakeMass(selected,options)));label(x+17,y+182,s,16);
    }
    V p=poses[selected].p*scene.dims.unit();formatText(s,"X  %.1f    Y  %.1f    Z  %.1f",double(p.x),double(p.y),double(p.z));label(x+17,y+213,s,14,muted);
    int f=clamp(int(replayFrame(t,options.rate,sim.cache.frames)),0,sim.cache.frames-2);
-   showProbe(x+17,y+269,248,readings[selected],true);
+   showProbe(x+17,y+269,248,readings[selected],true,section);
    if(options.nodes){
     if(options.fine()&&(recorded[selected].broken&NodeShape::rubble)){
      int count=0;for(int j=0;j<pieces.track.visible;j++)count+=pieces.parts[pieces.track.view[j].id].owner==selected;
