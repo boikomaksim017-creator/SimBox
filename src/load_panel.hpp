@@ -142,7 +142,7 @@ inline void Application::loadPanel(int hoverId,bool canvas){
   int drawn=0;
   for(int j=l.item[id].begin;j<l.item[id].end&&drawn<32;j++){
    const auto& e=l.links[j];if(e.force<=0)continue;
-   Point p=cam.project({e.x,l.item[id].jointSupport?e.jointY:l.shapes[id].bottom,e.z},W,Ht);
+   Point p=cam.project({e.x,e.jointY,e.z},W,Ht);
    arrow(p,22+26*float(e.force/l.item[id].sent),orange);drawn++;
   }
  }

@@ -80,28 +80,31 @@ inline void Application::fileCommand(bool save,bool quick){
  }else notify(save?"Карта сохранена":"Карта открыта");
 }
 
-struct RayCell {int index,axis,side;float distance;};
+struct RayCell {int index,axis,side;float distance;int localAxis,localSide,part;};
 static RayCell hitCell(const Scene& scene,const MapEditor& m,V eye,V ray){
  float best=300;RayCell hit={-1,1,1};
  for(int i=0;i<scene.n;i++){
   if(!m.inSlice(scene,i))continue;
-  int axis,sign;
+  int axis,sign,part=0;
   Q inv=unturn(scene.rotation(i));
   V p=rotate(inv,eye-scene.center(i)),dir=rotate(inv,ray);
-  float t=scene.member[i].profile()?profileEntry(p,dir,scene.paint(i).profile(),axis,sign):
+  float t=scene.member[i].profile()?profileEntry(p,dir,scene.paint(i).profile(),axis,sign,&part):
    solidEntry(p,dir,scene.form[i],axis,sign,
                       scene.form[i]||scene.shifted(i)?scene.side(i)*.5f:pitch*.5f,scene.halfSize(i));
-  if(t<best&&scene.turned(i)){
+  if(t>=best)continue;
+  int localAxis=axis,localSide=sign;
+  if(scene.turned(i)){
    V n=rotate(scene.rotation(i),directionOf(axis+1)*float(sign));
    axis=ab(n.y)>=maxv(ab(n.x),ab(n.z))?1:ab(n.x)>ab(n.z)?0:2;
    sign=component(n,axis+1)<0?-1:1;
   }
-  if(t<best){best=t;hit={i,axis,sign,t};}
+  best=t;hit={i,axis,sign,t,localAxis,localSide,part};
  }
  return hit;
 }
 #include "screen_selection.hpp"
 #include "free_pointer.hpp"
+#include "dock_pointer.hpp"
 #include "assembly_panel.hpp"
 
 static bool planeCell(const Scene& scene,V p,V ray,Cell origin,int axis,Cell& out,float offset=0){
@@ -115,7 +118,7 @@ static bool planeCell(const Scene& scene,V p,V ray,Cell origin,int axis,Cell& ou
  return inside(out);
 }
 inline void Application::studioPointer(){
- MapEditor& m=map;mapHover=-1;m.clearPlan();m.aligned=false;m.propShift={};
+ MapEditor& m=map;mapHover=-1;m.clearPlan();m.flushRow=m.aligned=false;m.propShift={};
  if(m.transform.active){
   if(input.blurred||input.right||hidden||meter.loads||meter.ruler)m.cancel();
   else screenSelect();
@@ -123,6 +126,12 @@ inline void Application::studioPointer(){
  }
  bool over=hidden||(input.y>63&&input.y<Ht-71&&input.x>247&&input.x<W-315&&
    !hover(W*.5f-222,73,400,44)&&!hover(W*.5f-306,Ht-122,560,39));
+ if(m.dock.mode){
+  auto& d=m.dock;d.hover={};d.show=d.ready=false;d.error=nullptr;
+  if(input.blurred||hidden||meter.ruler||meter.loads)m.cancel();
+  else if(over&&!overInstruments()&&!input.right&&!field.active())dockPointer();
+  return;
+ }
  bool marquee=m.dragging&&m.tool==SELECT&&m.screenMode;
  if(input.blurred||(!marquee&&(!over||overInstruments()))||input.right||field.active()||meter.ruler||meter.loads){
   if(m.groupStroke||m.movingXZ||m.placingFree||!input.hold||input.right||input.blurred)m.cancel();
@@ -170,7 +179,7 @@ inline void Application::studioPointer(){
   bool singleCube=m.tool==BRUSH&&!m.brush.form&&!m.radius&&m.height==1&&!m.mirrorX&&!m.mirrorZ;
   if(m.continuous()||(m.onSurface&&singleCube&&hit.index>=0&&
        (scene.form[hit.index]==CUBOID||scene.shifted(hit.index)))){
-   continuousPointer(ray,hit.index,hit.axis,hit.side,hit.distance);return;
+   continuousPointer(ray,hit.index,hit.localAxis,hit.localSide,hit.distance);return;
   }
   bool empty=m.tool==FILL&&m.fillMode==EMPTY_FILL;
   bool needsBlock=m.tool==PICK||m.tool==COAT||m.tool==ERASE||(m.tool==FILL&&!empty);
@@ -572,11 +581,26 @@ inline void Application::studioUI(){
  number(x+13,y+406,262,"Отскок",props.restitution,0,1,.02f,"%.2f");
  y=533;box(x,y,w,134,panel,9);
  if(m.placingBar()){
-  label(x+15,y+22,"Размещение",16);
+  if(btn(x+11,y+7,m.spanTool()?116:266,30,m.keepAxes?"Оси мира":"Наклон грани",m.onSurface&&!m.keepAxes&&!m.atHeight&&!m.dock.mode,13)){
+   m.keepAxes=!m.keepAxes;m.cancel();m.atHeight=false;m.onSurface=true;m.replace=false;
+  }
+  if(m.spanTool()&&(btn(x+133,y+7,144,30,"По опорам   C",m.dock.mode==m.SPAN_DOCK,14)||(!ctrl&&key['C']))){
+   m.toggleDock(m.SPAN_DOCK);m.onSurface=true;m.replace=m.atHeight=false;notice=nullptr;
+  }
+  if(m.dock.mode==m.SPAN_DOCK){
+   label(x+15,y+57,m.dock.source.valid()?"2    Укажите вторую опору":"1    Укажите первую опору",14,white);
+   if(m.dock.ready&&m.amount){
+    auto ink=m.inks[0];V axis=rotate(ink.rotation(),directionOf(ink.member.axis()));
+    float angle=90-float(acos(clamp(ab(axis.y),0.f,1.f)))*57.29578f;
+    formatText(s,"Длина  %.3f м     Угол  %.2f°",double(component(ink.span,ink.member.axis())*scene.dims.unit()),double(angle));
+    label(x+15,y+84,s,14,0x77ead5);
+   }else label(x+15,y+84,"Длина и угол по двум опорам",13,muted);
+   label(x+15,y+110,"Esc    Закончить без установки",13,muted);
+  }else{
   if(btn(x+11,y+43,84,32,"Авто",m.onSurface&&!m.alignMode,13)){m.onSurface=true;m.alignMode=0;m.replace=false;}
   if(btn(x+100,y+43,84,32,"Центр",m.onSurface&&m.alignMode==1,13)){m.onSurface=true;m.alignMode=1;m.replace=false;}
   if(btn(x+189,y+43,88,32,"Курсор",m.onSurface&&m.alignMode==2,13)){m.onSurface=true;m.alignMode=2;m.replace=false;}
-  label(x+w-14,y+22,!m.onSurface?"Слой":m.replace?"Замена":m.aligned&&!m.blocked?"Есть контакт":"По грани",13,m.aligned&&!m.blocked?0x77ead5:muted,2);
+
   if(btn(x+11,y+85,118,32,m.atHeight?"Авто   /   м":m.autoHeight?"Автовысота":"По грани",!m.atHeight&&m.autoHeight,13)){
    if(m.atHeight){m.atHeight=false;m.autoHeight=true;}
    else m.autoHeight=!m.autoHeight;
@@ -585,6 +609,7 @@ inline void Application::studioUI(){
   if(m.atHeight)number(x+133,y+87,144,"",m.heightM,0,64*pitch*scene.dims.unit(),.01f,"%.3f");
   else if(btn(x+136,y+85,141,32,"Задать высоту",0,13)){
    m.atHeight=true;m.onSurface=true;m.replace=false;
+  }
   }
  }else if(m.groupBrush()){
   formatText(s,"Выбрано деталей    %d",count);label(x+14,y+24,s,15);
@@ -622,7 +647,7 @@ inline void Application::studioUI(){
   if(m.editSelected(scene,true)){changeTool(SELECT);mapChanged();}
   else notify("Выберите область для удаления");
  }
- if(m.tool==SELECT&&count&&!m.dragging&&!m.movingXZ){
+ if(m.tool==SELECT&&count&&!m.dragging&&!m.movingXZ&&!m.dock.mode){
   if(key['R']&&!m.groupBrush()){
    if(const char* issue=m.rotateSelection(scene))notify(issue);
    else{notice=nullptr;mapChanged();}
@@ -656,6 +681,7 @@ inline void Application::studioUI(){
  if((m.tool!=SELECT||!count)&&(key[33]||key[34]))m.level=clamp(m.level+int(key[33])-int(key[34]),0,63);
  if(prev!=m.level)m.onSurface=false;
  if(btn(x+319,y+5,74,31,"Срез",m.slice,13)){m.slice=!m.slice;if(m.slice)m.onSurface=false;}
+ if(m.dock.mode==m.SPAN_DOCK&&!m.onSurface)m.cancel();
 
  y=Ht-68;rect(0,y,W,68,0x11171e);rect(0,y,W,1,border);
  double kg=0;for(int i=0;i<scene.n;i++)kg+=scene.kg[i];
@@ -710,6 +736,11 @@ inline void Application::studioUI(){
   m.groupTool==COAT?"ЛКМ   Покрасить     Enter   Покрасить всё     9   К выделению":"ЛКМ   Залить соседей     Enter   Залить всё     9   К выделению";
  if(meter.loads)tip="ЛКМ   Закрепить показания      ПКМ   Обзор      U   К строительству";
  else if(meter.ruler)tip="ЛКМ    Измерить      ПКМ    Обзор      L    Закрыть линейку";
+ else if(m.dock.mode){
+  if(m.dock.error)tip=m.dock.error;
+  else if(m.dock.mode==m.SPAN_DOCK)tip=m.dock.source.valid()?"ЛКМ   Вторая опора      Esc   Отмена":"ЛКМ   Первая опора      Esc   Отмена";
+  else tip=m.dock.source.valid()?"ЛКМ   Целевая грань      ПКМ   Обзор      Esc   Отмена":"ЛКМ   Грань выделения      ПКМ   Обзор      Esc   Отмена";
+ }
  else if(m.blocked&&m.obstruction>=0){
   formatText(s,"Пересечение     /     %s   № %d",scene.objectTitle(m.obstruction),m.obstruction+1);tip=s;
  }
@@ -727,10 +758,12 @@ inline void Application::studioUI(){
  else if(m.tool==SELECT&&m.screenMode&&count&&!m.groupBrush()&&!m.blocked){
   tip=m.handleMode==m.TURN_TOOL?"Тяните кольцо      Shift при вращении   Шаг 15°      G   Двигать":
    m.handleMode==m.SIZE_TOOL?"Тяните квадрат      Shift при растяжении   Сохранять пропорции":
-   "Тяните за X, Y, Z     J   Вращать     N   Размер     Del   Удалить";
+   "Тяните за X, Y, Z     J   Вращать     N   Размер     C   Стык";
  }
  else if(m.blocked)tip="Нет места. Проверьте положение и размеры";
- else if(m.aligned&&m.placingBar())tip="Встык    /    ЛКМ   Установить       R   Повернуть       9   Соединения";
+ else if(m.flushRow&&m.aligned&&m.placingBar())tip="Кромки выровнены      ЛКМ   Продолжить ряд      Курсор   Свободно";
+ else if(m.aligned&&m.placingBar())tip="Контакт граней      ЛКМ   Установить      R   Повернуть      9   Соединения";
+ else if(m.spanTool())tip="ЛКМ   Установить      C   По опорам      R   Повернуть      K   Кисти";
  else if(m.overflow)tip="За границей карты или превышен лимит блоков";
  float tw=width(tip,13)+34;
  box(center-tw*.5f,Ht-114,tw,33,0xdf131a22);
@@ -744,6 +777,11 @@ inline void Application::studioFrame(int w,int h,double dt){
   instruments();faultBanner();
   renderer.draw(cam,poses,scene,-1,w,h,&map);
   renderer.overlay();input.reset();return;
+ }
+ if(map.dock.mode){
+  if(p[27]){map.cancel();p[27]=false;notice=nullptr;}
+  else if(p[9]||p[46]||p[32]||p[13]||p['Z']||p['Y']||p['R']||p['J']||p['N']||p['G']||
+          (k[17]&&(p['X']||p['C']||p['V']||p['S']||p['O'])))map.cancel();
  }
  if(map.transform.active){
   if(p[27]||input.blurred||input.right){map.cancel();p[27]=false;}
@@ -776,7 +814,7 @@ inline void Application::studioFrame(int w,int h,double dt){
  studioPointer();
  if(!hidden)studioUI();
  else if(p[32])start(false);
- Scene& shown=map.showTransform()?map.history.temp:scene;
+ Scene& shown=map.showTransform()||map.dock.show?map.history.temp:scene;
  for(int i=0;i<scene.n;i++){
   V p=shown.center(i);
   if(map.movingXZ&&map.selected(scene,i))p+=map.moveDelta;
@@ -789,8 +827,8 @@ inline void Application::studioFrame(int w,int h,double dt){
   float x=clamp(input.x+16,250.f,W-610.f),y=clamp(input.y+16,118.f,Ht-162.f);
   box(x,y,278,34,panel);label(x+13,y+17,msg,14);
  }
- if(!hidden&&!meter.loads&&!meter.ruler&&building&&!map.transform.active)connectionOverlay(false);
- drawHandles();
+ if(!hidden&&!meter.loads&&!meter.ruler&&building&&!map.transform.active&&!map.dock.mode)connectionOverlay(false);
+ if(map.dock.mode)drawDock();else drawHandles();
  if(map.dragging&&map.tool==SELECT&&map.screenMode)drawSelection();
  else if(!hidden&&map.dragging&&map.tool!=FILL&&map.tool!=STAMP){
   Cell lo,hi;map.bounds(map.anchor,map.tip,lo,hi);

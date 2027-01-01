@@ -5,9 +5,9 @@ inline void Application::selectionPanel(){
  const float x=W-304,w=288;
  float y=75;
  char s[120];
- int count=0,last=-1,links=0,id=-1;
+ int count=0,last=-1,links=0,id=-1,slabs=0;
  double mass=0;
- for(int i=0;i<scene.n;i++)if(m.selected(scene,i)){count++;last=i;mass+=scene.kg[i];}
+ for(int i=0;i<scene.n;i++)if(m.selected(scene,i)){count++;last=i;mass+=scene.kg[i];slabs+=scene.member[i].kind==SLAB;}
  for(int k=0;k<scene.jointCount;k++){
   auto c=scene.joints[k];
   if(m.selected(scene,c.a)&&m.selected(scene,c.b)){links++;id=k;}
@@ -31,14 +31,22 @@ inline void Application::selectionPanel(){
  if(btn(x+147,y+114,129,32,"Удалить   Del",count?1:0,13))input.press[46]=true;
  if(count==1){
   if(btn(x+12,y+152,151,31,"Инспектор  Enter",1,14)||(!m.dragging&&input.press[13])){
-   m.beginObject(scene,last);return;
+   m.cancel();m.beginObject(scene,last);return;
   }
-  if(btn(x+167,y+152,109,31,"Материал",0,13))materialTab=true;
- }else if(btn(x+12,y+152,264,31,"Изменить материал",0,13))materialTab=true;
+  if(btn(x+167,y+152,109,31,"Материал",0,13)){m.cancel();materialTab=true;}
+ }else if(btn(x+12,y+152,264,31,"Изменить материал",0,13)){m.cancel();materialTab=true;}
 
  y=280;
  box(x,y,w,174,panel,9);
- if(m.screenMode&&count&&m.selection.active&&m.handleMode){
+ if(m.screenMode&&count&&m.dock.mode==m.FACE_DOCK){
+  label(x+15,y+21,"Стыковка граней",17);
+  bool second=m.dock.source.valid();
+  label(x+15,y+46,second?"2    Куда поставить выделение":"1    Какой гранью поставить",14,0x77ead5);
+  if(btn(x+12,y+65,129,32,"По центру",!m.dockPoint,14))m.dockPoint=false;
+  if(btn(x+147,y+65,129,32,"По точкам",m.dockPoint,14))m.dockPoint=true;
+  if(btn(x+12,y+104,264,31,m.dockWeld?"Создать стык    Вкл":"Создать стык    Выкл",m.dockWeld,14))m.dockWeld=!m.dockWeld;
+  label(x+15,y+153,m.dockWeld?"Предел прочности задаётся ниже":"Без крепления. Только контакт",13,muted);
+ }else if(m.screenMode&&count&&m.selection.active&&m.handleMode){
   const bool turn=m.handleMode==m.TURN_TOOL;
   bool uniform=!turn&&m.transformFrame(scene,m.handleMode).proportional;
   label(x+15,y+22,turn?"Вращение вокруг центра":uniform?"Масштаб группы":"Размер по местным осям",16);
@@ -70,8 +78,16 @@ inline void Application::selectionPanel(){
   label(x+15,y+52,"Стрелки   X / Z       PgUp / PgDn   Y",13,muted);
  }
  number(x+14,y+77,260,"Шаг с Shift, мм",m.fineMM,1,1000,1,"%.1f");
- if(btn(x+153,y+119,123,40,"90°    R",0,14))input.press['R']=true;
- if(btn(x+12,y+119,134,40,"Вплотную",0,14)){
+ bool pair=slabs==2&&count==2;
+ if(btn(x+(pair?202:153),y+119,pair?74:123,40,"90°    R",0,14))input.press['R']=true;
+ if(pair){
+  if(btn(x+12,y+119,96,40,"Плиты в ряд",0,13)){
+   int ref=m.reference>0&&m.reference<=scene.n&&m.selected(scene,m.reference-1)?m.reference-1:last;
+   if(const char* issue=m.lineUpSlabs(scene,ref))notify(issue);
+   else{mapChanged();notify("Плиты выровнены по кромке");}
+  }
+ }
+ if(btn(x+(pair?114:12),y+119,pair?82:134,40,"Вплотную",0,pair?13:14)){
   if(m.closeGap(scene)){mapChanged();notify("Зазор закрыт");}
   else notify(count!=2?"Выберите две детали":"Нужны две грани с зазором до одной ячейки");
  }
@@ -90,6 +106,7 @@ inline void Application::selectionPanel(){
  bool join=btn(x+12,y+118,146,37,count==2&&links?"Обновить":"Соединить",count>=2?2:0,14);
  bool remove=btn(x+164,y+118,112,37,"Разъединить",0,13);
  if(join||remove){
+  if(m.dock.mode)m.cancel();
   int result=m.connectSelected(scene,remove);
   if(result>0){
    mapChanged();
@@ -100,7 +117,12 @@ inline void Application::selectionPanel(){
   else if(count<2)notify("Выберите от двух деталей с помощью Shift или рамки");
   else notify(remove?"Внутри группы нет соединений":"Нужен контакт граней. Выберите брус или каркас");
  }
- label(x+15,y+179,"Разрыв при превышении предела",13,muted);
+ if(m.screenMode&&count&&m.selection.active){
+  if(btn(x+12,y+163,264,30,m.dock.mode?"Отменить стыковку    Esc":"Стыковать по граням    C",m.dock.mode,14)||
+     (!input.key[17]&&input.press['C'])){
+   m.toggleDock(m.FACE_DOCK);notice=nullptr;
+  }
+ }else label(x+15,y+179,"Разрыв при превышении предела",13,muted);
 }
 
 // Playback uses the recorded time of each break, never the final state of
@@ -112,6 +134,13 @@ inline void Application::connectionOverlay(bool replay){
  Caption shown[8];int labels=0;
  int manual=replay&&segmented?sim.mesh.firstJoint:scene.jointCount;
  if(!replay&&map.aligned&&!map.blocked&&!map.overflow&&map.amount){
+  if(map.flushRow){
+   Point a=cam.project(map.seamA,W,Ht),b=cam.project(map.seamB,W,Ht);
+   if(minv(a.x,b.x)>248&&maxv(a.x,b.x)<W-315&&minv(a.y,b.y)>164&&maxv(a.y,b.y)<Ht-117){
+    line(a.x,a.y,b.x,b.y,5,0xb4192026);line(a.x,a.y,b.x,b.y,2.4f,good);
+    circle(a.x,a.y,4,good);circle(b.x,b.y,4,good);
+   }
+  }
   Point p=cam.project(map.snapMark,W,Ht);
   if(p.x>248&&p.x<W-315&&p.y>164&&p.y<Ht-117){
    circle(p.x,p.y,7,0x152531);circle(p.x,p.y,4,good);

@@ -820,7 +820,7 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
    if(edit){
     Cell c=gridCell(scene.home[i],scene.phase);
     if(!edit->inSlice(scene,i))continue;
-    if(edit->selected(scene,i))highlight=(edit->movingXZ||edit->transform.active)&&edit->blocked?4.f:2.f;
+    if(edit->selected(scene,i))highlight=(edit->movingXZ||edit->transform.active||edit->dock.show)&&edit->blocked?4.f:2.f;
     if(edit->tool==FIXTURE&&!edit->blocked&&!edit->overflow&&edit->object<5&&inside(c)&&edit->planned[address(c)])continue;
    }
    if(scene.member[i].profile()){

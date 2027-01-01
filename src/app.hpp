@@ -91,13 +91,13 @@ static float solidEntry(V a,V d,int form,int& axis,int& sign,float half,V bar={}
  sign=(axis==0?normal.x:axis==1?normal.y:normal.z)<0?-1:1;
  return near<=far?near:1.e9f;
 }
-static float profileEntry(V eye,V ray,const Profile& g,int& axis,int& sign){
+static float profileEntry(V eye,V ray,const Profile& g,int& axis,int& sign,int* part=nullptr){
  float best=1.e9f;
  for(int k=0;k<g.count;k++){
   int a,s;
   const auto& b=g.boxes[k];
   float t=solidEntry(eye-b.center,ray,CUBOID,a,s,0,b.half);
-  if(t<best){best=t;axis=a;sign=s;}
+  if(t<best){best=t;axis=a;sign=s;if(part)*part=k;}
  }
  return best;
 }
@@ -329,6 +329,8 @@ struct Application {
  V selectionCenter();
  Point handlePoint(int axis);
  void drawHandles();
+ void dockPointer();
+ void drawDock();
  int handleHit();
  void drawSelection();
  void selectionPanel();
@@ -506,7 +508,7 @@ struct Application {
    if(btn(W-335,11,139,35,"Экспорт    V",2,14))showVideo();
    if(btn(W-186,11,166,35,"В редактор    Esc"))edit();
   }
-  else{label(W-108,29,"v0.16.0",13,muted,2);if(btn(W-94,12,74,34,"Tab",0,14))hidden=true;}
+  else{label(W-108,29,"v0.17.0",13,muted,2);if(btn(W-94,12,74,34,"Tab",0,14))hidden=true;}
  }
  void sidebar(){
   float x=17,y=76,w=213;

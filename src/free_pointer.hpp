@@ -19,27 +19,34 @@ inline void Application::continuousPointer(V ray,int hit,int axis,int side,float
  Cell target={};
  if(furniture){
   m.normal=axis;m.faceSide=side;
+  if(hit>=0&&scene.turned(hit))m.worldFace(scene.rotation(hit),m.normal,m.faceSide);
   m.placeObject(scene,{});ink=m.inks[0];m.clearPlan();
  }
  Paint proxy=ink;
  if(proxy.form!=CUBOID){
   proxy=palette[0].paint;proxy.form=CUBOID;proxy.span=V{1,1,1}*ink.side();
  }
- bool fit=true;
+ bool fit=true,box=!furniture&&(ink.form==CUBOID||ink.form==BLOCK);
  if(replacing){
   auto ref=envelope(scene.home[hit],scene.paint(hit));
   target=gridCell(scene.home[hit],scene.phase);
   V center=ref.center;center.y+=proxy.span.y*.5f-ref.half.y;
   proxy.shift=center-envelope(scene.home[hit],proxy).center;
  }else{
-  bool saved=m.atHeight;m.atHeight=exact;
+  bool saved=m.atHeight,axes=m.keepAxes;m.atHeight=exact;m.keepAxes=axes||!box;
   fit=m.placeFree(scene,hit,axis,side,cursor,target,proxy);
-  m.atHeight=saved;
+  m.atHeight=saved;m.keepAxes=axes;
  }
- ink.shift=proxy.shift;
+ if(ink.form==CUBOID)ink=proxy;
+ else{
+  // The address-to-centre offset of a sized primitive need not match
+  // the one of the temporary cuboid used to position it.
+  ink.orientation=proxy.orientation;
+  ink.shift=envelope({},proxy).center;
+ }
  m.tip=target;mapHover=hit;
  m.previewFree(scene,target,ink,replacing?hit:-1);
- if(!fit&&ink.form==CUBOID&&!m.overflow)m.blocked=true;
+ if(!fit&&box&&!m.overflow)m.blocked=true;
  m.changes(scene);
  if(input.click)m.placingFree=true;
  if(m.placingFree&&!input.hold){

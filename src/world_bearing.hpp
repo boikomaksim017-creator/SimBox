@@ -13,6 +13,12 @@ struct BearingGap {
   for(int j=0;j<count;j++){
    if(j==id||!loads.item[j].eligible)continue;
    const auto& b=loads.shapes[j];
+   if(a.inclined||b.inclined){
+    float drop=result.distance;
+    a.stock.patches(b.stock,[&](const FacePatch&){result={j,drop,drop==0};},&drop);
+    if(result.touching)break;
+    continue;
+   }
    float gap=a.bottom-b.top;
    if(gap<-.001f||gap>result.distance)continue;
    bool overlaps=false;

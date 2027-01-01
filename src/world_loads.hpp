@@ -1,7 +1,7 @@
 #pragma once
 #include "base.hpp"
 
-// Vertical, compression-only statics of the horizontal bearing faces.
+// Vertical, compression-only statics of bearing faces and inclined seats.
 // Coordinates use solver lengths. Forces are in N, irrespective of map scale.
 struct LoadPath {
  struct Reading {
@@ -13,7 +13,7 @@ struct LoadPath {
   int below;
   float x,z,area;
   double force;
-  float jointY;
+  float jointY,weight; // contact elevation and force-distribution weight
  };
  Reading item[MAX_N];
  static constexpr int limit=8*MAX_N;
@@ -38,10 +38,12 @@ struct LoadPath {
   float hx()const{return .5f*(x1-x0);}
   float hz()const{return .5f*(z1-z0);}
  };
+#include "world_inclined.hpp"
  struct Shape {
   Rect bounds,face[4];float bottom,top;
   int base,cap;
-  bool gridCube,point;
+  bool gridCube,point,inclined,floorEdge;
+  Stock stock;
   // Faces are rectangles in a horizontal basis. Only the spatial index
   // uses world-aligned bounds, never the contact area or lever arm.
   V x,z;
@@ -58,7 +60,7 @@ struct LoadPath {
    t.center=center(r);t.count=4;t.area=r.area();
    for(int k=0;k<4;k++)t.p[k]=x*(k&1?r.x1:r.x0)+z*(k&2?r.z1:r.z0);
   }
-  bool floor()const{return bottom>=-.001f&&bottom<=.005f;}
+  bool floor()const{return (!inclined||floorEdge)&&bottom>=-.001f&&bottom<=.005f;}
  };
  Shape shapes[MAX_N];
  static V cardinal(V a){
@@ -70,6 +72,7 @@ struct LoadPath {
  }
  static V absolute(V a){return {ab(a.x),ab(a.y),ab(a.z)};}
  static bool shape(Shape& out,const Scene& s,int i,Pose p){
+  out.inclined=out.floorEdge=false;out.stock.count=0;
   out.gridCube=false;out.point=s.form[i]==SPHERE;out.x={1,0,0};out.z={0,0,1};
   if(out.point){
    // A sphere transmits weight through its bottom pole, independent of
@@ -82,10 +85,29 @@ struct LoadPath {
   }
   V offset=p.p-s.home[i];
   V u=rotate(p.q,{1,0,0}),v=rotate(p.q,{0,1,0}),w=rotate(p.q,{0,0,1});
+  Profile g=s.paint(i).profile();
+  if(!g.count){g.count=1;g.boxes[0]={{},s.halfSize(i)};}
+  if(s.form[i]==BLOCK||s.form[i]==CUBOID){
+   out.stock.build(g,p);
+   auto vertical=[](V d){return d.x*d.x+d.z*d.z<=1.e-12f;};
+   if(!vertical(u)&&!vertical(v)&&!vertical(w)){
+    out.inclined=true;out.cap=out.base=0;
+    out.bottom=1.e30f;out.top=-1.e30f;
+    for(int k=0;k<g.count;k++){
+     const auto& b=out.stock.part[k];V h=fitExtents(p.q,b.half);
+     V lo=b.center-h,hi=b.center+h;
+     out.bottom=minv(out.bottom,lo.y);out.top=maxv(out.top,hi.y);
+     auto& r=out.bounds;
+     if(!k)r={lo.x,hi.x,lo.z,hi.z};
+     else r={minv(r.x0,lo.x),maxv(r.x1,hi.x),minv(r.z0,lo.z),maxv(r.z1,hi.z)};
+    }
+    out.stock.floor(out.bottom,[&](const FacePatch&){out.floorEdge=true;});
+    return true;
+   }
+  }
   V a=cardinal(u),b=cardinal(v),c=cardinal(w);
   if(dot(a,a)*dot(b,b)*dot(c,c)==0){
-   // A yaw preserves horizontal bearings. Inclined faces remain the
-   // responsibility of the contact solver, not the vertical preload.
+   // A yaw preserves horizontal bearings.
    if(!a.y&&!b.y&&!c.y)return false;
    V along=a.y?v:u;
    out.x=unit({along.x,0,along.z});out.z={-out.x.z,0,out.x.x};
@@ -107,8 +129,6 @@ struct LoadPath {
   // Interior pieces use the exact same cube collider and their own mass.
   // Reserve the legacy mortar clearance for stationary lattice cubes.
   out.gridCube=s.form[i]==BLOCK&&!s.shifted(i)&&dot(offset,offset)<1.e-10f;
-  Profile g=s.paint(i).profile();
-  if(!g.count){g.count=1;g.boxes[0]={{},s.halfSize(i)};}
   float low[4],high[4];
   out.bottom=1.e30f;out.top=-1.e30f;out.cap=out.base=0;
   for(int k=0;k<g.count;k++){
@@ -130,6 +150,11 @@ struct LoadPath {
  }
  template<class Visit> void patches(int i,int j,Visit fn)const{
   const auto& a=shapes[i];
+  if(a.inclined||(j>=0&&shapes[j].inclined)){
+   if(j<0)a.stock.floor(a.bottom,fn);
+   else a.stock.patches(shapes[j].stock,fn);
+   return;
+  }
   for(int k=0;k<4;k++)if(a.base&(1<<k)){
    FacePatch t;Rect u=a.face[k];
    if(j<0){a.patch(u,t);fn(t);continue;}
@@ -173,15 +198,27 @@ struct LoadPath {
   }
   order[root]=value;
  }
+ static float patchWeight(const FacePatch& t){
+  // Use one tolerance-width strip to weight line contacts. Keep zero
+  // geometric area for a line, including in the public reading.
+  return t.count==2?len(t.p[1]-t.p[0])*.001f:t.area;
+ }
  void addContact(int i,int j){
-  double area=0,x=0,z=0;
+  double area=0,x=0,y=0,z=0,weight=0;
   patches(i,j,[&](const FacePatch& r){
-   double w=r.area;area+=w;x+=w*r.center.x;z+=w*r.center.z;
+   double w=patchWeight(r);area+=r.area;weight+=w;
+   x+=w*r.center.x;y+=w*r.center.y;z+=w*r.center.z;
   });
-  if(area<=0)return;
+  if(weight<=0)return;
   if(count==limit){overflow=true;return;}
-  links[count++]={j,float(x/area),float(z/area),float(area),0};
+  float height=shapes[i].inclined||shapes[j].inclined?float(y/weight):shapes[i].bottom;
+  links[count++]={j,float(x/weight),float(z/weight),float(area),0,height,float(weight)};
   item[i].connected=true;
+ }
+ static bool horizontalSeat(const Shape& a,const Shape& b){
+  float gap=a.bottom-b.top;
+  return ab(gap)<=.001f||(a.gridCube&&b.gridCube&&ab(gap-(pitch-blockSide))<.00001f&&
+      ab(a.bounds.x0-b.bounds.x0)<.00001f&&ab(a.bounds.z0-b.bounds.z0)<.00001f);
  }
  void index(int i){
   Shape& a=shapes[i];Reading& r=item[i];
@@ -195,11 +232,7 @@ struct LoadPath {
      int j=entries[k].id;if(j==i||seen[j]==i)continue;
      seen[j]=i;
      if(a.floor()||!item[j].connected)continue;
-     const auto& b=shapes[j];
-     float gap=a.bottom-b.top;
-     bool lattice=a.gridCube&&b.gridCube&&ab(gap-clearance)<.00001f&&
-      ab(a.bounds.x0-b.bounds.x0)<.00001f&&ab(a.bounds.z0-b.bounds.z0)<.00001f;
-     if(ab(gap)<=.001f||lattice)addContact(i,j);
+     if(horizontalSeat(a,shapes[j]))addContact(i,j);
     }
    if(!a.cap)return;
    if(used==limit){overflow=true;return;}
@@ -212,7 +245,7 @@ struct LoadPath {
  // this is the lever rule. With redundant supports minimize sum(F²/area)
  // subject to force and both horizontal moment balances. Release supports
  // in tension. If needed, allow the resultant to move across each face.
- struct PointLoad {float x,z,area;int link;double fraction;};
+ struct PointLoad {float x,z,area;int link;double fraction;float y;};
  static constexpr int pointLimit=4*MAX_N;
  PointLoad points[pointLimit];
 
@@ -301,48 +334,58 @@ struct LoadPath {
   if(!r.connected)return;
   double x=(r.own*poses[i].p.x+r.mx)/force,z=(r.own*poses[i].p.z+r.mz)/force;
   int n=0;
+  bool onFloor=shapes[i].floor(),ramp=onFloor&&shapes[i].inclined;
+  if(ramp)patches(i,-1,[&](const FacePatch& t){
+   points[n++]={t.center.x,t.center.z,patchWeight(t),-1,0,t.center.y};
+  });
   for(int k=r.begin;k<r.end;k++){
    if(n==pointLimit){overflow=true;return;}
-   const auto& e=links[k];points[n++]={e.x,e.z,e.area,k,0};
+   const auto& e=links[k];points[n++]={e.x,e.z,e.weight,k,0,e.jointY};
   }
   if(!n||!distribute(n,x,z)){
    n=0;
    auto face=[&](int k,const FacePatch& t){
     if(n>pointLimit-t.count){overflow=true;return;}
-    for(int j=0;j<t.count;j++)points[n++]={t.p[j].x,t.p[j].z,t.area/t.count,k,0};
+    bool inclined=shapes[i].inclined||(k>=0&&shapes[links[k].below].inclined);
+    float weight=patchWeight(t)/t.count;
+    for(int j=0;j<t.count;j++)points[n++]={t.p[j].x,t.p[j].z,weight,k,0,inclined?t.p[j].y:shapes[i].bottom};
    };
-   if(shapes[i].floor())patches(i,-1,[&](const FacePatch& t){face(-1,t);});
-   else for(int k=r.begin;k<r.end;k++)patches(i,links[k].below,[&](const FacePatch& t){face(k,t);});
+   if(onFloor)patches(i,-1,[&](const FacePatch& t){face(-1,t);});
+   if(!onFloor||ramp)for(int k=r.begin;k<r.end;k++)patches(i,links[k].below,[&](const FacePatch& t){face(k,t);});
    if(overflow||!distribute(n,x,z))return;
   }
   r.balanced=true;
-  if(shapes[i].floor()){r.ground=force;ground+=force;return;}
-  for(int k=r.begin;k<r.end;k++){links[k].x=0;links[k].z=0;}
+  if(onFloor&&!ramp){r.ground=force;ground+=force;return;}
+  for(int k=r.begin;k<r.end;k++){links[k].x=0;links[k].z=0;links[k].jointY=0;}
   for(int k=0;k<n;k++){
-   const auto& point=points[k];auto& e=links[point.link];
+   const auto& point=points[k];
    double f=point.fraction*force;
    if(!f)continue;
-   r.sent+=f;
+   if(point.link<0){r.ground+=f;ground+=f;continue;}
+   auto& e=links[point.link];r.sent+=f;e.jointY+=float(f*point.y);
    auto& b=item[e.below];b.incoming+=f;b.mx+=f*point.x;b.mz+=f*point.z;
    // Show one arrow per receiving part, even for four separate tube walls.
    e.force+=f;e.x+=float(f*point.x);e.z+=float(f*point.z);
   }
   for(int k=r.begin;k<r.end;k++)if(links[k].force>0){
-   auto& e=links[k];e.x=float(e.x/e.force);e.z=float(e.z/e.force);r.supports++;
+   auto& e=links[k];e.x=float(e.x/e.force);e.z=float(e.z/e.force);e.jointY=float(e.jointY/e.force);r.supports++;
   }
  }
+#include "world_inclined_graph.hpp"
  void solve(const Scene& s,const Pose* poses,float gravity){
+  hasIncline=false;
   weight=ground=0;count=used=excluded=unbalanced=0;overflow=false;
   memset(head,255,sizeof(head));memset(seen,255,s.n*sizeof(int));
   int n=0;
   for(int i=0;i<s.n;i++){
    auto& r=item[i];r={};
    if(!shape(shapes[i],s,i,poses[i])){excluded++;continue;}
+   hasIncline|=shapes[i].inclined;
    r.eligible=true;r.own=double(s.kg[i])*gravity;weight+=r.own;order[n++]=i;
   }
   for(int k=n/2;k>0;k--)sift(k-1,n);
   for(int k=n-1;k>0;k--){int t=order[k];order[k]=order[0];order[0]=t;sift(0,k);}
-  for(int k=0;k<n&&!overflow;k++)index(order[k]);
+  contacts(n,false);
   for(int k=n-1;k>=0&&!overflow;k--)transfer(order[k],poses);
   for(int k=0;k<n;k++){
    Reading& r=item[order[k]];
@@ -390,7 +433,9 @@ struct FrameRest {
    const auto& r=loads.item[i];int g=group[i]=root(i);
    frame[g]|=s.member[i].kind!=0;
    // Bonded masonry has its own preload solver.
-   invalid[g]|=!r.balanced||!r.eligible||degree[i]>0;
+   // A vertical reaction diagram cannot establish tangential stability
+   // on a slope. Let the dynamic solver determine sliding and tipping.
+   invalid[g]|=!r.balanced||!r.eligible||loads.shapes[i].inclined||degree[i]>0;
    double support=r.ground+r.sent;
    force[i]=float(support/opt.unitScale);
    double net=(r.own+r.incoming-support)/(s.kg[i]*double(opt.unitScale));

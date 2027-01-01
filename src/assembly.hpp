@@ -41,6 +41,8 @@
    if(i<0)i=k;else j=k;
   }
   if(j<0)return false;
+  if((s.turned(i)||s.turned(j))&&(s.form[i]==CUBOID||s.form[i]==BLOCK)&&
+     (s.form[j]==CUBOID||s.form[j]==BLOCK))return closeOrientedGap(s,i,j);
   auto a=envelope(s.home[i],s.paint(i)),b=envelope(s.home[j],s.paint(j));
   V separation=b.center-a.center,extent=b.half+a.half,delta={};
   for(int axis=1;axis<=3;axis++){

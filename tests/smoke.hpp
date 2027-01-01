@@ -20,6 +20,7 @@ static void shot(const char* name){
 #include "visible_smoke.hpp"
 #include "gizmo_smoke.hpp"
 #include "transform_smoke.hpp"
+#include "dock_smoke.hpp"
 #include "selected_paint_smoke.hpp"
 static int smokeTest(){
  app.audio.muteDevice=true;
@@ -795,6 +796,7 @@ static int smokeTest(){
  if(int result=gizmoSmoke())return result;
  if(int result=selectedPaintSmoke())return result;
  if(int result=transformSmoke())return result;
+ if(int result=dockSmoke())return result;
  printf("Panel house, density brush, material authoring, map limits, custom ball and undo PASS\n");
  printf("Rendering, input, edit, cancel, playback, event tools, Nodes+ and energy: PASS\n");
  return 0;

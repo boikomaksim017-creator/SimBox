@@ -51,8 +51,8 @@
   for(int k=0;k<n;k++){
    int i=order[k];auto& r=item[i];
    double own=r.own;r={};r.own=own;r.eligible=r.connected=true;
-   index(i);if(overflow)return;
   }
+  contacts(n,true);if(overflow)return;
   // Reuse the spatial index as adjacency lists, from supporters to loads.
   static_assert(buckets>=2*MAX_N);
   memset(head,255,sizeof(head));
@@ -93,7 +93,7 @@
    begin=next;
   }
 
-  // Every retained link decreases (depth, height) lexicographically.
+  // Every retained link decreases (depth, bearing order) lexicographically.
   // Thus cycles of welded parts cannot circulate or duplicate a load.
   count=0;
   for(int k=0;k<n;k++){
@@ -104,7 +104,7 @@
     if(depth[links[t].below]==depth[i])links[count++]=links[t];
    r.begin=start;r.end=count;
   }
-  // Stable counting sort preserves the original ascending height order
+  // Stable counting sort preserves the original bearing order
   // within a layer. Isolated islands go last and carry no reactions.
   memset(head,0,(n+1)*sizeof(int));
   auto layer=[&](int i){return depth[i]<0?n:depth[i];};
@@ -124,7 +124,8 @@
    int first=count;
    for(int t=head[MAX_N+i];t>=0;t=weldEdge[t].next){
     int j=weldEdge[t].id;
-    if(depth[j]>depth[i]||(depth[j]==depth[i]&&shapes[j].bottom>=shapes[i].bottom))continue;
+    if(depth[j]>depth[i])continue;
+    if(depth[j]==depth[i]&&(rank[j]>=rank[i]||shapes[j].bottom==shapes[i].bottom))continue;
     V p;if(!jointContact(s,i,j,p))continue;
     p=poses[j].p+rotate(spin(poses[j].q,unturn(s.rotation(j))),p-s.center(j));
     if(count==limit){overflow=true;return;}

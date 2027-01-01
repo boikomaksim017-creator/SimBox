@@ -41,6 +41,8 @@ struct MapEditor {
  bool groupBrush()const{return tool==SELECT&&groupTool>=COAT&&groupTool<=FILL;}
 #include "selected_brush.hpp"
 #include "placement.hpp"
+#include "span.hpp"
+#include "docking.hpp"
  int object,orientation,wide,tall,depth;
  V propShift;
  void chooseObject(int id){
@@ -218,7 +220,7 @@ struct MapEditor {
    selection=beforeDrag;explicitSet=wasExplicit;
    if(explicitSet)memcpy(picked,savedPick,sizeof(picked));
   }
-  transform.active=false;groupStroke=movingXZ=dragging=placingFree=false;strokeChanged=false;clearPlan();
+  dock={};transform.active=false;groupStroke=movingXZ=dragging=placingFree=false;strokeChanged=false;clearPlan();
  }
  void reset(const Scene& s){
   cancel();clearSelection();groupTool=handleMode=0;level=0;slice=false;propShift={};atHeight=false;
