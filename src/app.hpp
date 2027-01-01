@@ -326,6 +326,10 @@ struct Application {
  void setMaterial(int kind);
  void studioPointer();
  void screenSelect();
+ V selectionCenter();
+ Point handlePoint(int axis);
+ void drawHandles();
+ int handleHit();
  void drawSelection();
  void selectionPanel();
  void connectionOverlay(bool replay);

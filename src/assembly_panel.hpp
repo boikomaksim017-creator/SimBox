@@ -50,7 +50,8 @@ inline void Application::selectionPanel(){
   label(x+15,y+52,"Стрелки   X / Z       PgUp / PgDn   Y",13,muted);
  }
  number(x+14,y+77,260,"Шаг с Shift, мм",m.fineMM,1,1000,1,"%.1f");
- if(btn(x+12,y+119,264,40,"Вплотную    /    2 детали",0,14)){
+ if(btn(x+153,y+119,123,40,"90°    R",0,14))input.press['R']=true;
+ if(btn(x+12,y+119,134,40,"Вплотную",0,14)){
   if(m.closeGap(scene)){mapChanged();notify("Зазор закрыт");}
   else notify(count!=2?"Выберите две детали":"Нужны две грани с зазором до одной ячейки");
  }

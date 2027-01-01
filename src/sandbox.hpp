@@ -41,7 +41,12 @@ inline void Application::mapChanged(bool focus){
 }
 inline void Application::changeTool(int next){
  if(next==STAMP&&!map.copied){notify("Сначала выделите область и скопируйте её");return;}
- map.cancel();map.tool=next;notice=nullptr;
+ map.cancel();notice=nullptr;
+ if(map.tool==SELECT&&map.selection.active&&next>=COAT&&next<=FILL){
+  map.groupTool=next;materialTab=false;
+  return;
+ }
+ map.groupTool=0;map.tool=next;
  if(next==SELECT){map.screenMode=true;materialTab=false;shownJoint=-1;}
  if(map.brush.form==CUBOID&&(next==LINE||next==BOX||next==FRAME||next==FILL||next==COAT))
   setForm(BLOCK);
@@ -107,12 +112,29 @@ inline void Application::studioPointer(){
    !hover(W*.5f-222,73,400,44)&&!hover(W*.5f-306,Ht-122,560,39));
  bool marquee=m.dragging&&m.tool==SELECT&&m.screenMode;
  if(input.blurred||(!marquee&&(!over||overInstruments()))||input.right||field.active()||meter.ruler||meter.loads){
-  if(m.movingXZ||m.placingFree||!input.hold||input.right)m.cancel();
+  if(m.groupStroke||m.movingXZ||m.placingFree||!input.hold||input.right||input.blurred)m.cancel();
   return;
  }
  if(input.click){
   notice=nullptr;
   if(input.key[16]&&(m.tool!=SELECT||!m.screenMode))changeTool(SELECT);
+ }
+ if(m.groupBrush()){
+  if(input.click&&input.key[16])changeTool(SELECT);
+  else{
+   int hit=hitCell(scene,m,cam.p,cam.ray(input.x,input.y,W,Ht)).index;
+   mapHover=hit;
+   if(input.click){m.groupStroke=true;m.strokeChanged=false;}
+   // Never repeat an eraser click onto the newly exposed layer.
+   if(m.groupStroke&&(input.click||(m.groupTool==COAT&&input.hold))){
+    if(hit>=0&&m.selected(scene,hit)){
+     if(m.brushSelection(scene,m.groupTool,hit))mapChanged();
+    }else if(input.click)notify("Эта деталь вне выделения");
+   }
+   if(!input.hold)m.groupStroke=m.strokeChanged=false;
+   if(!m.selection.active)changeTool(SELECT);
+   return;
+  }
  }
  if(m.tool==SELECT&&m.screenMode){screenSelect();return;}
  V ray=cam.ray(input.x,input.y,W,Ht);Cell target={};
@@ -351,7 +373,7 @@ inline void Application::studioUI(){
   }
  }else for(int i=0;i<10;i++){
   float t=y+44+i*34;
-  bool active=catalog?m.object==i:m.tool==i,hot=hover(x+8,t,w-16,32);
+  bool active=catalog?m.object==i:(m.groupBrush()?m.groupTool:m.tool)==i,hot=hover(x+8,t,w-16,32);
   if(active||hot)box(x+8,t,w-16,32,active?0x523522:0x303a45);
   if(active)rect(x+8,t+4,3,24,orange);
   u32 c=active?orange:muted;
@@ -368,7 +390,7 @@ inline void Application::studioUI(){
  }
  y=477;box(x,y,w,190,panel,9);
  if(m.framing())formatText(s,"%s, м",m.brush.shapeTitle());
- label(x+15,y+21,m.framing()?s:m.placingBar()?"Размеры бруса, м":"Параметры",16);
+ label(x+15,y+21,m.framing()?s:m.placingBar()?"Размеры бруса, м":m.groupBrush()?"Только выделение":"Параметры",16);
  if(m.placingBar()){
   float u=scene.dims.unit();
   number(x+10,y+39,198,"X   Длина",m.meters.x,.01f*u,80*pitch*u,.01f,"%.3f");
@@ -397,6 +419,14 @@ inline void Application::studioUI(){
  }else if(m.tool==STAMP){
   formatText(s,"%d блоков   /   %d°",m.copied,m.turns*90);label(x+16,y+57,s,14,muted);
   if(btn(x+10,y+81,198,30,"Повернуть     R",0,14))m.turns=(m.turns+1)%4;
+ }else if(m.groupBrush()){
+  formatText(s,"Выбрано   %d",m.selectionCount(scene));label(x+14,y+50,s,14,0x86e5e8);
+  label(x+14,y+77,m.groupTool==COAT?"Ведите по деталям":m.groupTool==ERASE?"ЛКМ удаляет деталь":"ЛКМ заливает соседей",13);
+  if(m.groupTool==FILL){
+   label(x+14,y+98,"из одного материала",13,muted);
+   if(btn(x+10,y+109,198,30,"Учитывать свойства",m.strict,13))m.strict=!m.strict;
+  }else label(x+14,y+103,m.groupTool==ERASE?"Del удаляет группу":"Форма сохранится",13,muted);
+  if(btn(x+10,y+146,198,32,"К выделению    9",0,14))changeTool(SELECT);
  }else if(m.tool==SELECT){
   if(btn(x+10,y+39,96,31,"На экране",m.screenMode,13)&&!m.screenMode)changeTool(SELECT);
   if(btn(x+111,y+39,97,31,"По слоям",!m.screenMode,13)&&m.screenMode){
@@ -444,7 +474,13 @@ inline void Application::studioUI(){
  x=W-304;y=75;w=288;
  int count=m.selectionCount(scene);
  if(!meter.loads){
- if(m.tool==SELECT&&!materialTab){selectionPanel();if(m.itemEdit.open)return;}
+ if(m.groupBrush()&&m.groupTool==ERASE){
+  box(x,y,w,171,panel,9);
+  label(x+15,y+24,"Ластик",17);
+  formatText(s,"Выбрано деталей    %d",count);label(x+15,y+55,s,14,0x86e5e8);
+  if(btn(x+12,y+76,264,40,"Удалить выделение    Del",1,14))key[46]=true;
+  label(x+15,y+143,"Z    Отменить удаление",14,muted);
+ }else if(m.tool==SELECT&&!materialTab&&!m.groupBrush()){selectionPanel();if(m.itemEdit.open)return;}
  else if(catalog){
   box(x,y,w,292,panel,9);
   label(x+16,y+26,objects[m.object],18);
@@ -467,7 +503,8 @@ inline void Application::studioUI(){
  box(x,y,w,447,panel,9);
  const int forms[]={BLOCK,SPHERE,CUBOID,PRISM,PRISM_X};
  const int left[]={10,54,98,149,215,281};
- for(int j=0;j<5;j++){
+ if(m.groupBrush())label(x+15,y+23,"Материал для выделения",16);
+ else for(int j=0;j<5;j++){
   int type=forms[j];
   if(btn(x+left[j],y+8,left[j+1]-left[j]-4,29,formTitle(type),m.brush.form==type&&!m.brush.member.kind,12.f)){
    if(type==CUBOID||m.brush.form==CUBOID)changeTool(BRUSH);
@@ -524,6 +561,15 @@ inline void Application::studioUI(){
   else if(btn(x+136,y+85,141,32,"Задать высоту",0,13)){
    m.atHeight=true;m.onSurface=true;m.replace=false;
   }
+ }else if(m.groupBrush()){
+  formatText(s,"Выбрано деталей    %d",count);label(x+14,y+24,s,15);
+  if(btn(x+12,y+46,264,35,m.groupTool==COAT?"Покрасить всё    Enter":"Залить всё    Enter",2,14)||key[13]){
+   m.cancel();
+   if(m.brushSelection(scene,m.groupTool)){mapChanged();notify("Материал выделенных деталей изменён");}
+   else notify("Свойства уже совпадают");
+   m.strokeChanged=false;
+  }
+  label(x+14,y+106,"9    Вернуться к перемещению",13,muted);
  }else if(m.tool==SELECT){
  if(btn(x+11,y+7,266,30,"К выделению и соединениям",1,13))materialTab=false;
  bool all=btn(x+11,y+44,130,34,"Все свойства",count?1:0,13)||key[13];
@@ -548,9 +594,14 @@ inline void Application::studioUI(){
   else{changeTool(STAMP);notify("Штамп готов. R поворачивает его на 90 градусов");}
  }
  if(key[46]){
-  if(m.editSelected(scene,true))mapChanged();else notify("Выберите область для удаления");
+  if(m.editSelected(scene,true)){changeTool(SELECT);mapChanged();}
+  else notify("Выберите область для удаления");
  }
  if(m.tool==SELECT&&count&&!m.dragging&&!m.movingXZ){
+  if(key['R']&&!m.groupBrush()){
+   if(const char* issue=m.rotateSelection(scene))notify(issue);
+   else{notice=nullptr;mapChanged();}
+  }
   Cell d={int(key[39])-int(key[37]),int(key[33])-int(key[34]),int(key[40])-int(key[38])};
   if(d.x||d.y||d.z){
    bool ok=input.key[16]?m.fineMove(scene,V{float(d.x),float(d.y),float(d.z)}*(m.fineMM*.001f/scene.dims.unit())):m.translate(scene,d);
@@ -586,7 +637,11 @@ inline void Application::studioUI(){
  box(9,y+8,130,52,hover(9,y+8,130,52)?0x3c4958:well,6);
  formatText(s,"%d / %d",scene.n,scene.limits.blocks);label(19,y+21,"Лимиты   P",12,muted);label(19,y+43,s,14,scene.n==scene.limits.blocks?orange:white);
  formatText(s,"%.2f т",kg*.001);label(148,y+19,"Масса",12,muted);label(148,y+44,s,16,white);
- if((m.freePlan||m.appendStamp)&&m.amount){
+ if(m.movingXZ){
+  V d=m.moveDelta*scene.dims.unit();
+  label(259,y+19,"Смещение, м",12,muted);
+  formatText(s,"X %.3f   Y %.3f   Z %.3f",double(d.x),double(d.y),double(d.z));
+ }else if((m.freePlan||m.appendStamp)&&m.amount){
   auto b=envelope(position(m.plan[0],scene.phase),m.inks[0]);float u=scene.dims.unit();
   label(259,y+19,"Положение, м",12,muted);
   formatText(s,"X %.3f   Y %.3f   Z %.3f",double(b.center.x*u),double((b.center.y-b.half.y-m.floorPlane)*u),double(b.center.z*u));
@@ -626,11 +681,15 @@ inline void Application::studioUI(){
   }else if(m.amount)tip="Свойства уже совпадают. Выберите другой материал справа";
   else tip=m.fillMode==EMPTY_FILL?"Выберите слой и наведите на пустую клетку внутри контура":"Выберите материал справа и наведите на блок";
  }
+ if(m.groupBrush())tip=m.groupTool==ERASE?"ЛКМ   Удалить деталь     Del   Удалить группу     9   К выделению":
+  m.groupTool==COAT?"ЛКМ   Покрасить     Enter   Покрасить всё     9   К выделению":"ЛКМ   Залить соседей     Enter   Залить всё     9   К выделению";
  if(meter.loads)tip="ЛКМ   Закрепить показания      ПКМ   Обзор      U   К строительству";
  else if(meter.ruler)tip="ЛКМ    Измерить      ПКМ    Обзор      L    Закрыть линейку";
  else if(m.blocked&&m.obstruction>=0){
   formatText(s,"Пересечение     /     %s   № %d",scene.objectTitle(m.obstruction),m.obstruction+1);tip=s;
  }
+ else if(m.movingXZ&&!m.blocked)tip="Отпустите ЛКМ для перемещения      Esc   Отмена";
+ else if(m.tool==SELECT&&m.screenMode&&count&&!m.groupBrush()&&!m.blocked)tip="Тяните за X, Y, Z     R   Повернуть     Shift   Выбор     Del   Удалить";
  else if(m.blocked)tip="Нет места. Проверьте положение и размеры";
  else if(m.aligned&&m.placingBar())tip="Встык    /    ЛКМ   Установить       R   Повернуть       9   Соединения";
  else if(m.overflow)tip="За границей карты или превышен лимит блоков";
@@ -648,6 +707,7 @@ inline void Application::studioFrame(int w,int h,double dt){
   renderer.overlay();input.reset();return;
  }
  if(p[9]){hidden=!hidden;meter.reset();}
+ if(p[27]&&map.groupBrush()){changeTool(SELECT);p[27]=false;}
  if(p[27]&&(map.dragging||map.movingXZ||map.placingFree||hidden)){map.cancel();hidden=false;p[27]=false;}
  if(input.right){
   cam.yaw+=input.dx*.004f;cam.tilt=clamp(cam.tilt-input.dy*.004f,-1.535f,1.535f);cam.basis();
@@ -683,6 +743,7 @@ inline void Application::studioFrame(int w,int h,double dt){
   box(x,y,278,34,panel);label(x+13,y+17,msg,14);
  }
  if(!hidden&&!meter.loads&&!meter.ruler&&building)connectionOverlay(false);
+ drawHandles();
  if(map.dragging&&map.tool==SELECT&&map.screenMode)drawSelection();
  else if(!hidden&&map.dragging&&map.tool!=FILL&&map.tool!=STAMP){
   Cell lo,hi;map.bounds(map.anchor,map.tip,lo,hi);

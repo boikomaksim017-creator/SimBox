@@ -28,7 +28,7 @@
  }
  bool fineMove(Scene& s,V delta){
   if(dot(delta,delta)<1.e-12f||!canShift(s,delta))return false;
-  history.mark(s);
+  markSelection(s);
   for(int i=0;i<s.n;i++)if(selected(s,i))s.shift[i]+=delta;
   reindex(s);pruneJoints(s);s.preset=3;dirty=true;return true;
  }
@@ -61,7 +61,7 @@
   V point;
   if(!faceCentroid(s.home[moving],body,s.home[other],ref,point))return false;
   for(int k=0;k<s.n;k++)if(k!=moving&&solidsOverlap(s.home[moving],ink,s.home[k],s.paint(k)))return false;
-  history.mark(s);s.shift[moving]=ink.shift;reindex(s);pruneJoints(s);s.preset=3;dirty=true;return true;
+  markSelection(s);s.shift[moving]=ink.shift;reindex(s);pruneJoints(s);s.preset=3;dirty=true;return true;
  }
  SolidSweep sweep;
  int firstJoint[MAX_N],nextJoint[MAX_CONNECTIONS];
@@ -94,7 +94,7 @@
    draftJoints[n++]={a,b,limitKN};changed=true;affected++;return true;
   }))return -1;
   if(changed){
-   history.mark(s);
+   markSelection(s);
    s.jointCount=n;for(int k=0;k<n;k++)s.joints[k]=draftJoints[k];
    s.preset=3;dirty=true;
   }

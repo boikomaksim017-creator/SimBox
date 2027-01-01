@@ -118,7 +118,7 @@
     if(!fitsMap(s,anchor,ink))return "За границами карты";
     for(int j=0;j<s.n;j++)if(i!=j&&solidsOverlap(anchor,ink,s.home[j],s.paint(j)))return "Пересечение деталей";
    }
-   history.mark(s);
+   markSelection(s);
    if(changed){
     s.home[i]=position(dst,s.phase);s.set(i,ink);reindex(s);
     if(s.jointCount)pruneJoints(s);
@@ -149,7 +149,7 @@
   if(!changed||!sweep.pairs(draft,[&](int i,int j){
    return (s.shift[i].y==draft.shift[i].y&&s.shift[j].y==draft.shift[j].y)||!solidsOverlap(draft,i,j);
   }))return false;
-  history.mark(s);s=draft;
+  markSelection(s);s=draft;
   if(s.jointCount)pruneJoints(s);
   reindex(s);s.preset=3;dirty=true;return true;
  }

@@ -9,14 +9,17 @@ struct Region {
 struct ClipboardBlock {Cell offset;Paint ink;ObjectName name;};
 struct MapHistory {
  static constexpr int limit=32;
- struct Snapshot {Scene data;Options physics;bool withSettings;};
+ struct Snapshot {
+  Scene data;Options physics;bool withSettings,withSelection;
+  byte selected[MAX_N];int reference;
+ };
  Snapshot stack[limit];Scene temp;
  int first,cursor,length;
  void clear(){first=cursor=length=0;}
  void mark(const Scene& scene,const Options* settings=nullptr){
   if(cursor==limit){first=(first+1)%limit;--cursor;}
   auto& v=stack[(first+cursor)%limit];
-  v.data=scene;v.withSettings=settings!=nullptr;if(settings)v.physics=*settings;
+  v.data=scene;v.withSelection=false;v.withSettings=settings!=nullptr;if(settings)v.physics=*settings;
   length=++cursor;
  }
  bool swap(Scene& scene,bool redo,Options& options){
@@ -32,6 +35,10 @@ enum FillMode {FACE_FILL,VOLUME_FILL,EMPTY_FILL};
 struct MapEditor {
 #include "assembly.hpp"
 #include "editor_free.hpp"
+#include "rotate_selection.hpp"
+ int groupTool;bool groupStroke;
+ bool groupBrush()const{return tool==SELECT&&groupTool>=COAT&&groupTool<=FILL;}
+#include "selected_brush.hpp"
 #include "placement.hpp"
  int object,orientation,wide,tall,depth;
  V propShift;
@@ -206,10 +213,10 @@ struct MapEditor {
    selection=beforeDrag;explicitSet=wasExplicit;
    if(explicitSet)memcpy(picked,savedPick,sizeof(picked));
   }
-  movingXZ=dragging=placingFree=false;strokeChanged=false;clearPlan();
+  groupStroke=movingXZ=dragging=placingFree=false;strokeChanged=false;clearPlan();
  }
  void reset(const Scene& s){
-  cancel();clearSelection();level=0;slice=false;propShift={};atHeight=false;
+  cancel();clearSelection();groupTool=0;level=0;slice=false;propShift={};atHeight=false;
   reindex(s);
  }
  int at(Cell c)const{
@@ -227,9 +234,28 @@ struct MapEditor {
   indexBlock(s,i,0);
   s.set(i,ink);indexBlock(s,i,i+1);
  }
+ void markSelection(const Scene& s){
+  history.mark(s);
+  auto& v=history.stack[(history.first+history.cursor-1)%MapHistory::limit];
+  v.withSelection=true;v.reference=reference;
+  for(int i=0;i<s.n;i++)v.selected[i]=selected(s,i);
+ }
  bool undo(Scene& s,bool redo,Options& options){
+  if(redo?history.cursor>=history.length:history.cursor<=0)return false;
+  auto& v=history.stack[(history.first+history.cursor-(redo?0:1))%MapHistory::limit];
+  int priorRef=reference;
+  cancel();
+  if(v.withSelection)for(int i=0;i<s.n;i++)savedPick[i]=selected(s,i);
   if(!history.swap(s,redo,options))return false;
-  reset(s);dirty=true;return true;
+  reset(s);
+  if(v.withSelection){
+   if(tool==SELECT){
+    selectMatching(s,[&](int i){return v.selected[i];});
+    reference=v.reference;screenMode=true;
+   }
+   memcpy(v.selected,savedPick,history.temp.n);v.reference=priorRef;
+  }
+  dirty=true;return true;
  }
  void add(Cell c,Paint ink){
   if(!inside(c)){overflow=true;return;}
@@ -476,7 +502,7 @@ struct MapEditor {
   if(!selection.active)return false;
   if(remove){
    if(!selectionCount(s))return false;
-   history.mark(s);
+   markSelection(s);
    // Compact once even when deleting thousands of interconnected pieces.
    int n=0;
    for(int i=0;i<s.n;i++){
@@ -508,7 +534,7 @@ struct MapEditor {
    Paint ink=repaint(s,i);
    if(bondOnly){if(s.form[i])continue;ink=s.paint(i);ink.surface.bond=brush.surface.bond;}
    if(samePaint(s.paint(i),ink))continue;
-   if(!changed)history.mark(s);
+   if(!changed)markSelection(s);
    s.set(i,ink);
    dirty=changed=true;s.preset=3;
   }
@@ -531,7 +557,7 @@ struct MapEditor {
    lo=lower(lo,dst);hi=upper(hi,lastCell(dst,size));add(dst,s.paint(i));
   }
   if(!amount)return false;
-  history.mark(s);
+  markSelection(s);
   // Keep body IDs stable so internal connections survive the translation.
   for(int i=0;i<s.n;i++)if(selected(s,i))indexBlock(s,i,0);
   int k=0;

@@ -1,14 +1,20 @@
 #pragma once
+#include "selection_handles.hpp"
 
 inline void Application::screenSelect(){
  auto& m=map;
  if(input.blurred){m.cancel();return;}
  V ray=cam.ray(input.x,input.y,W,Ht);
  if(m.movingXZ){
-  // Keep the grab point under the cursor on its original horizontal plane.
-  float t=ab(ray.y)>.00001f?(m.grip.y-cam.p.y)/ray.y:-1.f;
-  if(t<=0||t>300){m.cancel();return;}
-  m.moveDelta=cam.p+ray*t-m.grip;m.moveDelta.y=0;
+  if(m.moveAxis){
+   float position;
+   if(!axisGrip(cam.p,ray,m.grip,m.moveAxis,position)){m.cancel();return;}
+   m.moveDelta=directionOf(m.moveAxis)*(position-m.gripPosition);
+  }else{
+   float t=ab(ray.y)>.00001f?(m.grip.y-cam.p.y)/ray.y:-1.f;
+   if(t<=0||t>300){m.cancel();return;}
+   m.moveDelta=cam.p+ray*t-m.grip;m.moveDelta.y=0;
+  }
   m.blocked=!m.canShift(scene,m.moveDelta);
   if(!input.hold){
    m.movingXZ=false;
@@ -22,6 +28,12 @@ inline void Application::screenSelect(){
   mapHover=hit.index;
   if(mapHover>=0)m.tip=gridCell(scene.home[mapHover],scene.phase);
   if(!input.click)return;
+  m.moveAxis=handleHit();
+  if(m.moveAxis){
+   m.grip=selectionCenter();m.moveDelta={};
+   m.movingXZ=input.hold&&axisGrip(cam.p,ray,m.grip,m.moveAxis,m.gripPosition);
+   notice=fault=nullptr;return;
+  }
   if(input.key[17]&&mapHover>=0&&input.hold){
    if(!m.selected(scene,mapHover)){m.additive=false;m.screenClick(scene,mapHover);}
    m.grip=cam.p+ray*hit.distance;m.moveDelta={};m.movingXZ=true;

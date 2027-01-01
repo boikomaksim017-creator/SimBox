@@ -3,6 +3,8 @@
  int anchors[mapVolume];
  bool freePlan,placingFree,movingXZ;
  V grip,moveDelta;
+ int moveAxis;
+ float gripPosition;
  bool inSlice(const Scene& s,int i)const{
   if(!slice)return true;
   auto box=envelope(s.home[i],s.paint(i));

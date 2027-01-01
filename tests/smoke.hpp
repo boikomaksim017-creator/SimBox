@@ -18,6 +18,8 @@ static void shot(const char* name){
 #include "move_smoke.hpp"
 #include "precision_smoke.hpp"
 #include "visible_smoke.hpp"
+#include "gizmo_smoke.hpp"
+#include "selected_paint_smoke.hpp"
 static int smokeTest(){
  app.audio.muteDevice=true;
  auto frame=[](){app.frame(1440,840,.016);if(glGetError()!=0){report("GL error");exit(2);} };
@@ -789,6 +791,8 @@ static int smokeTest(){
  if(int result=moveSmoke())return result;
  if(int result=precisionSmoke())return result;
  if(int result=visibleSmoke())return result;
+ if(int result=gizmoSmoke())return result;
+ if(int result=selectedPaintSmoke())return result;
  printf("Panel house, density brush, material authoring, map limits, custom ball and undo PASS\n");
  printf("Rendering, input, edit, cancel, playback, event tools, Nodes+ and energy: PASS\n");
  return 0;
