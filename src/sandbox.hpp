@@ -28,6 +28,7 @@ inline void Application::enterStudio(){
  map.reset(scene);mapFocus();
 }
 inline void Application::mapChanged(bool focus){
+ meter.locked=meter.focus=-1;
  sim.estimate=0;selected=mapHover=-1;
  options.unitScale=scene.dims.unit();
  if(map.brush.form==CUBOID)map.syncSize(scene);
@@ -99,7 +100,7 @@ inline void Application::studioPointer(){
  MapEditor& m=map;mapHover=-1;m.clearPlan();
  bool over=hidden||(input.y>63&&input.y<Ht-71&&input.x>247&&input.x<W-315&&
    !hover(W*.5f-222,73,400,44)&&!hover(W*.5f-306,Ht-122,560,39));
- if(!over||input.right||field.active()||meter.ruler||overInstruments()){
+ if(!over||input.right||field.active()||meter.ruler||meter.loads||overInstruments()){
   if(!input.hold||input.right)m.cancel();
   return;
  }
@@ -392,6 +393,7 @@ inline void Application::studioUI(){
 
  x=W-304;y=75;w=288;
  int count=m.selectionCount(scene);
+ if(!meter.loads){
  if(catalog){
   box(x,y,w,292,panel,9);
   label(x+16,y+26,objects[m.object],18);
@@ -480,6 +482,7 @@ inline void Application::studioUI(){
  if(m.tool==STAMP&&key['R'])m.turns=(m.turns+1)%4;
  if(ctrl&&key['X']&&m.copy(scene)){m.editSelected(scene,true);changeTool(STAMP);mapChanged();}
  }
+ }
  x=W*.5f-222;y=75;
  if(scene.recipes.has(m.brush.recipe)){
   auto& r=scene.recipes.get(m.brush.recipe);
@@ -529,7 +532,8 @@ inline void Application::studioUI(){
   }else if(m.amount)tip="Свойства уже совпадают. Выберите другой материал справа";
   else tip=m.fillMode==EMPTY_FILL?"Выберите слой и наведите на пустую клетку внутри контура":"Выберите материал справа и наведите на блок";
  }
- if(meter.ruler)tip="ЛКМ    Измерить      ПКМ    Обзор      L    Закрыть линейку";
+ if(meter.loads)tip="ЛКМ   Закрепить показания      ПКМ   Обзор      U   К строительству";
+ else if(meter.ruler)tip="ЛКМ    Измерить      ПКМ    Обзор      L    Закрыть линейку";
  else if(m.blocked)tip="Деталь пересекает занятую область";
  else if(m.overflow)tip="За границей карты или превышен лимит блоков";
  float tw=width(tip,13)+34;
@@ -564,7 +568,7 @@ inline void Application::studioFrame(int w,int h,double dt){
  if(!hidden)studioUI();
  else if(p[32])start(false);
  for(int i=0;i<scene.n;i++)poses[i]={scene.center(i),{0,0,0,1}};
- if(!hidden&&!meter.info&&mapHover>=0&&mapHover<scene.n&&map.tool==PICK){
+ if(!hidden&&!meter.info&&!meter.loads&&mapHover>=0&&mapHover<scene.n&&map.tool==PICK){
   char msg[128];Paint ink=scene.paint(mapHover);
   formatText(msg,"%s     %.1f кг     Сцепление %.2f",palette[ink.surface.kind].title,double(ink.kg),double(ink.surface.bond));
   if(ink.member.kind)formatText(msg,"%s     %.2f кг",ink.shapeTitle(),double(ink.kg));
@@ -584,7 +588,7 @@ inline void Application::studioFrame(int w,int h,double dt){
  }
  if(!hidden&&building&&mode==EDIT)instruments();
  faultBanner();
- renderer.draw(cam,poses,scene,map.tool==PICK?mapHover:-1,w,h,building?&map:nullptr);
+ renderer.draw(cam,poses,scene,meter.loads?meter.focus:map.tool==PICK?mapHover:-1,w,h,building?&map:nullptr);
  renderer.overlay();input.reset();
 }
 

@@ -1,0 +1,328 @@
+#pragma once
+#include "base.hpp"
+
+// Vertical, compression-only statics of the horizontal bearing faces.
+// Coordinates use solver lengths. Forces are in N, irrespective of map scale.
+struct LoadPath {
+ struct Reading {
+  double own,incoming,sent,ground,mx,mz;
+  int begin,end,supports;
+  bool eligible,connected,balanced;
+ };
+ struct Link {
+  int below;
+  float x,z,area;
+  double force;
+ };
+ Reading item[MAX_N];
+ static constexpr int limit=8*MAX_N;
+ Link links[limit];
+ int count,unbalanced,excluded;
+ double weight,ground;
+ bool overflow;
+ static bool available(const Scene& scene){
+  for(int i=0;i<scene.n;i++)if(scene.member[i].kind)return true;
+  return false;
+ }
+
+ // Split a profile into its actual end/bearing surfaces. Internal web ends
+ // must not turn a tube opening or the space between flanges into a support.
+ struct Rect {
+  float x0,x1,z0,z1;
+  Rect overlap(Rect b)const{
+   return {maxv(x0,b.x0),minv(x1,b.x1),maxv(z0,b.z0),minv(z1,b.z1)};
+  }
+  float area()const{return x1>x0&&z1>z0?(x1-x0)*(z1-z0):0;}
+ };
+ struct Shape {
+  Rect bounds,face[4];float bottom,top;
+  int base,cap;
+  bool floor()const{return bottom>=-.001f&&bottom<=.005f;}
+ };
+ Shape shapes[MAX_N];
+ static V cardinal(V a){
+  // Ignore sub-milliradian solver noise, not visibly tilted members.
+  if(ab(a.x)>.999999f)return {a.x<0?-1.f:1.f,0,0};
+  if(ab(a.y)>.999999f)return {0,a.y<0?-1.f:1.f,0};
+  if(ab(a.z)>.999999f)return {0,0,a.z<0?-1.f:1.f};
+  return {};
+ }
+ static V absolute(V a){return {ab(a.x),ab(a.y),ab(a.z)};}
+ static bool shape(Shape& out,const Scene& s,int i,Pose p){
+  if((s.form[i]!=CUBOID&&s.form[i]!=BLOCK)||s.part[i])return false;
+  V a=cardinal(rotate(p.q,{1,0,0})),b=cardinal(rotate(p.q,{0,1,0})),c=cardinal(rotate(p.q,{0,0,1}));
+  if(dot(a,a)*dot(b,b)*dot(c,c)==0)return false;
+  Profile g=s.paint(i).profile();
+  if(!g.count){g.count=1;g.boxes[0]={{},s.halfSize(i)};}
+  float low[4],high[4];
+  out.bottom=1.e30f;out.top=-1.e30f;out.cap=out.base=0;
+  for(int k=0;k<g.count;k++){
+   V r=g.boxes[k].center,h=g.boxes[k].half;
+   V mid=p.p+a*r.x+b*r.y+c*r.z;
+   h=absolute(a)*h.x+absolute(b)*h.y+absolute(c)*h.z;
+   low[k]=mid.y-h.y;high[k]=mid.y+h.y;
+   out.bottom=minv(out.bottom,low[k]);out.top=maxv(out.top,high[k]);
+   Rect t={mid.x-h.x,mid.x+h.x,mid.z-h.z,mid.z+h.z};
+   out.face[k]=t;Rect& d=out.bounds;
+   if(!k)d=t;else d={minv(d.x0,t.x0),maxv(d.x1,t.x1),minv(d.z0,t.z0),maxv(d.z1,t.z1)};
+  }
+  for(int k=0;k<g.count;k++){
+   if(low[k]-out.bottom<.00002f)out.base|=1<<k;
+   if(out.top-high[k]<.00002f)out.cap|=1<<k;
+  }
+  return true;
+ }
+ template<class Visit> void patches(int i,int j,Visit fn)const{
+  const auto& a=shapes[i];
+  for(int k=0;k<4;k++)if(a.base&(1<<k)){
+   if(j<0){fn(a.face[k]);continue;}
+   const auto& b=shapes[j];
+   for(int f=0;f<4;f++)if(b.cap&(1<<f)){
+    Rect r=a.face[k].overlap(b.face[f]);
+    // Adjacent faces can overlap by a few float ulps at grid boundaries.
+    // An edge alone cannot carry a bearing reaction.
+    if(r.x1-r.x0>1.e-5f&&r.z1-r.z0>1.e-5f)fn(r);
+   }
+  }
+ }
+
+ // Spatial index of top faces, and an ascending order by height. Bucket
+ // collisions are filtered by the exact contact tests and a per-body stamp.
+ struct Entry {int id,next;};
+ static constexpr int buckets=65536;
+ Entry entries[limit];
+ int head[buckets],seen[MAX_N],order[MAX_N],used;
+ static int key(int x,int y,int z){return int((u32(x)*73856093u^u32(y)*19349663u^u32(z)*83492791u)&(buckets-1));}
+ template<class Visit> static void bins(Rect r,Visit fn){
+  for(int x=fl(r.x0/2.4f);x<=fl(r.x1/2.4f);x++)
+   for(int z=fl(r.z0/2.4f);z<=fl(r.z1/2.4f);z++)fn(x,z);
+ }
+ void sift(int root,int n){
+  int value=order[root];
+  for(int child=root*2+1;child<n;child=root*2+1){
+   if(child+1<n&&shapes[order[child]].bottom<shapes[order[child+1]].bottom)child++;
+   if(shapes[order[child]].bottom<=shapes[value].bottom)break;
+   order[root]=order[child];root=child;
+  }
+  order[root]=value;
+ }
+ void addContact(int i,int j){
+  double area=0,x=0,z=0;
+  patches(i,j,[&](Rect r){
+   double w=r.area();area+=w;x+=w*.5*(r.x0+r.x1);z+=w*.5*(r.z0+r.z1);
+  });
+  if(area<=0)return;
+  if(count==limit){overflow=true;return;}
+  links[count++]={j,float(x/area),float(z/area),float(area),0};
+  item[i].connected=true;
+ }
+ void index(int i){
+  Shape& a=shapes[i];Reading& r=item[i];
+  r.begin=count;
+  if(a.floor())r.connected=true;
+  bins(a.bounds,[&](int x,int z){
+   for(int y=fl((a.bottom-.001f)*10);y<=fl((a.bottom+.001f)*10);y++)
+    for(int k=head[key(x,y,z)];k!=-1;k=entries[k].next){
+     int j=entries[k].id;if(j==i||seen[j]==i)continue;
+     seen[j]=i;
+     if(!a.floor()&&ab(shapes[j].top-a.bottom)<=.001f&&item[j].connected)addContact(i,j);
+    }
+   if(used==limit){overflow=true;return;}
+   int& h=head[key(x,fl(a.top*10),z)];entries[used]={i,h};h=used++;
+  });
+  r.end=count;
+ }
+
+ // First solve at the centroids of the bearing patches. With two piers
+ // this is the lever rule. With redundant supports minimize sum(F²/area)
+ // subject to force and both horizontal moment balances. Release supports
+ // in tension. If needed, allow the resultant to move across each face.
+ struct PointLoad {float x,z,area;int link;double fraction;};
+ static constexpr int pointLimit=4*MAX_N;
+ PointLoad points[pointLimit];
+
+ // Releasing several tensile reactions at once can discard a necessary
+ // support. Recover a feasible triangle in linear time using all points.
+ // Take the load centre as the origin and a far point A as the +u axis.
+ // A segment between opposite sides of this axis crosses it at u <= 0
+ // iff its two u/|v| ratios sum to <= 0. Only the minimum on each side
+ // is needed. The segment and A then bracket the load centre.
+ bool feasible(int n,double x,double z){
+  int a=0;
+  double dx=0,dz=0,d2=0;
+  for(int k=0;k<n;k++){
+   auto& p=points[k];p.fraction=0;
+   double px=p.x-x,pz=p.z-z,r=px*px+pz*pz;
+   if(r>d2){a=k;dx=px;dz=pz;d2=r;}
+  }
+  if(d2<=1.e-20){points[a].fraction=1;return true;}
+  int side[2]={-1,-1};
+  double u[2]={},v[2]={};
+  for(int k=0;k<n;k++){
+   double px=points[k].x-x,pz=points[k].z-z;
+   double along=dx*px+dz*pz,crossing=dx*pz-dz*px;
+   if(crossing*crossing<=1.e-20*d2){
+    if(along>0)continue;
+    points[k].fraction=d2/(d2-along);
+    points[a].fraction=1-points[k].fraction;
+    return true;
+   }
+   int j=crossing<0;
+   double distance=j?-crossing:crossing;
+   if(side[j]<0||along*v[j]<u[j]*distance){
+    side[j]=k;u[j]=along;v[j]=distance;
+   }
+  }
+  if(side[0]<0||side[1]<0)return false;
+  double width=v[0]+v[1],hit=(u[0]*v[1]+u[1]*v[0])/width;
+  if(hit>0&&hit*hit>1.e-20*d2)return false;
+  double fraction=d2/(d2-minv(0.,hit));
+  points[a].fraction=1-fraction;
+  points[side[0]].fraction=fraction*v[1]/width;
+  points[side[1]].fraction=fraction*v[0]/width;
+  return true;
+ }
+ bool distribute(int n,double x,double z){
+  if(n<=0)return false;
+  for(int pass=0;pass<32;pass++){
+   double sum=0,cx=0,cz=0;
+   for(int k=0;k<n;k++){
+    const auto& p=points[k];sum+=p.area;cx+=double(p.area)*p.x;cz+=double(p.area)*p.z;
+   }
+   if(sum<=0)break;
+   cx/=sum;cz/=sum;
+   double xx=0,xz=0,zz=0;
+   for(int k=0;k<n;k++){
+    const auto& p=points[k];double a=p.x-cx,b=p.z-cz;
+    xx+=p.area*a*a;xz+=p.area*a*b;zz+=p.area*b*b;
+   }
+   double det=xx*zz-xz*xz,trace=xx+zz,dx=x-cx,dz=z-cz,u=0,v=0;
+   if(det>trace*trace*1.e-12){
+    u=(zz*dx-xz*dz)/det;v=(xx*dz-xz*dx)/det;
+   }else if(trace>1.e-18*sum){
+    // Collinear reactions have only one independent moment equation.
+    u=dx/trace;v=dz/trace;
+   }
+   bool released=false;
+   double rx=0,rz=0,total=0;
+   for(int k=0;k<n;k++){
+    auto& p=points[k];
+    double f=p.area*(1/sum+u*(p.x-cx)+v*(p.z-cz));
+    if(f< -1.e-10){p.area=0;released=true;}
+    p.fraction=maxv(0.,f);total+=p.fraction;
+    rx+=p.fraction*(p.x-x);rz+=p.fraction*(p.z-z);
+   }
+   if(released)continue;
+   if(!(total>.999999&&total<1.000001&&rx*rx+rz*rz<1.e-10))break;
+   for(int k=0;k<n;k++)points[k].fraction/=total;
+   return true;
+  }
+  return feasible(n,x,z);
+ }
+ void transfer(int i,const Pose* poses){
+  auto& r=item[i];
+  double force=r.own+r.incoming;
+  if(force==0){r.balanced=true;return;}
+  if(!r.connected)return;
+  double x=(r.own*poses[i].p.x+r.mx)/force,z=(r.own*poses[i].p.z+r.mz)/force;
+  int n=0;
+  for(int k=r.begin;k<r.end;k++){
+   if(n==pointLimit){overflow=true;return;}
+   const auto& e=links[k];points[n++]={e.x,e.z,e.area,k,0};
+  }
+  if(!n||!distribute(n,x,z)){
+   n=0;
+   auto face=[&](int k,Rect t){
+    if(n>pointLimit-4){overflow=true;return;}
+    for(int j=0;j<4;j++)points[n++]={j&1?t.x1:t.x0,j&2?t.z1:t.z0,t.area()*.25f,k,0};
+   };
+   if(shapes[i].floor())patches(i,-1,[&](Rect t){face(-1,t);});
+   else for(int k=r.begin;k<r.end;k++)patches(i,links[k].below,[&](Rect t){face(k,t);});
+   if(overflow||!distribute(n,x,z))return;
+  }
+  r.balanced=true;
+  if(shapes[i].floor()){r.ground=force;ground+=force;return;}
+  for(int k=r.begin;k<r.end;k++){links[k].x=0;links[k].z=0;}
+  for(int k=0;k<n;k++){
+   const auto& point=points[k];auto& e=links[point.link];
+   double f=point.fraction*force;
+   if(!f)continue;
+   r.sent+=f;
+   auto& b=item[e.below];b.incoming+=f;b.mx+=f*point.x;b.mz+=f*point.z;
+   // Show one arrow per receiving part, even for four separate tube walls.
+   e.force+=f;e.x+=float(f*point.x);e.z+=float(f*point.z);
+  }
+  for(int k=r.begin;k<r.end;k++)if(links[k].force>0){
+   auto& e=links[k];e.x=float(e.x/e.force);e.z=float(e.z/e.force);r.supports++;
+  }
+ }
+ void solve(const Scene& s,const Pose* poses,float gravity){
+  weight=ground=0;count=used=excluded=unbalanced=0;overflow=false;
+  memset(head,255,sizeof(head));memset(seen,255,s.n*sizeof(int));
+  int n=0;
+  for(int i=0;i<s.n;i++){
+   auto& r=item[i];r={};
+   if(!shape(shapes[i],s,i,poses[i])){excluded++;continue;}
+   r.eligible=true;r.own=double(s.kg[i])*gravity;weight+=r.own;order[n++]=i;
+  }
+  for(int k=n/2;k>0;k--)sift(k-1,n);
+  for(int k=n-1;k>0;k--){int t=order[k];order[k]=order[0];order[0]=t;sift(0,k);}
+  for(int k=0;k<n&&!overflow;k++)index(order[k]);
+  for(int k=n-1;k>=0&&!overflow;k--)transfer(order[k],poses);
+  for(int k=0;k<n;k++){
+   Reading& r=item[order[k]];
+   for(int j=r.begin;j<r.end;j++)
+    if(links[j].force>0&&!item[links[j].below].balanced)r.balanced=false;
+   if(!r.balanced)unbalanced++;
+  }
+ }
+};
+
+// Start a balanced frame under its own weight without making its members
+// pinned or welded. Any movement releases that contact component to the
+// ordinary impulse solver. Re-evaluating the guard from restored particles
+// keeps checkpoint playback deterministic without persisting scratch arrays.
+struct FrameRest {
+ int group[MAX_N];
+ bool frame[MAX_N],invalid[MAX_N],moving[MAX_N],enabled;
+ V origin[MAX_N];
+ float force[MAX_N],residual[MAX_N];
+ int root(int i){
+  while(group[i]!=i){group[i]=group[group[i]];i=group[i];}
+  return i;
+ }
+ void prepare(LoadPath& loads,const Scene& s,const Options& opt,const Pose* pose,const float* degree){
+  enabled=false;
+  if(opt.nodes||opt.gravity<=0||!LoadPath::available(s))return;
+  loads.solve(s,pose,opt.gravity*opt.unitScale);
+  if(loads.overflow)return;
+  for(int i=0;i<s.n;i++){group[i]=i;frame[i]=invalid[i]=moving[i]=false;origin[i]=pose[i].p;}
+  for(int i=0;i<s.n;i++){
+   const auto& r=loads.item[i];
+   for(int k=r.begin;k<r.end;k++)group[root(i)]=root(loads.links[k].below);
+  }
+  for(int i=0;i<s.n;i++){
+   const auto& r=loads.item[i];int g=group[i]=root(i);
+   frame[g]|=s.member[i].kind!=0;
+   // Bonded masonry has its own preload solver.
+   invalid[g]|=!r.balanced||!r.eligible||degree[i]>0;
+   double support=r.ground+r.sent;
+   force[i]=float(support/opt.unitScale);
+   double net=(r.own+r.incoming-support)/(s.kg[i]*double(opt.unitScale));
+   residual[i]=ab(float(net))<.000001f?0.f:float(net);
+  }
+  for(int i=0;i<s.n;i++){
+   frame[i]=frame[i]&&!invalid[i];enabled|=frame[i];
+  }
+ }
+ bool active(int i)const{return enabled&&frame[group[i]]&&!moving[group[i]];}
+ template<class Body> void update(const Body* body,int n){
+  if(!enabled)return;
+  memset(moving,0,n*sizeof(bool));
+  for(int i=0;i<n;i++)if(frame[group[i]]){
+   const auto& a=body[i];V d=V{a.x,a.y,a.z}-origin[i];
+   if(dot(d,d)>1.e-10f||a.vx||a.vy||a.vz||a.omega.x||a.omega.y||a.omega.z||
+      a.axis[0].x<.999999f||a.axis[1].y<.999999f)moving[group[i]]=true;
+  }
+ }
+};

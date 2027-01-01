@@ -39,7 +39,7 @@ struct Recovery {
  const char* framesPath()const{return testing?"Test-Frames.sbd":"SimBox-Frames.sbd";}
  const char* scratchPath()const{return testing?"Test-Resume.tmp":"SimBox-Resume.tmp";}
  bool testing;
- static constexpr u32 magic=0x52425853,version=902;
+ static constexpr u32 magic=0x52425853,version=903;
  static constexpr u32 layout=sizeof(Particle)*127+sizeof(Options)*13+sizeof(ShardWorld::Fragment)*31+sizeof(Scene);
  bool inspect(bool test=false){
   testing=test;enabled=true;pending=warning=false;last={};savedAt=seconds();

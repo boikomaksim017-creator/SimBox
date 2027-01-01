@@ -306,13 +306,15 @@ struct Application {
  void studioFrame(int w,int h,double dt);
  void studioUI();
  struct Instruments {
-  bool ruler,info,dialog,keepDensity,densityInput;
+  bool ruler,info,dialog,keepDensity,densityInput,loads,canLoad;
+  int locked,focus;
   int points;
   V a,b;
   Dimensions draft;
   float rho;
-  void reset(){points=0;ruler=dialog=false;}
+  void reset(){points=0;ruler=dialog=loads=false;locked=focus=-1;}
  } meter;
+ void loadPanel(int hoverId,bool canvas);
  void instruments();
  bool overInstruments()const;
  void setForm(int shape);
@@ -470,7 +472,7 @@ struct Application {
    if(btn(W-335,11,139,35,"Экспорт    V",2,14))showVideo();
    if(btn(W-186,11,166,35,"В редактор    Esc"))edit();
   }
-  else{label(W-108,29,"v0.11.0",13,muted,2);if(btn(W-94,12,74,34,"Tab",0,14))hidden=true;}
+  else{label(W-108,29,"v0.12.0",13,muted,2);if(btn(W-94,12,74,34,"Tab",0,14))hidden=true;}
  }
  void sidebar(){
   float x=17,y=76,w=213;
@@ -982,7 +984,7 @@ struct Application {
   }
  }
  void pointer(){
-  if(!input.click||mode==BAKE||field.active()||meter.ruler||overInstruments())return;
+  if(!input.click||mode==BAKE||field.active()||meter.ruler||meter.loads||overInstruments())return;
   if(!hidden&&(input.y<58||input.y>Ht-(mode==EDIT?94:134)))return;
   if(!hidden&&mode==EDIT&&((input.x<236&&input.y<645)||(input.x>=W-354&&input.y<653)))return;
   if(!hidden&&mode==PLAYBACK&&hover(18,76,268,showMass?275:34))return;
@@ -1044,9 +1046,16 @@ struct Application {
   }
   if(mode==EDIT&&environment.open){airPanel(winW,winH);return;}
   if(mode!=BAKE&&!hidden&&!input.key[17]){
-   if(p['I'])meter.info=!meter.info;
-   if(p['L']){meter.ruler=!meter.ruler;meter.points=0;map.cancel();meter.dialog=false;}
-   if((meter.ruler||meter.dialog)&&p[27]){meter.reset();p[27]=false;}
+   meter.canLoad=!options.nodes&&LoadPath::available(scene);
+   if(!meter.canLoad)meter.loads=false;
+   if(meter.canLoad&&!meter.dialog&&!field.active()&&
+      (p['U']||clicked(W*.5f+173,building&&mode==EDIT?127:81,101,31))){
+    meter.loads=!meter.loads;meter.locked=meter.focus=-1;
+    meter.info=meter.ruler=false;map.cancel();notice=nullptr;input.click=false;
+   }
+   if(p['I']){meter.info=!meter.info;meter.loads=false;}
+   if(p['L']){meter.ruler=!meter.ruler;meter.loads=false;meter.points=0;map.cancel();meter.dialog=false;}
+   if((meter.ruler||meter.dialog||meter.loads)&&p[27]){meter.reset();p[27]=false;}
   }
   if(meter.dialog&&mode==EDIT&&building){studioFrame(winW,winH,0);return;}
   if(mode==EDIT&&!building&&k[17]&&(p['S']||p['O'])){
@@ -1088,8 +1097,8 @@ struct Application {
   if(!hidden&&mode!=BAKE){
    header();
    if(mode==EDIT){
-    markers();sidebar();rightPanel();summary();
-    if(selected>=0&&!meter.ruler){
+    markers();sidebar();if(!meter.loads)rightPanel();summary();
+    if(selected>=0&&!meter.ruler&&!meter.loads){
      char msg[90];formatText(msg,"Блок № %d   /   %s   /   %.1f кг",selected+1,scene.title(selected),double(scene.bakeMass(selected,options)));
      box(W*.5f-184,122,268,34,panel);label(W*.5f-50,139,msg,14,white,1);}
    }else if(mode==PLAYBACK){timeline();}
@@ -1098,6 +1107,7 @@ struct Application {
     const char* s=mode==PLAYBACK&&craterShot()>=0?
      "ПКМ    Обзор     WASD    Полёт     Q / E    Высота     K    Кратер     F    К сцене     Tab    Панели":
      "ПКМ    Обзор      WASD    Полёт      Q / E    Высота      F    К сцене      Tab    Панели";
+    if(meter.loads)s="ЛКМ   Закрепить показания      ПКМ   Обзор      U   Закрыть нагрузки";
     float w=width(s,13)+36;box(W*.5f-w*.5f-42,y,w,34,0xd8141b23);label(W*.5f-42,y+17,s,13,white,1);
    }
   }
@@ -1109,13 +1119,13 @@ struct Application {
   if(mode==PLAYBACK&&playing&&options.nodes&&options.detail.sound)
    audio.tick(sim.lattice.debris.log,t,speed(),cam.p,cam.r);
   else audio.pause();
-  if(!hidden&&mode==PLAYBACK){nodeOverlay();massOverlay();inspector();}
+  if(!hidden&&mode==PLAYBACK){nodeOverlay();massOverlay();if(!meter.loads)inspector();}
   if(!hidden&&mode!=BAKE)instruments();
   pointer();
   if(modified){sim.estimate=0;map.dirty=true;}
   if(notice&&clock<noticeUntil){float w=width(notice,15)+52;box((W-w)*.5f,120,w,43,panel);label(W*.5f,141,notice,15,orange,1);}
   faultBanner();
-  renderer.draw(cam,poses,scene,selected,winW,winH,nullptr,mode==PLAYBACK&&options.nodes?recorded:nullptr,
+  renderer.draw(cam,poses,scene,meter.loads?meter.focus:selected,winW,winH,nullptr,mode==PLAYBACK&&options.nodes?recorded:nullptr,
    mode==PLAYBACK&&options.nodes?&sim.lattice.debris:nullptr,float(t),!options.detail.grid,
    mode==PLAYBACK?sim.flights:nullptr,&options,&sim.structure);renderer.overlay();input.reset();
  }
@@ -1154,5 +1164,6 @@ inline void Application::recoverPanel(){
 #include "workshop.hpp"
 #include "environment.hpp"
 #include "sandbox.hpp"
+#include "load_panel.hpp"
 #include "instruments.hpp"
 static Application app;

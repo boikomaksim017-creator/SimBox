@@ -3,6 +3,7 @@
 #include "world_nodes.hpp"
 #include "world_local.hpp"
 #include "world_probe.hpp"
+#include "world_loads.hpp"
 // Playback tracks only the heaviest coherent assembly. Cache the measured
 // centres with the poses so scrubbing never consults the final physics state.
 struct MassFrame {
@@ -157,7 +158,7 @@ struct Piece {
 };
 struct Simulation {
  Flight flights[MAX_SHOTS];
- ProbeTrack probe;
+ ProbeTrack probe;LoadPath loads;FrameRest rest;
  LocalTrace local;
  Options opt;Scene scene;Compute compute;Cache cache;
  int n,tick,moving,grid[BUCKETS+MAX_N],pieceCount;
@@ -290,8 +291,11 @@ struct Simulation {
    auto& f=structure.joints[k];f.measure(f.direction(),opt.strength);
    if(f.demand>1)awake=true;
   }
+  rest.prepare(loads,scene,opt,now,structure.degree);
   previous=heaviest();
   probe.reset(n);memset(lattice.debris.normalImpulse,0,n*sizeof(float));
+  if(rest.enabled)for(int i=0;i<n;i++)if(rest.active(i))
+   lattice.debris.normalImpulse[i]=rest.force[i]/opt.rate;
   if(!scanning&&!trial)probe.forces(scene,opt,structure,body,lattice,1.f/opt.rate,1,true);
   if(!scanning&&((opt.fine()&&!lattice.debris.save())||!cache.put(now,previous,opt.nodes?lattice.shape:nullptr,probe.sample)))return fail("Ошибка записи кэша");
   if(opt.local()&&!scanning&&!trial)local.snapshot(0,flights,lattice,structure);
@@ -731,20 +735,27 @@ struct Simulation {
   }
  }
  bool integrate(float h,int passes){
+  rest.update(body,n);
   float damp=1.f/(1+opt.airDrag()*h);
   for(int j=1;j<=pieceCount;j++)if(pieces[j].active){
    pieces[j].advance(h,opt.gravity,damp);
    if(!pieces[j].hinged)dropGuide(j);
   }
   for(int i=0;i<n;i++){
-   auto& a=body[i];if(a.pinned)continue;
+   auto& a=body[i];
+   bool balanced=rest.active(i);
+   if(balanced)lattice.debris.normalImpulse[i]+=rest.force[i]*h;
+   if(a.pinned)continue;
    a.hit=a.strike=0;a.struck=-1;
    if(a.part){
     auto& p=pieces[a.part];V r=rotate(p.rotation,released[i].p-p.home);
     V v=p.velocity+cross(p.axis*p.speed,r);
     a.vx=v.x;a.vy=v.y;a.vz=v.z;a.omega=axis3(p.axis*p.speed);
    }else{
-    a.vx*=damp;a.vy=(a.vy-opt.gravity*h)*damp;a.vz*=damp;
+    // A resting contact already carries its own weight and the reaction
+    // from above. Apply only the residual, without counting gravity twice.
+    float down=balanced?rest.residual[i]:opt.gravity;
+    a.vx*=damp;a.vy=(a.vy-down*h)*damp;a.vz*=damp;
     a.omega=mul3(a.omega,damp);
    }
   }

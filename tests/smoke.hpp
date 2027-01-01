@@ -10,6 +10,7 @@ static void shot(const char* name){
 #include "studio_smoke.hpp"
 #include "cuboids_smoke.hpp"
 #include "members_smoke.hpp"
+#include "loads_smoke.hpp"
 static int smokeTest(){
  app.audio.muteDevice=true;
  auto frame=[](){app.frame(1440,840,.016);if(glGetError()!=0){report("GL error");exit(2);} };
@@ -773,6 +774,7 @@ static int smokeTest(){
  int studioResult=studioSmoke();if(studioResult)return studioResult;
  int barResult=cuboidSmoke();if(barResult)return barResult;
  int membersResult=membersSmoke();if(membersResult)return membersResult;
+ int loadResult=loadsSmoke();if(loadResult)return loadResult;
  printf("Panel house, density brush, material authoring, map limits, custom ball and undo PASS\n");
  printf("Rendering, input, edit, cancel, playback, event tools, Nodes+ and energy: PASS\n");
  return 0;

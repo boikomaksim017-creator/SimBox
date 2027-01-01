@@ -2,7 +2,7 @@
 
 inline bool Application::overInstruments()const{
  if(hidden)return false;
- return meter.dialog||hover(W*.5f-290,mode==EDIT&&building?122.f:76.f,512,41);
+ return meter.dialog||hover(W*.5f-(meter.canLoad?338:290),mode==EDIT&&building?122.f:76.f,meter.canLoad?617:512,41);
 }
 inline void Application::setForm(int shape){
  Paint& ink=map.brush;
@@ -23,7 +23,7 @@ inline void Application::instruments(){
  const bool studio=mode==EDIT&&building;
  auto& m=meter;
  char msg[168];
- float x=W*.5f-290,y=studio?122.f:76.f;
+ float x=W*.5f-(m.canLoad?338:290),y=studio?122.f:76.f;
  bool canvas=!overInstruments()&&!input.right&&input.y>60&&input.y<Ht-(studio?71:mode==EDIT?94:134);
  if(studio)canvas=canvas&&input.x>247&&input.x<W-315&&!hover(W*.5f-222,73,400,44)&&!hover(W*.5f-306,Ht-122,560,39);
  else if(mode==EDIT)canvas=canvas&&input.x>236&&input.x<W-354;
@@ -49,6 +49,7 @@ inline void Application::instruments(){
   }
  }
  bool hit=depth<300&&depth>.1f;
+ if(m.loads)loadPanel(id,canvas&&input.x<W-315);
  V point=cam.p+ray*depth;
  if(m.ruler&&hit&&input.click&&!field.active()){
   if(m.points!=1){m.a=point;m.points=1;}else{m.b=point;m.points=2;}
@@ -114,17 +115,19 @@ inline void Application::instruments(){
   rect(infoX+14,infoY+144,254,1,border);
   showProbe(infoX+14,infoY+162,254,stats,replay);
  }
- box(x,y,512,41,panel,7);
+ box(x,y,m.canLoad?617:512,41,panel,7);
+ if(m.canLoad&&!m.dialog)btn(x+511,y+5,101,31,"Нагрузки U",m.loads,13);
  formatText(msg,studio?"Масштаб   %.4g м":"Деталь   %.4g м",double(scene.dims.edge));
  if(studio){
   if(btn(x+5,y+5,139,31,msg,m.dialog,13)){
+   m.loads=false;
    if(m.dialog){m.dialog=false;input.click=false;return;}
    m.draft=scene.dims;m.dialog=true;m.ruler=false;map.cancel();notice=nullptr;
   }
  }else label(x+74,y+20,msg,13,white,1);
  if(!m.dialog){
-  if(btn(x+149,y+5,105,31,"Линейка   L",m.ruler,13)){m.ruler=!m.ruler;m.points=0;map.cancel();}
-  if(btn(x+259,y+5,105,31,"Данные   I",m.info,13))m.info=!m.info;
+  if(btn(x+149,y+5,105,31,"Линейка   L",m.ruler,13)){m.ruler=!m.ruler;m.loads=false;m.points=0;map.cancel();}
+  if(btn(x+259,y+5,105,31,"Данные   I",m.info,13)){m.info=!m.info;m.loads=false;}
  }
  // A length perpendicular to the view direction at the depth being probed.
  if(hit){
