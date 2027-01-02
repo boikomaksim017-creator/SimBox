@@ -18,8 +18,12 @@ struct RestWindow {
 } quiet;
 bool sleepDisabled;
 bool sleeping()const{return quiet.remaining>0;}
-int sleepingBodies()const{return opt.nodes?0:(sleeping()||(!awake&&!recheck))?n:quiet.count;}
-int activeBodies()const{return n-sleepingBodies();}
+int sleepingBodies()const{return opt.nodes||sleepDisabled||trial?0:(sleeping()||(!awake&&!recheck))?n:quiet.count;}
+int activeBodies()const{
+ int active=n-sleepingBodies();
+ if(opt.slabChips()&&active)for(int i=0;i<n;i++)if(body[i].pinned==2)--active;
+ return active;
+}
 bool resting(int i)const{return quiet.age[i]<0;}
 void releaseRest(int i){
  auto v=quiet.resume[i];auto& a=body[i];
@@ -41,7 +45,7 @@ void wakeBodies(bool audit=false){
 // Check both before reactions and after motion. A newly touching pair
 // must see both inverse masses in the very first collision pass.
 void wakeContacts(){
- if(!quiet.count||sleeping())return;
+ if(!quiet.count||quiet.count==n||sleeping())return;
  hash(body);
  for(int i=0;i<n&&quiet.count;i++){
   auto& a=body[i];if(resting(i)||a.pinned)continue;
@@ -98,7 +102,7 @@ void observeRest(int frequency,bool changed){
  // the entire window, without disturbing other disconnected components.
  for(int i=0;i<n;i++){
   int g=q.root(i);
-  if(q.blocked[i]||body[i].pinned==2)q.minimum[g]=0;
+  if(q.blocked[i]||body[i].pinned==2||(resting(i)&&g!=q.group[i]))q.minimum[g]=0;
   else if(!resting(i))q.minimum[g]=minv(q.minimum[g],q.age[i]+1);
  }
  q.stable=limit+1;
@@ -114,5 +118,8 @@ void observeRest(int frequency,bool changed){
   q.group[i]=g;q.age[i]=-2*frequency;q.count++;
  }
  // Only the all-asleep fast path may skip the entire rigid step.
- if(q.count==n&&(!opt.slabChips()||!lattice.debris.live))q.remaining=2*frequency;
+ if(q.count==n&&(!opt.slabChips()||!lattice.debris.live)){
+  q.remaining=2*frequency;
+  for(int i=0;i<n;i++)q.remaining=minv(q.remaining,-q.age[i]);
+ }
 }

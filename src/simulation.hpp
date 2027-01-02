@@ -74,7 +74,7 @@ struct Cache {
  }
  static constexpr int limit=MAX_N*(sizeof(Pose)+sizeof(NodeShape)+sizeof(Probe));
  alignas(Pose) byte pair[2][limit];
- Compute* video;byte* ram;bool nodes,seekWrite;Temp file;int n,frames,loaded[2],readFault;u32 stride;
+ Compute* video;byte* ram;bool nodes,seekWrite;RecordingFile file;int n,frames,loaded[2],readFault;u32 stride;
  void clear(){
   while(impactCount)free(impacts[--impactCount].poses);
   if(massFrames)free(massFrames);
@@ -1276,9 +1276,10 @@ struct Simulation {
   }else{
    if(recheck||sleepDisabled)wakeBodies();
    memset(quiet.blocked,0,n*sizeof(bool));
-   if(quiet.count&&!sleeping())for(int i=0;i<n;i++)
+   if(quiet.count&&!sleeping())for(int i=0;i<n;i++){
     if(resting(i)&&quiet.age[i]==-1)wakeIsland(i);
     else if(resting(i))++quiet.age[i];
+   }
    for(int i=0;i<n;i++)quiet.held[i]=resting(i)&&!sleeping();
    // Periodically re-solve even a quiet structure, retaining its original
    // reference poses so that creep across audits also invalidates rest.

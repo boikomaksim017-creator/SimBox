@@ -49,6 +49,7 @@ static int smokeTest(){
  // Exercise the real asynchronous desktop path as well as deterministic
  // stepping below. Rotate through the immutable preview and pause to disk.
  app.recovery.testing=true;app.recovery.enabled=true;
+ bool oldDisk=app.options.disk;app.options.disk=true;
  key(32);double deadline=seconds()+30;
  do{app.pumpBake();}while(!app.started&&app.mode==BAKE&&seconds()<deadline);
  if(!app.job.live||!app.started)return 805;
@@ -58,7 +59,7 @@ static int smokeTest(){
  click(1320,798);
  while(app.mode==BAKE&&seconds()<deadline)app.pumpBake();
  if(app.mode!=EDIT||app.sim.busy||!app.recovery.pending)return 807;
- app.recovery.discard();app.recovery={};
+ app.recovery.discard();app.recovery={};app.options.disk=oldDisk;
  key(32);int budget=10000;
  while(app.mode==BAKE&&--budget)app.work();
  if(app.mode!=PLAYBACK)return 6;
@@ -806,7 +807,7 @@ static int smokeTest(){
   key(32);while(app.mode==BAKE)app.work();
   if(app.mode!=PLAYBACK||cache.frames!=601)return 229;
   app.playing=false;app.t=1.;
-  auto original=cache.file;Temp empty={};if(!empty.open())return 230;
+  auto original=cache.file;RecordingFile empty={};if(!empty.open())return 230;
   cache.file=empty;cache.loaded[0]=cache.loaded[1]=-1;
   frame();app.clock+=10;frame();shot("read-retry");
   if(app.issue!=Application::READ_ISSUE||app.failedFrame!=60||cache.frames!=601)return 231;

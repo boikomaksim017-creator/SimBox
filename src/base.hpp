@@ -85,6 +85,15 @@ struct Temp {
  void close(){if(f)fclose(f);f=nullptr;}
 };
 #endif
+// Bake tracks may lend their write buffer to the disk service. Reads,
+// restores and standalone solver tests keep the ordinary Temp API.
+struct RecordingFile:Temp {
+ void* context;
+ bool (*dispatch)(void*,Temp*,const void*,u32);
+ bool put(const void* data,u32 bytes){
+  return dispatch?dispatch(context,this,data,bytes):Temp::put(data,bytes);
+ }
+};
 template<usize N,class... Args> inline void formatText(char (&buffer)[N], const char* pattern,Args... args){
 #ifdef SIMBOX_CROSS
  _snprintf(buffer,N-1,pattern,args...);

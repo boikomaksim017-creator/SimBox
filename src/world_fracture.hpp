@@ -8,7 +8,7 @@ constexpr int maxLeaves=100000,maxPieces=2*maxLeaves;
 struct ShardSample {int id;Pose pose;};
 struct ShardTrack {
  struct Page {ShardSample* ram;u64 offset;int count;};
- Page pages[60001];Temp disk;
+ Page pages[60001];RecordingFile disk;
  int frames,loaded[2],visible;bool seekWrite;
  u64 freeBytes,bytes,diskBytes;
  ShardSample buffer[2][maxLeaves],view[maxLeaves];
@@ -263,11 +263,6 @@ struct ShardWorld {
  bool enabled,scanning;
  Options opt;const Scene* scene;
  ShardTrack track;FractureLog log;
- int asleepCount()const{
-  int count=0;
-  for(int k=0;k<used;k++)if(!parts[k].dead&&parts[k].asleep())count++;
-  return count;
- }
  bool replaced(int id,double t)const{
   return cells[id].retired&&int(t*opt.clockHz()+1.e-8)>=cells[id].born;
  }
@@ -667,11 +662,12 @@ struct ShardWorld {
  }
  template<class Lattice> bool advance(Lattice& world,float dt){
   if(!live)return true;
-  int sub=1;float span=.01f;
+  int sub=1;float span=.01f;bool sleepers=false;
   for(int k=0;k<used;k++)if(!parts[k].dead){
    auto& a=parts[k];span=maxv(span,2.01f*a.radius);
    if constexpr(requires{world.sleepDisabled;})
     if(world.sleepDisabled||world.trial)a.wake();
+   sleepers|=a.asleep();
    if(opt.adaptive()||!opt.nodes){
     float step=opt.nodes?.65f*a.radius:maxv(.12f*a.radius,minv(a.half.x,minv(a.half.y,a.half.z)));
     float demand=maxv(len(a.v)*dt/step,len(a.spin)*dt/.6f);
@@ -712,11 +708,24 @@ struct ShardWorld {
    }
    for(int iter=0;iter<opt.iterations;iter++){
     memset(heads,255,sizeof(heads));
+    // Put stationary shards in the grid first. Only the moving shards
+    // need a 27-cell query. Remember membership for this sweep because
+    // a collision can wake a later shard already linked into the grid.
+    if(sleepers)for(int k=0;k<used;k++){
+     auto& a=parts[k];
+     if(!a.dead&&a.asleep()&&!s&&!iter){
+      if constexpr(requires{world.shardContact(*this,a);})world.shardContact(*this,a);
+     }
+     bins[k].band=!a.dead&&a.asleep();
+     if(!bins[k].band)continue;
+     int id=bucket(fl(a.pose.p.x/span),fl(a.pose.p.y/span),fl(a.pose.p.z/span));
+     a.next=heads[id];heads[id]=k;
+    }
     // Insert coarse first. Each fine leaf queries its own band and
     // every coarser one. A pair is tested only once per iteration.
     for(int b=0;b<(opt.local()?bands:1);b++)
     for(int k=opt.local()?first[b]:0;k>=0&&k<used;k=opt.local()?bins[k].next:k+1){
-     auto& a=parts[k];if(a.dead)continue;
+     auto& a=parts[k];if(a.dead||(sleepers&&bins[k].band))continue;
      auto near=[&](float size,auto each){
       int i=fl(a.pose.p.x/size),j=fl(a.pose.p.y/size),l=fl(a.pose.p.z/size);
       for(int x=i-1;x<=i+1;x++)for(int y=j-1;y<=j+1;y++)for(int z=l-1;z<=l+1;z++)each(x,y,z);

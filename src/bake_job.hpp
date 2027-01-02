@@ -120,6 +120,21 @@ struct BakeJob {
  BakeFlag command,disable,ready,done,saving;
  BakeThread physics,writer,visual;
  Signal writeRequest,viewRequest,returned;
+ Temp* output;const void* data;u32 bytes;bool written;
+ static bool append(void* context,Temp* file,const void* p,u32 n){
+  auto& job=*(BakeJob*)context;
+  job.output=file;job.data=p;job.bytes=n;
+  // Acknowledge before reusing the buffer or accepting a replay frame.
+  job.writeRequest.send();job.returned.wait();job.output=nullptr;
+  return job.written;
+ }
+ void routeWrites(bool on){
+  auto route=[&](RecordingFile& file){
+   file.context=on?this:nullptr;file.dispatch=on?append:nullptr;
+  };
+  route(simulation->cache.file);route(simulation->fasteners.file);
+  route(simulation->lattice.debris.track.disk);
+ }
  Simulation* simulation;Recovery* recovery;MapFile* file;Scene* source;Options settings;
  Recovery initial;BakePreview views[2];
  int front,back,result;
@@ -129,7 +144,8 @@ struct BakeJob {
   auto& signal=disk?writeRequest:viewRequest;
   for(;;){
    signal.wait();if(shutdown)return;
-   if(disk){
+   if(disk&&output)written=output->put(data,bytes);
+   else if(disk){
     auto& c=simulation->compute;
     bool cuda=c.kind==2;
     bool ok=!cuda||!c.cuda.cuCtxSetCurrent(c.cuda.ctx);
@@ -153,8 +169,9 @@ struct BakeJob {
   if(!resume){
    if(!s.begin(*source,settings,trial))return FAILED;
    r.savedAt=seconds();
-  }else if(s.compute.kind==2&&s.compute.cuda.cuCtxSetCurrent(s.compute.cuda.ctx))
-   return s.fail("Не удалось восстановить контекст CUDA"),FAILED;
+  }else if(s.compute.kind==2&&s.compute.cuda.cuCtxSetCurrent(s.compute.cuda.ctx)){
+   s.fail("Не удалось восстановить контекст CUDA");return FAILED;
+  }
   publish();double next=seconds()+1./24;
   while(s.busy){
    bool off=disable.get()!=0;
@@ -192,7 +209,9 @@ struct BakeJob {
   bool view=disk&&visual.start(this,[](void* p){((BakeJob*)p)->service(false);});
   if(!view||!physics.start(this,[](void* p){
    auto& job=*(BakeJob*)p;
+   job.output=nullptr;job.routeWrites(true);
    job.result=job.solve();
+   job.routeWrites(false);
    job.finishServices(true,true);
    job.done.set(1);
   })){finishServices(disk,view);return false;}

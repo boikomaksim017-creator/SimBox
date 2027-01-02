@@ -584,7 +584,7 @@ struct Application {
   if(!job.done.get())return;
   job.join();
   if(job.result==BakeJob::FAILED)failedBake();
-  else if(job.result==BakeJob::STOPPED)edit();
+  else if(job.result==BakeJob::STOPPED||job.command.get()==BakeJob::CANCEL)edit();
   else finishBake();
   if(job.closeRequested&&job.result!=BakeJob::FAILED)requestClose();
  }
@@ -1276,6 +1276,7 @@ struct Application {
    else formatText(msg,"Зоны риска    %d    /    Осколки    %d из %d",d.refined,d.live,options.detail.limit);
   }else if(options.nodes||measure)formatText(msg,"Непрерывный расчёт без сна");
   else if(off)formatText(msg,"Сон отключён    /    Все шаги рассчитываются полностью");
+  else if(rest&&view.activeBodies())formatText(msg,"Часть тел спит    /    Проверка контактов");
   else if(rest)formatText(msg,"Нагрузки сохранены    /    Контроль ударов и событий");
   else if(started&&view.quiet.risky)formatText(msg,"Сон отложен    /    Нагрузка или повреждения связей");
   else formatText(msg,"Проверка покоя    %.2f / 0.50 с",started?double(view.quiet.stable)/hz:0.);
@@ -1287,7 +1288,8 @@ struct Application {
    else{this->sim.wakeBodies();this->sim.sleepDisabled=!off;}
   }
   if(btn(x,y+84,158,41,"Отменить    Esc",0,14))edit();
-  label(24,y-22,"ПКМ   Обзор     WASD   Полёт     Q / E   Высота     F   К сцене",14,white);
+  const char* help="ПКМ   Обзор     WASD   Полёт     Q / E   Высота     F   К сцене";
+  box(12,y-46,width(help,13)+24,30,panel);label(24,y-31,help,13,white);
   if(pause&&started&&mode==BAKE){
    if(saved.pending)formatText(msg,"На диске    /    шаг %d",saved.last.tick);
    else formatText(msg,"Автосохранение каждые 30 с");

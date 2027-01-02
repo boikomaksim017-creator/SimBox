@@ -204,7 +204,7 @@ struct FastenerTrack {
  };
  int count,loaded;
  Sample buffer[MAX_CONNECTIONS],*ram;
- Temp file;
+ RecordingFile file;
  u32 stride()const{return count*sizeof(Sample);}
  void clear(){
   if(ram)free(ram);

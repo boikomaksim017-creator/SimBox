@@ -235,8 +235,30 @@ static void glazingTest(){
  }
  puts("Glass: weak, strong, near edge, thick pane, area and mass PASS");
 }
+static void shardRest(){
+ scene.make(3);opt.defaults();opt.subdivide(1);opt.duration=3;opt.disk=true;
+ scene.add(0,0,0);scene.add(12,2,0);scene.add(24,60,0);
+ assert(sim.begin(scene,opt)&&sim.opt.slabChips());
+ auto& d=sim.lattice.debris;
+ // Seed a settled child far from an intact support and a falling body.
+ auto& f=d.parts[0];f={};f.owner=1;f.mass=sim.body[1].kg;
+ f.half={.1f,.1f,.1f};f.radius=.174f;f.pose={{7,.104f,0},{0,0,0,1}};
+ f.axes();f.beginLife(0);d.used=d.live=1;d.cells[1].retired=true;
+ sim.body[1].pinned=2;
+ for(int k=0;k<opt.hz*opt.sub;k++)assert(sim.step());
+ assert(sim.resting(0)&&!sim.resting(2)&&f.asleep());
+ Recovery save={};save.inspect(true);save.discard();
+ assert(save.save(sim,file,scene,opt));sim.stop();
+ assert(save.restore(sim,file,scene,opt));save.discard();
+ assert(sim.resting(0)&&f.asleep()&&sim.step());
+ assert(f.asleep()&&sim.resting(0));
+ sim.sleepDisabled=true;assert(sim.step());
+ assert(!sim.resting(0)&&!f.asleep());
+ sim.stop();sim.sleepDisabled=false;
+ puts("Partial rest with live debris, checkpoint, resume and disable PASS");
+}
 int main(){
- sim.detect();mesh();repeat();glazingTest();
+ sim.detect();shardRest();mesh();repeat();glazingTest();
  for(int k=0;k<materialCount;k++)material(k,8);
  puts("SBX24, section counts, mass, disk resume, causal debris, vacuum and seek PASS");
  puts("Slab replacement, 9 materials, momentum, energy, limit and attached section PASS");
