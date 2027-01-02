@@ -201,8 +201,8 @@ struct ImpactConfig {
   return profile==4?customHz:hz[profile];
  }
 };
-struct Probe {float joules,pascals;};
-static_assert(sizeof(Probe)==8);
+struct Probe {float joules,pascals;V velocity;};
+static_assert(sizeof(Probe)==20);
 // Zero keeps pre-21 solver fixtures reproducible. The desktop opts into
 // progressive wear on new scenes and when importing an older map.
 struct WearSettings {

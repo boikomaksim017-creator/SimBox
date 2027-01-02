@@ -14,7 +14,38 @@ static void check(float actual,double expected){
 static Probe at(int frame,int id=0){
  auto p=sim.cache.at(frame);assert(p);return sim.cache.readings(p)[id];
 }
+static void patches(){
+ // A slab with 2 x 1 footprint on a 1 x 1 seat. Four corners carry
+ // 20 units together. The same pressure is observed on both sides.
+ Particle b[2]={};
+ for(auto& a:b){
+  a.form=CUBOID;a.kg=10;a.radii={1,.1f,.5f};orient(a,{0,0,0,1});
+ }
+ b[0].y=1.2f;b[1].y=1;b[1].x=1;
+ auto& seats=sim.bearings;seats.count=0;seats.beginSample(2);
+ seats.patch(b,0,1,pos(b[0])-pos(b[1]),{0,1,0},.016f,.5f);
+ assert(seats.count==4);
+ for(int i=0;i<4;i++)seats.points[i].load=5;
+ seats.measure(b);check(seats.intensity[0],20);check(seats.intensity[1],20);
+ seats.count=0;seats.beginSample(2);
+ b[0].y=1.004f;orient(b[0],axisTurn({0,0,1},1.57079633f));
+ seats.ground(b,0,.016f,.5f);assert(seats.count==4);
+ for(int i=0;i<4;i++)seats.points[i].load=5;
+ seats.measure(b);check(seats.intensity[0],100);
+}
 int main(){
+ patches();
+ // A separating correction must not inject kinetic energy into loose
+ // debris. Existing motion remains untouched if contacts dissipate energy.
+ sim.opt.defaults();sim.opt.flex=0;sim.n=2;
+ Particle pair[2]={},out[2]={};
+ for(int i=0;i<2;i++){
+  pair[i].kg=5;pair[i].struck=1-i;out[i]=pair[i];
+  out[i].vx=i?2.f:-2.f;
+ }
+ sim.guardContacts(pair,out);assert(!out[0].vx&&!out[1].vx);
+ pair[0].vx=2;out[0].vx=1;
+ sim.guardContacts(pair,out);assert(out[0].vx==1);
  sim.detect();
  // Two scales, all four solvers, static gravity and a dynamic contact.
  for(int model=0;model<4;model++){
@@ -28,6 +59,7 @@ int main(){
   scene.make(3);scene.add(0,4,0,20);
   options.air.vacuum=1;
   assert(sim.begin(scene,options));while(sim.busy)assert(sim.step());
+  check(len(at(12).velocity),.2*9.81);
   check(at(12).pascals,0);check(at(12).joules,.5*20*.2*.2*9.81*9.81);
   float highest=0;
   for(int j=25;j<=52;j++)highest=maxv(highest,at(j).pascals);

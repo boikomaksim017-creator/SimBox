@@ -631,7 +631,7 @@ struct Application {
    if(btn(W-335,11,139,35,"Экспорт    V",2,14))showVideo();
    if(btn(W-186,11,166,35,"В редактор    Esc"))edit();
   }
-  else{label(W-108,29,"v0.28.0",13,muted,2);if(btn(W-94,12,74,34,"Tab",0,14))hidden=true;}
+  else{label(W-108,29,"v0.28.2",13,muted,2);if(btn(W-94,12,74,34,"Tab",0,14))hidden=true;}
  }
  void sidebar(){
   float x=17,y=76,w=213;
@@ -1069,7 +1069,7 @@ struct Application {
     formatText(s,"№ %d    %s    %.1f кг",selected+1,scene.title(selected),double(scene.bakeMass(selected,options)));label(x+17,y+182,s,16);
    }
    V p=poses[selected].p*scene.dims.unit();formatText(s,"X  %.1f    Y  %.1f    Z  %.1f",double(p.x),double(p.y),double(p.z));label(x+17,y+213,s,14,muted);
-   int f=clamp(int(replayFrame(t,options.rate,sim.cache.frames)),0,sim.cache.frames-2);
+
    showProbe(x+17,y+269,248,readings[selected],true,section);
    if(options.nodes){
     if(options.fine()&&(recorded[selected].broken&NodeShape::rubble)){
@@ -1085,8 +1085,8 @@ struct Application {
     circle(x+156,y+399,4,0xff47ceff);label(x+167,y+399,"Сжатие",13,muted);
    }
    }
-   Pose* a=sim.cache.at(f);Pose* b=sim.cache.at(f+1);
-   if(a&&b){formatText(s,"Скорость    %.2f м/с",double(len(a[selected].p-b[selected].p)*options.rate*scene.dims.unit()));label(x+17,y+243,s,14,muted);}
+   formatText(s,"Скорость    %.3g м/с",double(len(readings[selected].velocity)));
+   label(x+17,y+243,s,14,muted);
   }
  }
  // Inspect the actual first contact. Preserve the time chosen by

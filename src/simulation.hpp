@@ -402,8 +402,9 @@ struct Simulation {
   }
   previous=heaviest();
   probe.reset(scene,connections);memset(lattice.debris.normalImpulse,0,n*sizeof(float));
+  probe.supports(scene,loads,rest,opt.unitScale);
   if(rest.enabled)for(int i=0;i<n;i++)if(rest.active(i))
-   lattice.debris.normalImpulse[i]=rest.force[i]/opt.rate;
+   lattice.debris.normalImpulse[i]=probe.staticRate[i]/opt.rate;
   if(!scanning&&!trial)probe.forces(scene,opt,structure,body,lattice,1.f/opt.rate,1,true);
   if(!scanning&&((opt.fine()&&!lattice.debris.save())||!cache.put(now,previous,opt.nodes?lattice.shape:nullptr,probe.sample)))return fail("Ошибка записи кэша");
   if(opt.local()&&!scanning&&!trial)local.snapshot(0,flights,lattice,structure);
@@ -894,7 +895,7 @@ struct Simulation {
   for(int i=0;i<n;i++){
    auto& a=body[i];
    bool balanced=rest.active(i);
-   if(balanced)lattice.debris.normalImpulse[i]+=rest.force[i]*h;
+   if(balanced)lattice.debris.normalImpulse[i]+=probe.staticRate[i]*h;
    if(a.pinned)continue;
    a.hit=a.strike=0;a.struck=-1;
    if(a.part){
@@ -919,6 +920,7 @@ struct Simulation {
    body[i].normalImpulse=0;
    rectangular|=body[i].form==CUBOID||body[i].form==MITRE_FORM;
   }
+  if(rectangular)bearings.beginSample(n);
   if(rectangular&&coupled){
    hash(body);
    bearings.solve(body,n,grid,h,opt.friction);
@@ -951,17 +953,21 @@ struct Simulation {
    }
    orient(a,now[i].q);
   }
+  // Bearing impulses have already been grouped by contacting face.
+  // The collision passes below accumulate only the residual impacts.
+  if(rectangular)for(int i=0;i<n;i++)body[i].normalImpulse=0;
   Particle *a=body,*b=tmp;
   for(int pass=0;pass<passes;pass++){
    hash(a);
    if(!compute.run({a,b,grid,n,opt.restitution,opt.friction,h/passes}))return false;
-   if(opt.waves())guardContacts(a,b);
+   if(opt.waves()||(rectangular&&linksLost>0))guardContacts(a,b);
    Particle* t=a;a=b;b=t;
   }
   if(a!=body)memcpy(body,a,n*sizeof(Particle));
   for(int i=0;i<n;i++){
    auto& p=body[i];now[i].p=pos(p);
-   lattice.debris.normalImpulse[i]+=p.normalImpulse;
+   lattice.debris.normalImpulse[i]+=probe.contact(scene,i,p,opt.unitScale,p.normalImpulse,
+                                               rectangular?bearings.intensity[i]:0);
    // A pinned support does not run its own Jacobi solve.
    if(p.struck>=0&&body[p.struck].pinned)
     lattice.debris.normalImpulse[p.struck]+=p.strike*p.kg;

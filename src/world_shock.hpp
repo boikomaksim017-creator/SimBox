@@ -43,7 +43,7 @@ void crush(const Event& e,int id,V arm,V relative,V normal,float approach,
 // Bound the quadratic work of a Jacobi contact pass, grouped by the
 // strongest struck partners. An isolated falling body cannot subsidize
 // an energy increase in another disconnected contact group.
-struct ContactWork {int parent;double linear,quad;} workGroup[MAX_N];
+struct ContactWork {int parent;double linear,quad;bool attached;} workGroup[MAX_N];
 int contactRoot(int i){
  while(workGroup[i].parent!=i){
   workGroup[i].parent=workGroup[workGroup[i].parent].parent;i=workGroup[i].parent;
@@ -58,6 +58,10 @@ void guardContacts(const Particle* from,Particle* to){
  }
  for(int i=0;i<n;i++){
   auto& a=from[i];auto& b=to[i];if(a.pinned||a.part)continue;
+  // In classic mode only guard loose debris. Keep the existing
+  // response of attached and guided structures, including gradual wear.
+  if(!opt.waves()&&(a.adjacent[0]||structure.degree[i]))
+   workGroup[contactRoot(i)].attached=true;
   V dv=vel(b)-vel(a),w=vector3(a.omega),dw=vector3(b.omega)-w;
   if(!dot(dv,dv)&&!dot(dw,dw))continue;
   auto& g=workGroup[contactRoot(i)];
@@ -67,8 +71,9 @@ void guardContacts(const Particle* from,Particle* to){
  }
  for(int i=0;i<n;i++){
   auto& a=from[i];auto& b=to[i];if(a.pinned||a.part)continue;
-  connections.correction[i]+=pos(b)-pos(a);
+  if(opt.waves())connections.correction[i]+=pos(b)-pos(a);
   auto& g=workGroup[contactRoot(i)];
+  if(g.attached)continue;
   if(g.quad>0&&g.linear+g.quad>0){
    float t=clamp(float(-g.linear/g.quad),0.f,1.f);
    V v=vel(a)+(vel(b)-vel(a))*t;
@@ -76,6 +81,6 @@ void guardContacts(const Particle* from,Particle* to){
    b.omega=axis3(vector3(a.omega)+(vector3(b.omega)-vector3(a.omega))*t);
    b.normalImpulse=a.normalImpulse+t*(b.normalImpulse-a.normalImpulse);
   }
-  if(b.adjacent[0]||scene.member[i].kind)excite(i,len(vel(b)-vel(a)));
+  if(opt.waves()&&(b.adjacent[0]||scene.member[i].kind))excite(i,len(vel(b)-vel(a)));
  }
 }

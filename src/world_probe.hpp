@@ -6,6 +6,34 @@ struct ProbeTrack {
  int patch[MAX_CONNECTIONS];
  float push[MAX_CONNECTIONS];
  Probe sample[MAX_N];
+ float staticRate[MAX_N];
+ // Convert patch forces to equivalent impulses on the reference area.
+ // This keeps the existing integration, sleep and SI conversion common.
+ void supports(const Scene& scene,const LoadPath& loads,const FrameRest& rest,float u){
+  memset(staticRate,0,scene.n*sizeof(float));
+  if(!rest.enabled)return;
+  for(int i=0;i<scene.n;i++)if(rest.active(i)){
+   const auto& r=loads.item[i];
+   float floorArea=0;
+   if(r.ground>0)loads.patches(i,-1,[&](const FacePatch& f){floorArea+=f.area;});
+   float peak=floorArea>0?float(r.ground)/floorArea:0;
+   for(int k=r.begin;k<r.end;k++){
+    const auto& e=loads.links[k];
+    if(e.force<=0||e.area<=0)continue;
+    float q=float(e.force)/e.area;
+    peak=maxv(peak,q);
+    staticRate[e.below]=maxv(staticRate[e.below],q);
+   }
+   staticRate[i]=maxv(staticRate[i],peak);
+  }
+  for(int i=0;i<scene.n;i++)if(rest.active(i))
+   staticRate[i]=staticRate[i]>0?staticRate[i]*area(scene,i)/(u*u*u):rest.force[i];
+ }
+ float contact(const Scene& s,int i,const Particle& p,float u,float impact,float patches)const{
+  if(p.form!=CUBOID||p.sections)return impact+patches*area(s,i)/(u*u);
+  float footprint=BearingSolver::faceArea(p,{0,1,0});
+  return (patches+impact/maxv(footprint,1.e-8f))*area(s,i)/(u*u);
+ }
 
  static double rigidEnergy(const Particle& a){
   Axis w=a.omega;
@@ -133,6 +161,13 @@ struct ProbeTrack {
   const auto& d=lattice.debris;
   double scale2=double(opt.unitScale)*opt.unitScale;
   for(int i=0;i<scene.n;i++){
+   // Capture the same physical sample for velocity and energy. Pose
+   // deltas also contain split contact corrections and replay interpolation.
+   V v={};
+   if(!opt.nodes)v=vel(body[i]);
+   else if(!d.cells[i].retired)
+    for(auto node:lattice.state[i].v)v+=node*.125f;
+   sample[i].velocity=v*opt.unitScale;
    double energy=0;
    if(!opt.nodes)energy=rigidEnergy(body[i]);
    else if(!d.cells[i].retired){
@@ -142,7 +177,10 @@ struct ProbeTrack {
   }
   if(opt.nodes)for(int k=0;k<d.used;k++){
    auto& f=d.parts[k];
-   if(!f.dead)sample[f.owner].joules+=float(f.kinetic()*scale2);
+   if(!f.dead){
+    sample[f.owner].joules+=float(f.kinetic()*scale2);
+    sample[f.owner].velocity+=f.v*(opt.unitScale*f.mass/scene.kg[f.owner]);
+   }
   }
   // Inspect accepted flight keys only. Rejected adaptive trials leave
   // no pressure; a CCD impulse goes into exactly one recording window.

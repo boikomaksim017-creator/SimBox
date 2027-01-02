@@ -43,9 +43,9 @@ static void seek(bool disk){
  auto& cache=sim.cache;
  assert(cache.init(options,1,nullptr));
  Pose p={{-2,5,-1},{0,0,0,1}};
- assert(cache.put(&p,{}));
- p.p={1,1,-1};Probe peak={120,4000};assert(cache.put(&p,{},nullptr,&peak));
- p.p.x=0;assert(cache.put(&p,{}));
+ Probe start={0,0,{90,-120,0}};assert(cache.put(&p,{},nullptr,&start));
+ p.p={1,1,-1};Probe peak={120,4000,{-30,0,0}};assert(cache.put(&p,{},nullptr,&peak));
+ p.p.x=0;Probe stop={0,0,{0,0,4}};assert(cache.put(&p,{},nullptr,&stop));
  map.reset();map.prepare(s,sim,options,false);
  assert(!map.available[Map::LAUNCH]&&!map.available[Map::DIAMETER]);
  assert(!map.available[Map::INCOMING]&&!map.available[Map::TORN]);
@@ -55,11 +55,11 @@ static void seek(bool disk){
   double t=frame/options.rate;
   assert(cache.sample(t,options.rate,poses,cells,probes));return t;
  };
- // The last frame borrows the last interval, the middle frame the next.
- double t=sample(2);near(read(Map::SPEED,t),30);near(map.scale.hi,150);
+ // Pose changes by 30 m/s on X but the solver recorded 4 m/s on Z.
+ double t=sample(2);near(read(Map::SPEED,t),4);near(map.scale.hi,150);
  near(read(Map::PRESSURE,t),0);near(map.scale.hi,4000);
- near(read(Map::VX,t),-30);near(map.scale.lo,-90);near(map.scale.hi,90);
- map.perFrame=true;near(read(Map::SPEED,t),30);near(map.scale.hi,30);
+ near(read(Map::VX,t),0);near(map.scale.lo,-90);near(map.scale.hi,90);
+ map.perFrame=true;near(read(Map::SPEED,t),4);near(map.scale.hi,4);
  map.perFrame=false;
  t=sample(1);near(read(Map::ENERGY,t),120);near(read(Map::PRESSURE,t),4000);
  near(read(Map::TRAVEL,t),2.5);near(read(Map::SPEED,t),30);

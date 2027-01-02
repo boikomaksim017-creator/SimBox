@@ -12,6 +12,35 @@ struct BearingSolver {
  static constexpr int limit=12*MAX_N;
  Point points[limit];
  int count;
+ // Peak patch impulse per solver area. Preserve the true impulses on
+ // particles for dynamics and keep the observation entirely separate.
+ float intensity[MAX_N];
+ void beginSample(int n){memset(intensity,0,n*sizeof(float));}
+ static float faceArea(const Particle& p,V n){
+  int k=face(p,n);
+  return 4*boxSize(&p,(k+1)%3)*boxSize(&p,(k+2)%3);
+ }
+ void measure(Particle* body){
+  for(int i=0;i<count;){
+   const auto& p=points[i];int end=i+1;
+   while(end<count&&points[end].a==p.a&&points[end].b==p.b)end++;
+   float load=0,area=0;
+   for(int j=i;j<end;j++){
+    load+=points[j].load;
+    if(j>=i+2)area+=.5f*ab(dot(p.n,cross(points[j-1].ra-p.ra,points[j].ra-p.ra)));
+   }
+   // Ground corners are stored in bit order, with two triangles of
+   // equal area. Edge and point contacts have no resolved finite patch.
+   if(area<1.e-8f){
+    area=faceArea(body[p.a],p.n);
+    if(p.b>=0)area=minv(area,faceArea(body[p.b],p.n));
+   }
+   float stress=load/maxv(area,1.e-8f);
+   intensity[p.a]=maxv(intensity[p.a],stress);
+   if(p.b>=0)intensity[p.b]=maxv(intensity[p.b],stress);
+   i=end;
+  }
+ }
  static constexpr float skin=.00012f;
  static int face(const Particle& p,V n){
   int axis=0;
@@ -221,6 +250,7 @@ struct BearingSolver {
     if(pass<25)pass=25;
    }
   }
+  measure(body);
   for(int i=0;i<count;i++){
    auto& p=points[i];
    body[p.a].normalImpulse+=p.load;

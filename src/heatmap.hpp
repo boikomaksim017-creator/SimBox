@@ -177,11 +177,11 @@ struct HeatMap {
   double u=s.dims.unit();
   if(motion(metric)&&!perFrame){
    scale=flightBounds[metric];
-   if(metric==SPEED)scale.add(root(b.speed2)*u*hz);
+   if(metric==SPEED)scale.add(root(b.speed2));
    if(metric==ENERGY)scale.add(b.joules);
    if(metric==PRESSURE)scale.add(b.pascals);
    if(metric==TRAVEL)scale.add(root(b.travel2)*u);
-   if(velocity(metric))scale.add(component(b.step,metric-VX+1)*u*hz);
+   if(velocity(metric))scale.add(component(b.peakVelocity,metric-VX+1));
    if(metric>=POS_X){
     scale.add(component(b.low,metric-POS_X+1)*u);
     scale.add(component(b.high,metric-POS_X+1)*u);
@@ -249,16 +249,11 @@ struct HeatMap {
   }
  }
  // The caller supplies sampled body poses and probes from readFrame().
- // Only centre velocity needs the adjacent pair of cached frames.
+ // Velocity uses the same discrete solver snapshot as energy.
  bool bodies(const Scene& s,Simulation& sim,const Options& o,const Pose* poses,
              const NodeShape* cells,const Probe* info,double t,bool segmented,bool loadsReady){
   auto& cache=sim.cache;
   auto& b=cache.bounds;
-  const Pose* a=nullptr;const Pose* z=nullptr;
-  if((metric==SPEED||velocity(metric))&&cache.frames>1){
-   int f=clamp(int(replayFrame(t,o.rate,cache.frames)),0,cache.frames-2);
-   a=cache.at(f);z=cache.at(f+1);if(!a||!z)return false;
-  }
   if(statics(metric)&&!loadsReady)
    sim.loads.solveAttached(s,poses,o.gravity,sim.connections.brokenAt,t,
                            segmented?sim.mesh.anchors:nullptr,segmented?sim.mesh.firstJoint:0);
@@ -272,7 +267,7 @@ struct HeatMap {
   for(int i=0;i<s.n;i++){
    double value=missing;
    if(motion(metric)){
-    V v=a?(z[i].p-a[i].p)*(o.rate*u):V{};
+    V v=info[i].velocity;
     value=moving(metric,poses[i].p*u,v,b.first[i]*u,info[i]);
    }else if(metric==INTACT||metric==LOST){
     if(o.nodes){
