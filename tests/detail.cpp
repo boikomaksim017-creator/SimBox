@@ -142,7 +142,19 @@ static void material(int kind,int limit){
  sim.hash(sim.body);float vz=f.v.z;
  sim.shardContact(d,f);
  assert(f.v.z>vz&&plate.vz<0&&ab((f.v.z-vz)*f.mass+plate.vz*plate.kg)<.0001f);
- f.pose.p={0,f.support({0,-1,0}),0};f.v={0,-1,0};f.spin={};d.ground(f);
+ // On a pointed shard the first impact can spin the contact clear
+ // while the centre of mass still moves down. Test the actual tip.
+ f.pose.p={0,f.support({0,-1,0}),0};f.v={0,-1,0};f.spin={};
+ V tip=f.arm({0,-1,0});double before=f.kinetic();
+ d.ground(f);
+ assert((f.v+cross(f.spin,tip)).y>=-.00001f&&f.v.y>-1&&f.kinetic()<=before);
+ if(f.sides){
+  // A separate broad face impact must reverse the centre velocity.
+  f.pose.q=axisTurn({1,0,0},1.570796327f);f.axes();
+  f.pose.p={0,f.support({0,-1,0}),0};f.v={0,-1,0};f.spin={};d.ground(f);
+  assert(len(f.spin)<.0001f);
+  f.pose.q={0,0,0,1};f.axes();
+ }
  assert(f.v.y>=-.00001f);
  f.pose.p={50,5,50};f.v={};
  auto hit=sim.sweepBall({50,5,49},{0,0,2},.002f,.01f);
@@ -233,7 +245,24 @@ static void glazingTest(){
   }
   sim.stop();
  }
- puts("Glass: weak, strong, near edge, thick pane, area and mass PASS");
+ // At the minimum limit a tempered sheet must still produce cells.
+ // Eight radial wedges clipped against a rectangle have only 28 sides
+ // in total (three per wedge plus the four corners).
+ file.unpack(copy,settings);
+ settings.disk=false;settings.detail.limit=8;
+ copy.count=1;copy.events[0]=copy.events[1];
+ copy.events[0].delay=0;copy.events[0].p.z=.5f;
+ assert(sim.begin(copy,settings));
+ while(sim.tick<15)assert(sim.step());
+ auto& debris=sim.lattice.debris;
+ assert(!debris.blocked&&debris.live==8&&debris.cells[1].retired);
+ int sides=0;double mass=0;
+ for(int j=0;j<debris.used;j++){
+  sides+=debris.parts[j].sides;mass+=debris.parts[j].mass;
+ }
+ assert(sides>28&&ab(float(mass)-copy.kg[1])<.001f);
+ sim.stop();
+ puts("Glass: weak, strong, near edge, thick pane, minimum limit, area and mass PASS");
 }
 int main(){
  sim.detect();mesh();repeat();glazingTest();

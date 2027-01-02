@@ -58,13 +58,16 @@ bool pane(Fragment parent,float load){
   return true;
  };
  bool ok=true;
- if(hardened&&budget>=12){
+ if(hardened){
   // Tempering supplies residual stress across the entire sheet. Jittered
   // Voronoi sites have bounded spacing and do not inherit grid seams.
   int goal=minv(budget,depth==1?112:depth==2?384:920);
   float span=(depth==1?.135f:depth==2?.073f:.043f)/opt.unitScale;
   goal=minv(goal,maxv(12,int(minv(1000.f,area/(span*span)))));
   int nx=clamp(int(root(goal*h.x/h.y)+.5f),1,goal),ny=goal/nx;
+  // Keep the tempered pattern even at the minimum global limit.
+  // A rounded 3 by 2 lattice would leave two of eight slots unused.
+  if(nx*ny<8){nx=h.x>=h.y?4:2;ny=8/nx;}
   float dx=2*h.x/nx,dy=2*h.y/ny;
   auto site=[&](int x,int y){
    u32 k=salt+131*(y*nx+x);

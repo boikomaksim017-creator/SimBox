@@ -204,6 +204,9 @@ struct ShardWorld {
     for(int k=0;k<sides;k++)best=maxv(best,dot(d,corner(k)));
     V point={};int count=0;
     for(int k=0;k<sides;k++)if(dot(d,corner(k))>=best-.0001f*radius){point+=corner(k);count++;}
+    // The full face is supported at its area centroid, the prism origin.
+    // Averaging its vertices would add torque on an irregular footprint.
+    if(count==sides)point={};
     return point*(1.f/count)+axis[2]*(ab(z)<.0001f?0:z>0?half.z:-half.z);
    }
    // Centroid of the support feature. A face-on collision has no false torque.
