@@ -139,7 +139,7 @@ static int tetherSmoke(){
  if(s.joints[0].manual())return 786;
  key(27);
  // Stretch through the slack, tear once, then seek through the transition.
- s.joints[0].limit=.1f;
+ s.joints[0].limit=.1f;app.options.wear=WearSettings::standard();
  app.options.duration=1;app.options.gravity=0;app.options.drag=0;
  if(!app.sim.begin(s,app.options))return 775;
  app.sim.body[1].vx=2.f;app.sim.awake=true;
@@ -150,6 +150,19 @@ static int tetherSmoke(){
  if(app.renderer.hardware.visible!=1)return 778;
  app.t=time;frame();if(app.renderer.hardware.visible!=0)return 779;
  app.t=time-.02;frame();if(app.renderer.hardware.visible!=1)return 780;
+ app.hidden=false;key('B');frame();
+ if(!app.fastenerMap()||app.heat.focus!=0||app.linkLost(0))return 788;
+ click(148,215);frame();if(app.heat.channel!=1)return 789;
+ click(214,182);frame();if(!app.heat.peaks||!app.linkLost(0))return 790;
+ click(85,182);click(222,218);frame();
+ if(app.heat.channel!=2||app.heat.peaks||app.linkLost(0))return 791;
+ app.t=time;frame();
+ if(!app.linkLost(0)||app.linkSample(0,nullptr).damage!=1)return 792;
+ app.mouseX=0;app.mouseY=0;frame();shot("fastener-map");
+ app.t=0;frame();
+ if(app.linkLost(0)||app.linkSample(0,app.sim.fasteners.at(0)).damage!=0)return 793;
+ key('B');if(app.fastenerMap())return 794;
+ puts("Fastener map: frame, peak, wear, break and rewind PASS");
  app.edit();
  puts("Tethers: Shift pair, slack steel cable, synchronized failure and rewind PASS");
  return 0;

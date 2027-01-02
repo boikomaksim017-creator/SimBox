@@ -1,9 +1,10 @@
 // Part of Application. The heat map reads the same frame and flight
 // samples as the two inspectors. It never advances the solver.
  HeatMap heat;
+#include "fastener_map.hpp"
  bool heatHover()const{
   if(!heat.active)return false;
-  if(!heat.menu)return hover(18,117,268,228);
+  if(!heat.menu)return hover(18,117,268,fastenerMap()?458:228);
   return hover(18,117,268,172+heatRows()*29);
  }
  int heatRows()const{
@@ -21,12 +22,22 @@
    h.active=!h.active;h.menu=false;input.click=false;
    if(h.active)showMass=false;
   }
+  if(!hidden&&input.press['B']&&!meter.dialog){
+   if(sim.fasteners.count){
+    h.active=!fastenerMap();h.menu=false;h.metric=HeatMap::FASTENERS;
+    showMass=meter.ruler=meter.loads=meter.info=false;
+   }else notify("В записи нет крепежа");
+  }
+  if(fastenerMap()&&(meter.ruler||meter.loads))h.active=false;
   if(showMass||(!hidden&&clicked(18,76,132,34)))h.active=h.menu=false;
   if(!h.active)return;
   if(!h.prepared)h.prepare(scene,sim,options,segmented);
   if(hidden){h.menu=false;return;}
   if(!input.click)return;
-  if(!heatHover()){h.menu=false;return;}
+  if(!heatHover()){
+   if(fastenerMap()&&!h.menu&&!overReplayPanels()&&!overInstruments()&&!input.right)linkMarkers(nullptr);
+   h.menu=false;return;
+  }
   if(clicked(26,126,30,34))h.cycle(-1);
   else if(clicked(248,126,30,34))h.cycle(1);
   else if(clicked(60,126,184,34)){h.menu=!h.menu;h.page=HeatMap::group(h.metric);}
@@ -37,11 +48,18 @@
     if(clicked(28,279+row*29,248,28)){h.metric=j;h.menu=false;}
     row++;
    }
-  }else if(clicked(28,253,248,30))h.perFrame=input.x>=152;
+  }else if(fastenerMap())linkInput();
+  else if(clicked(28,253,248,30))h.perFrame=input.x>=152;
+  if(fastenerMap())meter.info=meter.loads=meter.ruler=false;
   input.click=false;
  }
  bool readHeat(){
   auto& h=heat;
+  if(fastenerMap()){
+   for(int i=0;i<scene.n;i++)h.bodyColors[i]={.44f,.53f,.62f,1};
+   for(int k=0;k<scene.count;k++)h.shotColors[k]={.52f,.59f,.64f,1};
+   return true;
+  }
   if(!h.bodies(scene,sim,options,poses,recorded,readings,t,segmented,meter.loads&&!hidden)){
    issue=READ_ISSUE;playing=scrub=false;reason="Не удалось прочитать кадр для карты скорости";
    failedFrame=sim.cache.readFault;return false;
@@ -72,7 +90,7 @@
   btn(154,76,132,34,"Карты    H",h.active,14);
   if(!h.active)return;
   auto it=HeatMap::item(h.metric);
-  box(18,117,268,h.menu?172+heatRows()*29:228,panel,9);
+  box(18,117,268,h.menu?172+heatRows()*29:fastenerMap()?458:228,panel,9);
   for(int k=0;k<2;k++){
    float x=k?248:26,dir=k?1.f:-1.f;
    btn(x,126,30,34,"");
@@ -100,6 +118,7 @@
    }
    return;
   }
+  if(fastenerMap()){linkPanel();return;}
   char text[120];
   label(31,179,h.nonlinear()?"Нелинейная шкала":"Шкала",13,muted);
   label(273,179,it.unit,14,white,2);

@@ -622,7 +622,7 @@ struct Application {
    if(btn(W-335,11,139,35,"Экспорт    V",2,14))showVideo();
    if(btn(W-186,11,166,35,"В редактор    Esc"))edit();
   }
-  else{label(W-108,29,"v0.25.0",13,muted,2);if(btn(W-94,12,74,34,"Tab",0,14))hidden=true;}
+  else{label(W-108,29,"v0.26.0",13,muted,2);if(btn(W-94,12,74,34,"Tab",0,14))hidden=true;}
  }
  void sidebar(){
   float x=17,y=76,w=213;
@@ -1007,7 +1007,7 @@ struct Application {
    if(btn(x+176,y+11,91,28,"Энергия",0,14))showEnergy=true;
   }else if(!sim.partial&&options.adaptive()&&btn(x+152,y+11,115,28,"Энергия",1,14))showEnergy=true;
   formatText(s,"%d тел     /     %d Гц",scene.n,options.rate);label(x+17,y+61,s,15,muted);
-  formatText(s,"%.2f МиБ     /     %s",double(sim.cache.frames)*sim.cache.stride/1048576.,options.disk?"Диск":options.video?"VRAM":"RAM");label(x+17,y+91,s,15,muted);
+  formatText(s,"%.2f МиБ     /     %s",double(sim.cache.frames)*(sim.cache.stride+sim.fasteners.stride())/1048576.,options.disk?"Диск":sim.fasteners.file.f?(options.video?"VRAM + диск":"RAM + диск"):options.video?"VRAM":"RAM");label(x+17,y+91,s,15,muted);
   formatText(s,"%s   /   %.2f с",backend(sim.compute.devices.list[options.device].kind),sim.elapsed);
   label(x+17,y+129,s,15,orange);
   if(selectedShot>=0){shotPanel(x,y);return;}
@@ -1378,6 +1378,9 @@ struct Application {
      "ПКМ    Обзор      WASD    Полёт      Q / E    Высота      F    К сцене      Tab    Панели";
     if(mode==PLAYBACK&&!meter.ruler&&scene.count&&craterShot()<0)
      s="ЛКМ    Выбрать тело или снаряд     ПКМ    Обзор     WASD    Полёт     F    К сцене     Tab    Панели";
+    if(mode==PLAYBACK&&sim.fasteners.count)s=fastenerMap()?
+     "ЛКМ    Выбрать маркер     B    Закрыть карту крепежа     ПКМ    Обзор     WASD    Полёт":
+     "ЛКМ    Выбрать объект     B    Прочность крепежа     ПКМ    Обзор     WASD    Полёт     F    К сцене";
     if(meter.loads)s="ЛКМ   Закрепить показания      ПКМ   Обзор      U   Закрыть нагрузки";
     float w=width(s,13)+36;box(W*.5f-w*.5f-42,y,w,34,0xd8141b23);label(W*.5f-42,y+17,s,13,white,1);
    }

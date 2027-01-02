@@ -53,12 +53,20 @@ static void stops(){
   assert(weak?minAngle< -130:(minAngle< -109&&minAngle> -115));
   sim.stop();
  }
- door(50);s.joints[2].stop.capacity=10000;
+ door(50);s.joints[2].stop.capacity=10000;o.disk=true;
  assert(sim.begin(s,o));while(sim.tick<300)assert(sim.step());
  assert(r.wear[1].stopAt>0&&r.wear[2].stopAt<0);
+ assert(sim.fasteners.count==3&&sim.fasteners.file.f&&sim.cache.frames>1);
+ int checkpoint=sim.cache.frames-1;
+ auto early=sim.fasteners.at(checkpoint)[1];
  Recovery save={};save.inspect(true);save.discard();assert(save.save(sim,file,s,o));
- run();auto pose=sim.now[2];auto stop=r.wear[1].stopAt;sim.stop();
- assert(save.restore(sim,file,s,o));run();
+ run();auto pose=sim.now[2];auto stop=r.wear[1].stopAt;
+ auto end=sim.fasteners.at(sim.cache.frames-1)[1];
+ float peak=r.seatPeak[1];sim.stop();
+ assert(save.restore(sim,file,s,o));
+ assert(!memcmp(&early,sim.fasteners.at(checkpoint)+1,sizeof(early)));
+ run();
+ assert(peak==r.seatPeak[1]&&!memcmp(&end,sim.fasteners.at(sim.cache.frames-1)+1,sizeof(end)));
  assert(stop==r.wear[1].stopAt&&!memcmp(&pose,sim.now+2,sizeof(Pose)));save.discard();sim.stop();
  door(100);s.joints[1].stop.low=10;assert(!file.encode(s,o));
  door(100);o.wear.rate=8;assert(!file.encode(s,o));
@@ -89,6 +97,14 @@ static void damage(){
  assert(r.assess(0,rope,o,.1f,true).damage==0);
  r.seatLaw[0].capacity=.001f;
  assert(r.assess(0,rope,o,.1f,false).cause==2);
+ Connection bolt={0,1,100,BOLT,2,50,50};
+ r.wear[0]={};r.damage[0]=0;r.seam[0].normal={1,0,0};r.demand[0]=25;
+ r.seatLaw[0]={16.64f,false};r.seatRatio[0]=r.seatPeak[0]=0;r.impulse[0].x={-30,20,0};
+ auto a=r.assess(0,bolt,o,.001f,false);
+ assert(a.cause==2&&ab(r.seatRatio[0]-20/16.64f)<.0001f);
+ float peak=r.seatRatio[0];r.impulse[0].x={-30,0,0};
+ r.assess(0,bolt,o,.001f,false);
+ assert(!r.seatRatio[0]&&r.seatPeak[0]==peak&&!r.damage[0]);
  o.wear={WearSettings::INSTANT,1};r.demand[0]=10.01f;
  assert(r.assess(0,rope,o,.1f,false).damage==1);
 }

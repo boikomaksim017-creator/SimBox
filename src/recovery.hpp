@@ -39,7 +39,7 @@ struct Recovery {
  const char* framesPath()const{return testing?"Test-Frames.sbd":"SimBox-Frames.sbd";}
  const char* scratchPath()const{return testing?"Test-Resume.tmp":"SimBox-Resume.tmp";}
  bool testing;
- static constexpr u32 magic=0x52425853,version=913;
+ static constexpr u32 magic=0x52425853,version=914;
  static constexpr u32 layout=sizeof(Particle)*127+sizeof(Options)*13+sizeof(ShardWorld::Fragment)*31+
                              sizeof(Scene)+sizeof(MapFile::Data)*3+sizeof(Joint)*17;
  bool inspect(bool test=false){
@@ -69,6 +69,12 @@ struct Recovery {
    auto p=stream.reading?(Pose*)cache.pair[1]:cache.at(k);
    if(!p||!stream.data(p,cache.stride))return false;
    if(stream.reading&&!cache.put(p,m,s.opt.nodes?(const NodeShape*)(p+s.n):nullptr,cache.readings(p)))return false;
+   auto& trackJ=s.fasteners;
+   if(trackJ.count){
+    auto row=stream.reading?trackJ.buffer:trackJ.at(k);
+    if(!row||!stream.data(row,trackJ.stride()))return false;
+    if(stream.reading&&!trackJ.append(k))return false;
+   }
    if(s.opt.fine()){
     int count=stream.reading?0:track.pages[k].count;stream.one(count);
     if(!stream.ok||count<0||count>maxLeaves)return false;
@@ -100,6 +106,7 @@ struct Recovery {
   }
   if(q.remaining){f.many(q.resume,n);f.many(s.probe.held,n);}
   f.one(c.broken);f.many(c.brokenAt,joints);f.many(c.peak,joints);f.many(c.demand,joints);
+  f.many(c.seatRatio,c.firstCut);f.many(c.seatPeak,c.firstCut);
   f.many(c.damage,joints);f.many(c.plastic,joints);f.many(c.wear,c.firstCut);
   if(!f.ok||c.broken<0||c.broken>joints)return false;
   if(f.reading){
@@ -226,6 +233,8 @@ struct Recovery {
   // of inserting an extra frame at t=0 before the restored prefix.
   s.cache.frames=0;s.cache.loaded[0]=s.cache.loaded[1]=-1;
   if(s.cache.file.f&&!s.cache.file.get(0,s.cache.pair[0],0))return false;
+  if(s.fasteners.file.f&&!s.fasteners.file.get(0,s.fasteners.buffer,0))return false;
+  s.fasteners.loaded=-1;
   s.lattice.debris.track.truncate(0);
   if(!physics(s,state)||state.digest!=checksum||!frames(s,tape,0,h.frames)||
      tape.offset!=h.length||tape.digest!=h.hash)return false;

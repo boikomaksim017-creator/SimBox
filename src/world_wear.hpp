@@ -8,6 +8,8 @@ struct Wear {
  int cause;                      // 1 hardware, 2 seat, 3 cyclic, 4 creep
  bool unloading,changing;
 } wear[MAX_CONNECTIONS];
+// Dimensionless load ratios used by the pull-out test, including shear.
+float seatRatio[MAX_CONNECTIONS],seatPeak[MAX_CONNECTIONS];
 struct Seat {float capacity;bool creeps;} seatLaw[MAX_CONNECTIONS];
 static Seat substrate(const Scene& s,Connection c,float area,float unitScale){
  // A finite washer footprint bounds the effective area of a point.
@@ -75,6 +77,10 @@ Assessment assess(int k,Connection c,const Options& opt,float h,bool commit){
    force=force-n*minv(0.f,dot(force,n));
   }
   foundation=len(force)*opt.unitScale*.001f/(h*seatLaw[k].capacity);
+ }
+ if(!commit){
+  seatRatio[k]=foundation;
+  seatPeak[k]=maxv(seatPeak[k],foundation);
  }
  int cause=foundation>ratio?2:1;
  float u=maxv(ratio,foundation);

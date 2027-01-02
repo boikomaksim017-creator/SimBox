@@ -156,3 +156,51 @@ struct ProbeTrack {
   }
  }
 };
+
+// One reading per authored attachment at the last completed substep
+// of a recorded frame. Do not copy the full solver or internal cuts.
+struct FastenerTrack {
+ struct Sample {
+  float load,seat,damage; // fraction of each independent limit
+ };
+ int count,loaded;
+ Sample buffer[MAX_CONNECTIONS],*ram;
+ Temp file;
+ u32 stride()const{return count*sizeof(Sample);}
+ void clear(){
+  if(ram)free(ram);
+  ram=nullptr;file.close();count=0;loaded=-1;
+ }
+ bool init(int joints,const Options& o,int bodies){
+  clear();count=joints;
+  if(!count)return true;
+  u64 bytes=u64(stride())*o.frames();
+  if(!o.disk&&bytes<=16*1048576&&bytes+(o.video?0:o.bytes(bodies))<=u64(o.ramMB)*1048576)
+   ram=(Sample*)malloc(usize(bytes));
+  return ram||file.open();
+ }
+ Sample* at(int frame){
+  if(!count||frame<0)return nullptr;
+  if(ram)return ram+usize(frame)*count;
+  if(loaded!=frame){
+   loaded=-1;
+   if(!file.get(u64(frame)*stride(),buffer,stride()))return nullptr;
+   loaded=frame;
+  }
+  return buffer;
+ }
+ bool append(int frame){
+  if(!count)return true;
+  if(ram){memcpy(ram+usize(frame)*count,buffer,stride());return true;}
+  if(loaded>=0&&!file.toEnd())return false;
+  loaded=-1;return file.put(buffer,stride());
+ }
+ static Sample sample(const Scene& scene,const Connections& links,int k,bool peak=false){
+  return {(peak?links.peak[k]:links.demand[k])/scene.joints[k].limit,
+          peak?links.seatPeak[k]:links.seatRatio[k],links.damage[k]};
+ }
+ bool record(int frame,const Scene& scene,const Connections& links){
+  for(int k=0;k<count;k++)buffer[k]=sample(scene,links,k);
+  return append(frame);
+ }
+};

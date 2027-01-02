@@ -87,6 +87,7 @@ struct Connections {
      f.bearing=float(loads.links[t].force*.001);
    }
    if(k<firstCut){
+    seatRatio[k]=seatPeak[k]=0;
     wear[k]={};wear[k].stopAt=-1;seatLaw[k]=substrate(s,c,site.area,unit);
    }
    brokenAt[k]=-1;damage[k]=0;plastic[k]={};peak[k]=demand[k]=f.bearing;

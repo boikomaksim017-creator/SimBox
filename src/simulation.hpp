@@ -173,6 +173,7 @@ struct Piece {
  }
 };
 struct Simulation {
+ FastenerTrack fasteners;
  BearingSolver bearings;
  Flight flights[MAX_SHOTS];
  ProbeTrack probe;LoadPath loads;FrameRest rest;Connections connections;MemberMesh mesh;
@@ -232,7 +233,7 @@ struct Simulation {
  bool flightFailure(){return fail("Не хватило памяти для записи траектории снаряда");}
  bool partial;
  void stop(){
-  compute.stop();busy=partial=false;cache.clear();lattice.debris.track.clear();
+  compute.stop();busy=partial=false;cache.clear();fasteners.clear();lattice.debris.track.clear();
   for(auto& path:flights)path.reset();
  }
  double recordedTime()const{return maxv(0,cache.frames-1)/double(opt.rate);}
@@ -381,6 +382,8 @@ struct Simulation {
     rest.frame[rest.group[c.a]]=rest.frame[rest.group[c.b]]=false;
   }
   if(!connections.prepare(scene,now,loads,rest,opt.flex?&mesh:nullptr,opt.unitScale))return fail("Проверьте стыки и пределы нагрузок");
+  if(!opt.nodes&&!trial&&(!fasteners.init(connections.firstCut,opt,n)||!fasteners.record(0,scene,connections)))
+   return fail("Не удалось создать запись крепежа");
   refreshSeams();labelComponents();
   if(opt.nodes){
    Options settings=opt;if(scanning){settings.quality=0;settings.iterations=1;}
@@ -1101,7 +1104,11 @@ struct Simulation {
    else if(sleeping())--quiet.remaining;
    if(recheck)supports();
    int slices=opt.slices(),before=linksLost;bool unsafe=false;
+   // The recording rate need not divide the physics rate. Sample before
+   // any later failure in this tick. Sleeping bodies retain their load.
+   int stamp=save&&fasteners.count?((cache.frames*frequency-tick*opt.rate)*slices)/opt.rate:-1;
    for(int s=0;s<slices;s++){
+    if(s==stamp&&!fasteners.record(cache.frames,scene,connections))return fail("Ошибка записи крепежа");
     if(!fly(s,slices,frequency))return flightFailure();
     if(sleeping()){++heldSlices;continue;}
     if(!awake)continue;
@@ -1110,6 +1117,7 @@ struct Simulation {
     if(!sleepDisabled&&!unsafe&&s+1<slices)unsafe=nearLimit();
     if(recheck)supports();
    }
+   if(stamp==slices&&!fasteners.record(cache.frames,scene,connections))return fail("Ошибка записи крепежа");
    if(awake&&!sleeping())projectContacts();
    observeRest(frequency,unsafe||linksLost!=before);
   }

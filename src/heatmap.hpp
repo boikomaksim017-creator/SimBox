@@ -10,7 +10,7 @@ struct HeatMap {
   MASS,DENSITY,VOLUME,SIZE_X,SIZE_Y,SIZE_Z,DIAMETER,WALL,
   FRICTION,BOUNCE,HARDNESS,BOND,YOUNG,POISSON,TENSION,COMPRESSION,SHEAR,YIELD,
   WEIGHT,INCOMING,TRANSMITTED,GROUND,SHARE,SUPPORTS,BALANCE,
-  INTACT,LOST,FRAGMENTS,JOINTS,TORN,CUTS,LAUNCH,DELAY,COUNT
+  INTACT,LOST,FRAGMENTS,JOINTS,TORN,CUTS,FASTENERS,LAUNCH,DELAY,COUNT
  };
  struct Item{char title[64];char unit[16];};
  static const Item& item(int index){
@@ -27,6 +27,7 @@ struct HeatMap {
    {"На основание","Н"},{"Доля на основании","%"},{"Количество опор",""},{"Равновесие",""},
    {"Целые связи узлов",""},{"Разрывы связей узлов",""},{"Осколки блока",""},
    {"Целые стыки",""},{"Разрывы стыков",""},{"Изломы детали",""},
+   {"Прочность крепежа","%"},
    {"Скорость запуска","м/с"},{"Задержка запуска","с"}
   };
   static_assert(sizeof(all)/sizeof(*all)==COUNT);
@@ -46,14 +47,14 @@ struct HeatMap {
   }
  };
  bool active,menu,perFrame,prepared,available[COUNT];
- int metric,page;
+ int metric,page,channel,focus;bool peaks;
  Range scale,flightBounds[COUNT];
  double bodyValues[MAX_N],shotValues[MAX_SHOTS];
  Q bodyColors[MAX_N],shotColors[MAX_SHOTS];
  int total[MAX_N],current[MAX_N];
  void reset(){
   active=menu=perFrame=prepared=false;
-  metric=page=0;scale={};
+  metric=page=channel=0;focus=-1;peaks=false;scale={};
  }
  static bool motion(int i){return i<=POS_Z;}
  static bool velocity(int i){return i>=VX&&i<=VZ;}
@@ -164,6 +165,7 @@ struct HeatMap {
   for(int j=INCOMING;j<=BALANCE;j++)available[j]=!o.nodes&&LoadPath::available(s);
   available[INTACT]=available[LOST]=o.nodes;available[FRAGMENTS]=o.fine();
   available[JOINTS]=available[TORN]=(segmented?sim.mesh.firstJoint:s.jointCount)>0;
+  available[FASTENERS]=sim.fasteners.count>0;
   available[CUTS]=segmented&&s.jointCount>sim.mesh.firstJoint;
   prepared=true;
  }
