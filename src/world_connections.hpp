@@ -45,6 +45,7 @@ struct Connections {
 
  bool prepare(const Scene& s,const Pose* pose,const LoadPath& loads,const FrameRest& rest,
               const MemberMesh* mesh=nullptr,float unit=1){
+  transient=front=false;fractureWork=0;
   broken=0;typed=tethers=hasStops=false;firstCut=mesh?mesh->firstJoint:s.jointCount;
   if(s.jointCount<0||s.jointCount>MAX_CONNECTIONS)return false;
   if(firstCut<0||firstCut>s.jointCount||!(unit>0))return false;
@@ -60,6 +61,7 @@ struct Connections {
     hasStops|=c.stop.enabled();point=site.point;typed|=c.kind!=WELD;
    }else{
     if(mesh->axis[k]<1||mesh->axis[k]>3||mesh->source[i]!=mesh->source[j])return false;
+    crackEnergy[k]=toughnessSI(s.surface[i].kind);
     section[k].init(s.paint(i),mesh->axis[k],unit);
     // A bevel shifts the terminal centre of mass but leaves the internal
     // square cut at the end of the stock. Apply the couple at that cut.
@@ -160,6 +162,7 @@ struct Connections {
 #include "world_fasteners.hpp"
 #include "world_wear.hpp"
 #include "world_bending.hpp"
+#include "world_waves.hpp"
 
  // Solve all six constraints of one pair together. The common rotation
  // follows from angular momentum about the pair centre. The velocity bias
@@ -198,10 +201,11 @@ struct Connections {
   // fragile seam must not absorb a projectile's entire momentum before
   // separating. Re-solve the survivors to allow a cascade this step.
   // Bound cascade work. Defer any further failures to the next substep.
-  for(int trial=0;trial<=8;trial++){
+  int retries=opt.waves()?64:8;
+  for(int trial=0;trial<=retries;trial++){
    for(int i=0;i<s.n;i++)v[i]={vel(body[i]),vector3(body[i].omega)};
    memset(impulse,0,sizeof(Degrees)*s.jointCount);
-   if(opt.wear.progressive()||typed||firstCut<s.jointCount)bend(s,opt,poses,body,v,h);
+   if(opt.waves()||opt.wear.progressive()||typed||firstCut<s.jointCount)bend(s,opt,poses,body,v,h);
    else for(int pass=0;pass<opt.passes();pass++)for(int t=0;t<s.jointCount;t++){
     int k=pass&1?s.jointCount-1-t:t;
     if(brokenAt[k]<0)project(k,s.joints[k],v,poses,body,.18f/h);
@@ -209,17 +213,30 @@ struct Connections {
    // A failed end stop is released before testing either attachment.
    // Re-solve without its attempted impulse, including the other hinge.
    bool released=false;
-   if(hasStops&&trial<8)for(int k=0;k<firstCut;k++){
+   if(!transient&&hasStops&&trial<retries)for(int k=0;k<firstCut;k++){
     auto& c=s.joints[k];auto& w=wear[k];
-    if(c.kind!=HINGE||brokenAt[k]>=0||!c.stop.enabled()||w.stopAt>=0)continue;
+    if(delayed(k,c)||c.kind!=HINGE||brokenAt[k]>=0||!c.stop.enabled()||w.stopAt>=0)continue;
     float moment=stopMoment(k,c,v,body,h);
     w.peakStop=maxv(w.peakStop,moment);
     if(moment>c.stop.capacity){w.stopAt=time;released=true;}
    }
    if(released)continue;
-   int old=broken;
+   int old=broken,worst=-1,cause=0;float overload=-1;
+   auto failLink=[&](int k,int reason){
+    auto c=s.joints[k];
+    if(opt.waves())separate(k,c,body,opt);
+    brokenAt[k]=time;broken++;damage[k]=1;
+    if(k<firstCut)wear[k].cause=reason;
+    if(k<firstCut&&log){
+     V point=poses[c.a].p+rotate(delta(poses,c.a),seam[k].arm);
+     if(tetherJoint(c.kind))point=(point+poses[c.b].p+rotate(delta(poses,c.b),seam[k].other))*.5f;
+     float power=.65f+.35f*demand[k]/(demand[k]+25.f);
+     log->add(time,point,{},power,c.kind,FASTENER_BREAK);
+    }
+   };
    for(int k=0;k<s.jointCount;k++)if(brokenAt[k]<0){
     auto c=s.joints[k];const auto& q=impulse[k];
+    if(delayed(k,c))continue;
     // Convert the couple to an equivalent force on half a grid pitch.
     // Impulses are in solver units. The limit entered in the UI is in kN.
     float arm=.5f*pitch;
@@ -228,31 +245,26 @@ struct Connections {
      root(dot(q.x,q.x)+dot(q.r,q.r)/(arm*arm))*(opt.unitScale*.001f/h);
     if(rest.active(c.a)&&rest.active(c.b))force=maxv(force,seam[k].bearing);
     demand[k]=force;peak[k]=maxv(peak[k],force);
-    Assessment a=k<firstCut?assess(k,c,opt,h,false):Assessment{nextDamage(k,c,opt,h),0};
-    bool fails=a.damage>=1;
-    if(trial<8&&fails){
-     brokenAt[k]=time;broken++;
-     damage[k]=1;
-     if(k<firstCut)wear[k].cause=a.cause;
-     if(k<firstCut&&log){
-      // Emit on the intact → broken transition only. A re-solve never
-      // repeats it, and an internal beam/plate cut is not a fastener.
-      V point=poses[c.a].p+rotate(delta(poses,c.a),seam[k].arm);
-      if(tetherJoint(c.kind))point=(point+poses[c.b].p+rotate(delta(poses,c.b),seam[k].other))*.5f;
-      float power=.65f+.35f*force/(force+25.f);
-      log->add(time,point,{},power,c.kind,FASTENER_BREAK);
-     }
-    }
+    Assessment a=k<firstCut?assess(k,c,opt,h,false):
+     Assessment{transient?waveDamage(k,c,opt,h):nextDamage(k,c,opt,h),0};
+    if(trial>=retries||a.damage<1)continue;
+    if(!opt.waves()){failLink(k,a.cause);continue;}
+    float ratio=force/limit(k,c,opt);
+    if(k<firstCut)ratio=maxv(ratio,seatRatio[k]);
+    if(ratio>overload){worst=k;overload=ratio;cause=a.cause;}
    }
+   // A local release changes the neighbouring reactions. Never use a
+   // discarded trial to break a second connection or advance fatigue.
+   if(worst>=0)failLink(worst,cause);
    if(old==broken){
     // Advance wear exactly once, including when a neighbouring link failed.
-    for(int k=0;k<firstCut;k++)if(brokenAt[k]<0){
+    if(!transient)for(int k=0;k<firstCut;k++)if(brokenAt[k]<0&&!delayed(k,s.joints[k])){
      auto c=s.joints[k];
      if(c.kind==HINGE&&c.stop.enabled())wear[k].angle=row[k].angle;
      if(opt.wear.progressive())damage[k]=assess(k,c,opt,h,true).damage;
     }
     // Rejected trials must not age surviving cuts more than once.
-    for(int k=firstCut;k<s.jointCount;k++)if(brokenAt[k]<0){
+    if(!transient)for(int k=firstCut;k<s.jointCount;k++)if(brokenAt[k]<0&&!delayed(k,s.joints[k])){
      damage[k]=nextDamage(k,s.joints[k],opt,h);
      section[k].flow(plastic[k],impulse[k].r,opt.unitScale,h,opt.strength);
     }

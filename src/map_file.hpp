@@ -27,6 +27,8 @@ struct MapFile {
  // v19 appends two local end slopes per part after the v18 tables.
  // v20 preserves v19 tables. A tether's axis byte is its allowance
  // in percent, and u/v select a local face on each of its two bodies.
+ // v21 adds wear and stops. v22 stores manual anchors. v23 uses
+ // the same layout with the wave model specified in the flex flag.
  // Never persist generated sections.
  struct Record {
   Cell cell;
@@ -137,12 +139,12 @@ struct MapFile {
  }
  bool verify(u32 length){
   const Data& d=data;
-  if(length<header||d.magic!=0x31584253u||(d.version<9||d.version>22)||d.spatialMM<10||d.spatialMM>500||!d.limits.valid()||d.n>d.limits.blocks||!d.recipes.valid()||!d.impact.valid()||(!d.nodes&&d.impact.enabled)||!d.air.valid()||!d.dims.valid()||!d.detail.valid()||d.nodes<0||d.nodes>1||d.quality<0||d.quality>2||
+  if(length<header||d.magic!=0x31584253u||(d.version<9||d.version>23)||d.spatialMM<10||d.spatialMM>500||!d.limits.valid()||d.n>d.limits.blocks||!d.recipes.valid()||!d.impact.valid()||(!d.nodes&&d.impact.enabled)||!d.air.valid()||!d.dims.valid()||!d.detail.valid()||d.nodes<0||d.nodes>1||d.quality<0||d.quality>2||
     d.n<0||d.n>MAX_N||d.count<0||d.count>MAX_SHOTS||d.phase<0||d.phase>3||
     d.preset<0||d.preset>4||(d.version>=13&&length<jointOffset(0))||length!=size()||checksum()!=d.checksum)return false;
   if(d.version>=14){
    int flag=flexFlag();
-   if(flag<0||flag>1||(flag&&d.nodes)||(!flag&&d.version==14))return false;
+   if((d.version==23?flag!=Options::waveModel:flag<0||flag>1)||(flag&&d.nodes)||(!flag&&d.version==14))return false;
   }
   if(d.version==17&&(cubeFlag()!=1||d.nodes))return false;
   if(d.version>=18&&(d.nodes||cubeFlag()<0||cubeFlag()>1))return false;
@@ -215,6 +217,7 @@ struct MapFile {
   if(!settings.nodes&&settings.wear.flags&&scene.jointCount)d.version=21;
   for(int k=0;k<scene.jointCount;k++)if(!scene.joints[k].stop.empty())d.version=21;
   for(int k=0;k<scene.jointCount;k++)if(scene.joints[k].manual())d.version=22;
+  if(settings.waves())d.version=23; // v22 layout with explicit model bits
   if(d.version>=13){
    byte* bytes=(byte*)&data;
    memcpy(bytes+shiftOffset(0),scene.shift,d.n*sizeof(V));

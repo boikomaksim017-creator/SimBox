@@ -191,6 +191,7 @@ struct Simulation {
  double startTime,elapsed,estimate;int endTick;
  const char* error;
  #include "world_sleep.hpp"
+ #include "world_shock.hpp"
  MassFrame heaviest()const{
   if(largest<0){MassFrame m={};m.struts=opt.nodes?lattice.fractures:0;m.total=structure.count+scene.jointCount;m.failed=structure.broken+connections.broken;return m;}
   MassProperties measured={};float angle=0,peak=0;int guided=0;bool supported=grounded[largest];
@@ -272,7 +273,6 @@ struct Simulation {
   for(int k=0;k<scene.count;k++){
    auto& e=scene.events[k];
    if(e.projectile&&(!e.validBall(scene.limits)||!scene.recipes.matches(e)))return fail("Проверьте параметры снаряда");
-   e=src.inWorld(e);
   }
   if(!opt.detail.valid())return fail("Проверьте детализацию");
   if(opt.nodes&&(opt.device||opt.video))return fail("Для узлов выберите CPU и RAM или диск");
@@ -286,9 +286,10 @@ struct Simulation {
   if(opt.adaptive()&&opt.impact.byDensity)
    for(int i=0;i<n;i++)scene.kg[i]=src.bakeMass(i,opt);
   if(opt.flex){
-   if(!mesh.expand(scene))return fail("Проверьте стыки или уменьшите число деталей для изгиба");
+   if(!mesh.expand(scene,&opts))return fail("Проверьте стыки или уменьшите число деталей для изгиба");
    n=scene.n;
   }
+  for(int k=0;k<scene.count;k++)scene.events[k]=src.inWorld(scene.events[k]);
   if(!test&&!opt.disk&&!opt.video&&opt.bytes(n)>u64(opt.ramMB)*1048576)return fail("Кэш больше лимита RAM");
   Options budget=opt;
   if(test)for(int i=0;i<scene.count;i++)scene.events[i].delay=0;
@@ -347,6 +348,7 @@ struct Simulation {
   }
  }
  bool resetStage(bool retain){
+  pendingShock=0;shockStart=0;crushWork=0;
   local.reset();for(auto& path:flights)path.reset();
   moving=tick=0;memset(fired,0,sizeof(fired));memset(damage,0,sizeof(damage));
   quiet.remaining=quiet.stable=0;quiet.risky=false;
@@ -382,6 +384,7 @@ struct Simulation {
     rest.frame[rest.group[c.a]]=rest.frame[rest.group[c.b]]=false;
   }
   if(!connections.prepare(scene,now,loads,rest,opt.flex?&mesh:nullptr,opt.unitScale))return fail("Проверьте стыки и пределы нагрузок");
+  if(opt.waves())connections.waveSetup(scene,opt.unitScale);
   if(!opt.nodes&&!trial&&(!fasteners.init(connections.firstCut,opt,n)||!fasteners.record(0,scene,connections)))
    return fail("Не удалось создать запись крепежа");
   refreshSeams();labelComponents();
@@ -520,6 +523,7 @@ struct Simulation {
    float fracture=opt.strength*scene.surface[i].hardness*3.0f;
    if(!(opt.realisticCubes&&scene.form[i]==BLOCK)&&!(opt.flex&&scene.member[i].kind))
     impulse=impulse*(1.f-.78f*minv(shock[i]/fracture,fracture/shock[i]));
+   if(opt.waves())excite(i,len(impulse));
    a.vx+=impulse.x;a.vy+=impulse.y;a.vz+=impulse.z;
    V d=pos(a)-center;
    float span=maxv(.001f,maxv(ab(d.x),maxv(ab(d.y),ab(d.z))));
@@ -678,6 +682,10 @@ struct Simulation {
   float mobility=1/e.mass+inv,j=approach*(1+bounce)/mobility;
   V tangent=relative+nrm*approach;
   V impulse=nrm*j-tangent*minv(1/mobility,opt.friction*mat.friction*j/maxv(1.e-6f,len(tangent)));
+  if(opt.waves()&&id>=0){
+   crush(e,id,arm,relative,nrm,approach,mobility,opt.friction*mat.friction,j,impulse);
+   if(pendingShock)shockStart=maxv(shockStart,ball.time);
+  }
   bool spatial=opt.local()&&!scanning&&id>=0;
   LocalWork layer={};
   if(spatial){
@@ -856,6 +864,27 @@ struct Simulation {
   }
  }
  bool integrate(float h,int passes,int slice=0){
+  if(opt.waves()&&scene.jointCount&&pendingShock){
+   for(int i=0;i<n;i++)connections.arrival[i]=connections.source[i]?0.f:1.e30f;
+   memset(connections.source,0,n*sizeof(bool));
+   connections.elapsed=0;connections.transient=true;
+   auto log=scanning||trial?nullptr:&lattice.debris.log;
+   double end=(tick+(slice+1.)/opt.slices())/(opt.hz*opt.sub);
+   double start=minv(end,maxv(end-h,shockStart));
+   float duration=float(end-start);
+   int steps=clamp(-fl(-duration/maxv(.00008f,connections.transit)),1,32);
+   for(int t=0;duration>1.e-7f&&t<steps;t++){
+    connections.elapsed=duration*(t+1)/steps;
+    double time=start+(end-start)*(t+1)/steps;
+    int failed=connections.solve(scene,opt,now,body,rest,structure.velocity,duration/steps,time,log);
+    connections.advanceWave(scene);
+    if(failed){linksLost+=failed;refreshSeams();labelComponents();}
+   }
+   connections.transient=false;connections.front=true;
+   pendingShock=0;shockStart=0;
+  }
+  if(opt.waves())for(int i=0;i<n;i++)
+   connections.correction[i]=connections.correction[i]*(.018f/(.018f+h));
   rest.update(body,n);
   float damp=1.f/(1+opt.airDrag()*h);
   for(int j=1;j<=pieceCount;j++)if(pieces[j].active){
@@ -898,6 +927,7 @@ struct Simulation {
    double time=(tick+(slice+1.)/opt.slices())/(opt.hz*opt.sub);
    int failed=connections.solve(scene,opt,now,body,rest,structure.velocity,h,time,
                                 scanning||trial?nullptr:&lattice.debris.log);
+   connections.front=false;
    if(!scanning&&!trial)probe.transmitted(scene,connections,body);
    if(failed){linksLost+=failed;refreshSeams();labelComponents();}
   }
@@ -925,6 +955,7 @@ struct Simulation {
   for(int pass=0;pass<passes;pass++){
    hash(a);
    if(!compute.run({a,b,grid,n,opt.restitution,opt.friction,h/passes}))return false;
+   if(opt.waves())guardContacts(a,b);
    Particle* t=a;a=b;b=t;
   }
   if(a!=body)memcpy(body,a,n*sizeof(Particle));
@@ -984,7 +1015,10 @@ struct Simulation {
     if(residual<.00005f)break;
    }
   }
-  for(int i=0;i<n;i++)now[i].p=pos(body[i]);
+  for(int i=0;i<n;i++){
+   if(opt.waves())connections.correction[i]+=pos(body[i])-now[i].p;
+   now[i].p=pos(body[i]);
+  }
  }
  // One interval on the integer replay clock. A rejected trial cannot
  // duplicate shots, audio, damage, charge events or energy accounting.

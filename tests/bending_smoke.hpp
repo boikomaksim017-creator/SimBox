@@ -33,6 +33,10 @@ static int bendingSmoke(){
  click(1270,384);if(!app.options.flex)return 371;
  key('Z');if(app.options.flex)return 372;
  key('Y');if(!app.options.flex)return 373;
+ click(1356,384);if(!app.options.waves()||!app.file.encode(s,app.options)||app.file.data.version!=23)return 386;
+ key('Z');if(app.options.flex!=1)return 387;
+ key('Y');if(!app.options.waves())return 388;
+ click(1356,384);if(app.options.flex!=1)return 389;
  view();frame();shot("bending-setup");
  if(!app.file.encode(s,app.options)||app.file.data.version!=14)return 374;
  if(getenv("SIMBOX_PACKAGE_EXAMPLES")){
@@ -82,6 +86,8 @@ static int bendingSmoke(){
  key(27);if(app.building)return 383;
  click(1215,219);if(app.options.flex||s.n!=12)return 384;
  click(1215,219);if(!app.options.flex)return 385;
+ click(1340,279);if(!app.options.waves())return 390;
+ click(1340,279);if(app.options.flex!=1)return 391;
  printf("Bending: two I beams, %.3f m sag, internal break at %.4f s, clean replay, opt-in break data, rewind and SBX14 PASS\n",sag,first);
  return 0;
 }

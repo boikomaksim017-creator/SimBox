@@ -105,6 +105,10 @@ struct Recovery {
    f.many(q.start,n);f.many(q.face,g.count);f.many(q.joint,joints);
   }
   if(q.remaining){f.many(q.resume,n);f.many(s.probe.held,n);}
+  if(s.opt.waves()){
+   f.one(s.pendingShock);f.many(c.source,n);f.many(c.correction,n);f.one(s.shockStart);f.one(s.crushWork);f.one(c.fractureWork);
+   if(!(s.pendingShock>=0&&s.pendingShock<=1&&s.shockStart>=0&&s.shockStart<=s.opt.duration&&s.crushWork>=0&&c.fractureWork>=0))return false;
+  }
   f.one(c.broken);f.many(c.brokenAt,joints);f.many(c.peak,joints);f.many(c.demand,joints);
   f.many(c.seatRatio,c.firstCut);f.many(c.seatPeak,c.firstCut);
   f.many(c.damage,joints);f.many(c.plastic,joints);f.many(c.wear,c.firstCut);

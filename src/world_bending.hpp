@@ -147,7 +147,7 @@
   for(int k=0;k<s.jointCount;k++)if(brokenAt[k]<0){
    auto c=s.joints[k];auto& r=row[k];
    const auto& a=body[c.a];const auto& b=body[c.b];
-   if(fixed(a)&&fixed(b)){r={};continue;}
+   if(delayed(k,c)||(fixed(a)&&fixed(b))){r={};continue;}
    if(tetherJoint(c.kind)){
     r={};
     r.a=rotate(delta(p,c.a),seam[k].arm);r.b=rotate(delta(p,c.b),seam[k].other);
@@ -157,8 +157,8 @@
     r.locked=span*(1.f/d);
     float bias=tetherBias(c.kind,gap,h);
     r.residual=relative(r,c,body,v);
-    r.residual.x.x+=gap*bias;
-    if(first)taut[k]=r.residual.x.x>0;
+    if(!transient)r.residual.x.x+=gap*bias;
+    if(first)taut[k]=r.residual.x.x>0&&(!transient||gap>=0);
     if(!taut[k])continue;
     // EA in newtons controls elongation separately from the break limit.
     float ea=c.kind==STEEL_CABLE?1.e7f:c.kind==ROPE?2.e5f:8.e3f;
@@ -178,6 +178,7 @@
    V aa=rotate(qa,seam[k].arm),bb=rotate(qb,seam[k].arm-seam[k].offset);
    V gap=(p[c.b].p-p[c.a].p)+(bb-aa);
    r.a=aa+gap*.5f;r.b=bb-gap*.5f;
+   if(opt.waves())gap=gap-(correction[c.b]-correction[c.a]);
    V va={qa.x,qa.y,qa.z},vb={qb.x,qb.y,qb.z};
    V rot=(vb*qa.w-va*qb.w+cross(va,vb))*(qa.w*qb.w+dot(va,vb)<0?-2.f:2.f);
    float bias=.18f/h,biasX=bias;r.soft=r.softX={};
@@ -220,7 +221,7 @@
    if(k>=firstCut){
     // Backward Euler for T = K(theta + tau * angular velocity).
     // Rearranged as a soft velocity constraint with diagonal compliance.
-    bias=1.f/(h+.018f);
+    bias=1.f/(h+(transient?h:.018f));
     // Implicit axial and shear springs. Bias is bounded below 1/h
     // so the solver can close contact drift without reversing it.
     biasX=.55f/h;
@@ -230,9 +231,10 @@
     r.soft={bias/(h*stiffness.x),bias/(h*stiffness.y),bias/(h*stiffness.z)};
    }
    r.residual=relative(r,c,body,v);
-   r.residual.x+=(local(a,gap)-(elastic?wear[k].slip:V{}))*biasX;
-   r.residual.r=times(r.locked,r.residual.r+(local(a,rot)-plastic[k])*bias);
-   if(c.kind==HINGE&&!c.stop.empty()){
+   if(!transient)r.residual.x+=(local(a,gap)-(elastic?wear[k].slip:V{}))*biasX;
+   r.residual.r=times(r.locked,transient?r.residual.r:r.residual.r+(local(a,rot)-plastic[k])*bias);
+   if(transient)r.side=0;
+   if(!transient&&c.kind==HINGE&&!c.stop.empty()){
     // The unilateral spring and viscous drag act about the otherwise
     // free axis. Use the predicted end-of-step twist for both rows.
     auto z=c.stop;
@@ -266,6 +268,7 @@
    r.direction=scaled(r);
    residual+=r.direction.product(r.residual);
   }
+  if(transient){propagate(s,body,v);return;}
   // Matrix-free diagonally preconditioned conjugate gradients. Each
   // matrix product is one scatter to bodies and gather back to faces.
   double tolerance=residual*1.e-10;
@@ -312,20 +315,21 @@
    bool changed=false;
    for(int k=0;k<firstCut;k++)if(brokenAt[k]<0&&tetherJoint(s.joints[k].kind)){
     auto c=s.joints[k];auto& r=row[k];
-    if(fixed(body[c.a])&&fixed(body[c.b]))continue;
+    if(delayed(k,c)||(fixed(body[c.a])&&fixed(body[c.b])))continue;
     if(taut[k]){
      if(impulse[k].x.x>=0)continue;
      taut[k]=false;impulse[k]={};
     }else{
      float gap=len((p[c.b].p-p[c.a].p)+(r.b-r.a))-spanLength(k);
-     if(relative(r,c,body,v).x.x+gap*tetherBias(c.kind,gap,h)<=1.e-6f)continue;
+     if(transient&&gap<0)continue;
+     if(relative(r,c,body,v).x.x+(transient?0.f:gap*tetherBias(c.kind,gap,h))<=1.e-6f)continue;
      taut[k]=true;
     }
     changed=true;
    }
-   if(hasStops)for(int k=0;k<firstCut;k++){
+   if(!transient&&hasStops)for(int k=0;k<firstCut;k++){
     const auto& c=s.joints[k];auto& r=row[k];
-    if(c.kind!=HINGE||!c.stop.enabled()||wear[k].stopAt>=0||brokenAt[k]>=0||
+    if(delayed(k,c)||c.kind!=HINGE||!c.stop.enabled()||wear[k].stopAt>=0||brokenAt[k]>=0||
        (fixed(body[c.a])&&fixed(body[c.b])))continue;
     int side=sideOf(c.stop,r.angle+h*component(relative(r,c,body,v).r,c.axis));
     if(r.side!=side&&pass<7){r.side=side;changed=true;}

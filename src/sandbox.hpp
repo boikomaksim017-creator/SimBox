@@ -744,7 +744,8 @@ inline void Application::studioUI(){
  if(!m.brush.form)number(x+13,y+295,262,"Сцепление",props.bond,0,10,.05f,"%.2f");
  else if(m.framing()){
   if(scene.hasMembers()){
-   if(btn(x+13,y+295,262,28,options.flex?"Изгиб и излом     Вкл":"Изгиб и излом     Выкл",options.flex,14))toggleFlex();
+   if(btn(x+13,y+295,options.flex?154:262,28,options.flex?"Изгиб и излом   Вкл":"Изгиб и излом     Выкл",options.flex,13))toggleFlex();
+   modelButton(x+171,y+295,104,28);
   }else label(x+13,y+309,"Изгиб и излом    /    Авто",14,orange);
  }else if(m.construction)label(x+13,y+309,m.placingBar()?"Брус    /    Жёсткая деталь":"Размеры деталей сохранятся",13,muted);
  else label(x+13,y+309,"Свободное тело   /   Без сцепления",13,muted);
@@ -905,7 +906,7 @@ inline void Application::studioUI(){
  if(btn(577,y+16,110,36,"Сверху   T",0,13)||key['T'])mapFocus(true);
  if(btn(695,y+16,111,36,"Общий   F",0,13)||key['F'])mapFocus();
  if(options.flex&&W>=1330){
-  int bodies=MemberMesh::estimate(scene);
+  int bodies=MemberMesh::estimate(scene,&options);
   if(bodies<0)formatText(s,"Лимит превышен");else formatText(s,"%d / %d",bodies,MAX_N);
   label(827,y+19,"Тел в расчёте",12,muted);label(827,y+44,s,14,bodies<0?orange:white);
  }

@@ -430,6 +430,15 @@ struct Application {
  void restoreDesign(){
   if(segmented){scene=design;segmented=false;}
  }
+ void modelButton(float x,float y,float w,float h){
+  if(!options.flex)return;
+  if(btn(x,y,w,h,options.waves()?"Волновая":"Классика",options.waves(),13)){
+   map.history.mark(scene,&options);
+   options.flex=options.waves()?1:Options::waveModel;
+   map.dirty=true;sim.estimate=0;
+   notify(options.waves()?"Волновое разрушение • более долгий расчёт":"Классическое разрушение 0.27");
+  }
+ }
  void toggleFlex(){
   map.history.mark(scene,&options);
   options.flex=!options.flex;map.dirty=true;sim.estimate=0;
@@ -622,7 +631,7 @@ struct Application {
    if(btn(W-335,11,139,35,"Экспорт    V",2,14))showVideo();
    if(btn(W-186,11,166,35,"В редактор    Esc"))edit();
   }
-  else{label(W-108,29,"v0.27.0",13,muted,2);if(btn(W-94,12,74,34,"Tab",0,14))hidden=true;}
+  else{label(W-108,29,"v0.28.0",13,muted,2);if(btn(W-94,12,74,34,"Tab",0,14))hidden=true;}
  }
  void sidebar(){
   float x=17,y=76,w=213;
@@ -729,7 +738,12 @@ struct Application {
    }
    y+=32;
    char precision[100];formatText(precision,"Точность    %d Гц     /     Проходов    %d",options.hz*options.sub*options.slices(),options.cubePasses()+(options.nodes?options.iterations:0));
-   label(x,y+11,precision,13,muted);y+=29;
+   if(options.flex){
+    formatText(precision,"База   %d Гц",options.baseHz());
+    label(x,y+11,precision,13,muted);
+    modelButton(x+150,y-2,146,25);
+   }else label(x,y+11,precision,13,muted);
+   y+=29;
    integer(x,y,w,"Длительность, с",options.duration,1,60);y+=31;
    integer(x,y,w,"Физика, Гц",options.hz,10,1000);y+=31;
    integer(x,y,w,"Запись, Гц",options.rate,1,options.hz);y+=31;
@@ -849,7 +863,7 @@ struct Application {
   if(options.survey()){Options scan=options;scan.quality=0;steps+=scan.steps()*scan.slices();}
   formatText(v,"%d",steps);label(200,y+25,options.adaptive()?"Мин. шагов":"Шагов решателя",13,muted);label(200,y+57,v,18);
   formatText(v,"%d",options.frames());label(344,y+25,"Снимков",13,muted);label(344,y+57,v,18);
-  int bodies=options.flex?MemberMesh::estimate(scene):scene.n;
+  int bodies=options.flex?MemberMesh::estimate(scene,&options):scene.n;
   u64 bytes=options.bytes(maxv(0,bodies));
   bool over=!options.disk&&bytes>u64(options.video?options.videoMB:options.ramMB)*1048576;
   formatText(v,options.fine()?"%.2f МиБ +":"%.2f МиБ",bytes/1048576.);label(482,y+25,options.disk?"Кэш на диске":options.video?"Кэш в VRAM":"Кэш в RAM",13,muted);
@@ -1024,7 +1038,7 @@ struct Application {
    if(section){
     int id=sim.mesh.source[selected];
     int part=selected==id?1:selected-sim.mesh.firstExtra[id]+2;
-    int total=MemberMesh::Cut::of(design.paint(id)).count();
+    int total=MemberMesh::Cut::of(design.paint(id),sim.mesh.refined[id]).count();
     formatText(s,"№ %d    %s    /    секция %d из %d",id+1,scene.paint(selected).shapeTitle(),part,total);
     label(x+17,y+182,s,minv(15.f,15.f*248/maxv(1.f,width(s,15))));
     formatText(s,"Секция    %.3g кг     /     Вся деталь    %.3g кг",double(scene.kg[selected]),double(design.kg[id]));

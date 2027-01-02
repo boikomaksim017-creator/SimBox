@@ -1,5 +1,5 @@
 #pragma once
-#include "base.hpp"
+#include "world_projectile.hpp"
 
 // Bake-only mesh. Keep one body at each map ID and append the other
 // pieces. The editor still owns one solid and one mass per member.
@@ -32,14 +32,19 @@ struct MemberMesh {
    while(target>1&&length/target<.0099f)--target;
    return target;
   }
-  static Cut of(Paint p){
+  static Cut of(Paint p,bool refine=false){
    if(p.form!=CUBOID||!p.member.kind)return {0,0,1,1};
    if(p.member.kind==SLAB){
     int u=axisIndex(p.member.u),v=axisIndex(p.member.v);
-    return {u,v,pieces(component(p.span,u),true),pieces(component(p.span,v),true)};
+    auto count=[&](int a){
+     float length=component(p.span,a);int n=pieces(length,true);
+     return refine&&length/n>=.02f?2*n:n;
+    };
+    return {u,v,count(u),count(v)};
    }
    int u=p.member.axis();
    float length=component(p.span,u);int n=pieces(length,false);
+   if(refine&&length/n>=.02f)n*=2;
    if(p.mitre.any()){
     // Only the two terminal sections carry a bevel. Keep internal cuts
     // normal to the axis, reducing resolution if a plane would cross one.
@@ -56,7 +61,7 @@ struct MemberMesh {
   Cut cut;
   Paint paint;
   V start,du,dv;
-  Tiles(const Scene& s,int i):cut(Cut::of(s.paint(i))),paint(s.paint(i)),start(s.home[i]),du{},dv{}{
+  Tiles(const Scene& s,int i,bool fine=false):cut(Cut::of(s.paint(i),fine)),paint(s.paint(i)),start(s.home[i]),du{},dv{}{
    if(cut.count()==1)return;
    auto divide=[&](int along,int n){
     float& span=along==1?paint.span.x:along==2?paint.span.y:paint.span.z;
@@ -80,14 +85,42 @@ struct MemberMesh {
   V home(int k)const{return start+du*(k%cut.nx)+dv*(k/cut.nx);}
  };
 
- // Return the solver body count, or -1 before touching either array.
- static int estimate(const Scene& s){
+ // Predict only the first intersected stock on the unperturbed arc.
+ // The real CCD still uses moving bodies. Keep the subdivision immutable
+ // through replay, impulses, changes of trajectory and checkpoint reload.
+ bool refined[MAX_N];
+ static void forecast(const Scene& s,const Options& settings,bool* fine){
+  Options o=s.inWorld(settings);
+  for(int k=0;k<s.count;k++)if(s.events[k].projectile){
+   Event e=s.inWorld(s.events[k]);
+   auto key=launch(e);V a=key.p;
+   for(int step=1;step<=96;step++){
+    V b=key.at(e.delay+step*.03125,o).p;
+    BallHit hit;
+    for(int i=0;i<s.n;i++){
+     BallSweep sweep{a,b-a,{},e.ballRadius(),i,-1,-1,&hit};
+     V center=s.center(i),r=s.halfSize(i);
+     if(!sweep.near(center,len(r)))continue;
+     if(s.form[i]==CUBOID)sweep.box(center,s.rotation(i),r);
+     else sweep.solid(center,s.rotation(i),s.form[i],r.x);
+    }
+    if(hit.id>=0){fine[hit.id]=true;break;}
+    if(b.y<e.ballRadius()&&b.y<a.y)break;
+    a=b;
+   }
+  }
+ }
+ static int estimate(const Scene& s,const Options* settings=nullptr,bool* plan=nullptr){
   int bodies=s.n,links=s.jointCount;
-  if(bodies<0||bodies>MAX_N||links<0||links>MAX_CONNECTIONS)return -1;
+  if(s.count<0||s.count>MAX_SHOTS||bodies<0||bodies>MAX_N||links<0||links>MAX_CONNECTIONS)return -1;
+  bool localPlan[MAX_N];
+  if(!plan)plan=localPlan;
+  memset(plan,0,s.n*sizeof(bool));
+  if(settings&&settings->waves())forecast(s,*settings,plan);
   for(int i=0;i<s.n;i++){
    Paint p=s.paint(i);
    if(!p.validSpan())return -1;
-   Cut c=Cut::of(p);
+   Cut c=Cut::of(p,plan[i]);
    bodies+=c.count()-1;links+=c.links();
    if(bodies>MAX_N||links>MAX_CONNECTIONS)return -1;
   }
@@ -101,7 +134,7 @@ struct MemberMesh {
  bool remap(const Scene& s,Connection link,int budget){
   int a=link.a,b=link.b;JointSite original;
   if(!jointSite(s,link,original)||firstJoint>=budget)return false;
-  Tiles x(s,a),y(s,b);
+  Tiles x(s,a,refined[a]),y(s,b,refined[b]);
   int start=firstJoint;
   if(tetherJoint(link.kind)){
    // The two attachment points are independent. Retain the uncut
@@ -154,15 +187,15 @@ struct MemberMesh {
   for(int i=start;i<firstJoint;i++)draft[i].limit=float(link.limit*(draft[i].limit/area));
   return true;
  }
- bool expand(Scene& s){
-  int n=estimate(s);
+ bool expand(Scene& s,const Options* settings=nullptr){
+  int n=estimate(s,settings,refined);
   if(n<0)return false;
   originalN=s.n;originalJoints=s.jointCount;firstJoint=0;
   int budget=MAX_CONNECTIONS;
   int tail=originalN;
   for(int i=0;i<originalN;i++){
    source[i]=i;firstExtra[i]=tail;
-   Cut shape=Cut::of(s.paint(i));budget-=shape.links();
+   Cut shape=Cut::of(s.paint(i),refined[i]);budget-=shape.links();
    int count=shape.count();
    for(int k=1;k<count;k++)source[tail++]=i;
   }
@@ -173,7 +206,7 @@ struct MemberMesh {
   for(int k=0;k<firstJoint;k++){s.joints[k]=draft[k];axis[k]=0;}
   for(int i=0;i<originalN;i++){
    if(!s.member[i].kind)continue;
-   Tiles tiles(s,i);
+   Tiles tiles(s,i,refined[i]);
    Cut c=tiles.cut;
    if(c.count()==1)continue;
    for(int k=0;k<c.count();k++){
