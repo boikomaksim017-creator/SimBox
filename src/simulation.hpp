@@ -920,11 +920,14 @@ struct Simulation {
    body[i].normalImpulse=0;
    rectangular|=body[i].form==CUBOID||body[i].form==MITRE_FORM;
   }
-  if(rectangular)bearings.beginSample(n);
-  bearings.debris=linksLost>0;
+  if(rectangular)bearings.beginSample(n,linksLost>0);
   if(rectangular&&coupled){
    hash(body);
    bearings.solve(body,n,grid,h,opt.friction);
+   // Gravity and the subsequent joint response share one substep.
+   // Preserve the first pass, which carries the column's own weight.
+   memcpy(bearings.preload,bearings.intensity,n*sizeof(float));
+   bearings.beginSample(n,linksLost>0);
   }
   if(scene.jointCount){
    double time=(tick+(slice+1.)/opt.slices())/(opt.hz*opt.sub);
@@ -968,7 +971,7 @@ struct Simulation {
   for(int i=0;i<n;i++){
    auto& p=body[i];now[i].p=pos(p);
    lattice.debris.normalImpulse[i]+=probe.contact(scene,i,p,opt.unitScale,p.normalImpulse,
-                                               rectangular?bearings.intensity[i]:0);
+                                               rectangular?bearings.intensity[i]+(coupled?bearings.preload[i]:0):0);
    // A pinned support does not run its own Jacobi solve.
    if(p.struck>=0&&body[p.struck].pinned)
     lattice.debris.normalImpulse[p.struck]+=p.strike*p.kg;

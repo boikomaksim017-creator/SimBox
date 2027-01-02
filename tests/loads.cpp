@@ -139,7 +139,10 @@ static void rest(){
    auto samples=w.cache.readings(p);
    check(samples[a].pascals*ProbeTrack::area(s,a),1900);
    check(samples[b].pascals*ProbeTrack::area(s,b),3900);
-   check(samples[beam].pascals*ProbeTrack::area(s,beam),5000);
+   // The beam transfers 5000 N overall. Its highest patch pressure
+   // comes from the 4000 N slab on a 0.25 m by 0.25 m seat.
+   check(w.loads.item[beam].sent,5000);
+   check(samples[beam].pascals,4000/(.25*.25));
    check(samples[slab].pascals*ProbeTrack::area(s,slab),4000);
   }
   w.stop();

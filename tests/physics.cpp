@@ -19,7 +19,7 @@ int main(){
  sim.detect();opts.defaults();printf("CPU slots %d, devices %d\n",cpus(),sim.compute.devices.n);
  for(int i=0;i<3;i++){
   scene.make(i);printf("n = %d\n",scene.n);assert(scene.n==500+1000*i);
-  if(i==2){assert(opts.bytes(scene.n)==36ull*2500*601);assert(opts.bytes(3000)==36ull*3000*601);}
+  if(i==2){assert(opts.bytes(scene.n)==48ull*2500*601);assert(opts.bytes(3000)==48ull*3000*601);}
   run();assert(sim.moving==0);scene.demo();run();assert(sim.moving>0);
   assert(sim.cache.sample(0,opts.rate,first));assert(sim.cache.sample(.50,opts.rate,cpu));
   assert(!memcmp(first,cpu,scene.n*sizeof(Pose)));assert(memcmp(first,disk,scene.n*sizeof(Pose)));
@@ -43,7 +43,7 @@ int main(){
  assert(sim.moving>0);int moving=sim.moving;
  opts.strength=5.f;run();assert(sim.moving<moving);
  opts.defaults();scene.make(2);scene.demo();opts.rate=1000;opts.hz=1000;opts.duration=60;
- assert(opts.bytes(scene.n)==36ull*2500*60001);assert(!sim.begin(scene,opts));
+ assert(opts.bytes(scene.n)==48ull*2500*60001);assert(!sim.begin(scene,opts));
  for(int i=1;i<sim.compute.devices.n;++i){
   opts.defaults();opts.device=i;opts.video=true;opts.duration=1;scene.make(0);scene.demo();
   printf("Testing GPU %d, %s\n",i,sim.compute.devices.list[i].name);

@@ -11,11 +11,11 @@ struct BearingSolver {
  };
  static constexpr int limit=12*MAX_N;
  Point points[limit];
- int count;bool debris=false;
+ int count;bool debris;
  // Peak patch impulse per solver area. Preserve the true impulses on
  // particles for dynamics and keep the observation entirely separate.
- float intensity[MAX_N];
- void beginSample(int n){memset(intensity,0,n*sizeof(float));}
+ float intensity[MAX_N],preload[MAX_N];
+ void beginSample(int n,bool loose=false){debris=loose;memset(intensity,0,n*sizeof(float));}
  static float faceArea(const Particle& p,V n){
   int k=face(p,n);
   return 4*boxSize(&p,(k+1)%3)*boxSize(&p,(k+2)%3);
