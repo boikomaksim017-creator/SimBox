@@ -69,5 +69,35 @@ static int braceInputSmoke(){
   if(app.file.exists()||!app.file.write()||!app.file.read())return 768;
  }
  puts("Braces: front-view picks, invalid target, preview, cancel, trim, four bolts, undo/redo PASS");
+ // Start with an uncut sloping timber. Pick its actual lower end, then
+ // open ground well outside its footprint. Position must follow the end.
+ key(27);app.options.defaults();app.load(0);s.make(3);s.dims={1.f,.5f};app.enterStudio();
+ m.defaults();m.history.clear();m.reset(s);app.buildMode(true);m.chooseMember(s,BEAM);
+ app.hidden=app.materialTab=app.meter.info=false;app.fault=nullptr;
+ Q q=axisTurn({0,0,1},.83f);V toe={0,.58f,0};
+ if(!put(BEAM,2,toe+rotate(q,{1.7f,0,0}),{3.4f,1,.55f},.83f))return 771;
+ app.mapChanged(true);app.cam.yaw=.88f;app.cam.tilt=-.21f;app.cam.basis();
+ app.cam.p=world({.2f,1.1f,0})-app.cam.d*(4.8f/unit);
+ mouse({40,24});
+ Point insert={175,164},foot=project(toe),floorPoint=project({-1.25f,0,.2f});
+ mouse(insert,true);
+ if(m.dock.mode!=m.INSERT_DOCK)return 772;
+ mouse(foot,true);
+ if(m.dock.source.axis!=-1||m.dock.source.id!=0)return 773;
+ mouse(floorPoint);frame();
+ if(!m.dock.ready||!m.dock.hover.ground()||s.n!=1||m.history.temp.n!=2)return 774;
+ app.clock+=10;frame();shot("insert-floor");
+ key(27);if(m.dock.mode||s.n!=1||m.history.cursor)return 775;
+ mouse(insert,true);mouse(floorPoint,true);mouse(foot,true);
+ if(s.n!=2||!s.mitre[1].any()||s.jointCount||m.history.cursor!=1)return 776;
+ key('Z');if(s.n!=1)return 777;
+ key('Y');if(s.n!=2)return 778;
+ if(!app.file.encode(s,app.options))return 779;
+ if(getenv("SIMBOX_PACKAGE_EXAMPLES")){
+  const char* name="Insert.sbx";int i=0;
+  do{app.file.path[i]=PathChar(name[i]);}while(name[i++]);
+  if(app.file.exists()||!app.file.write()||!app.file.read())return 780;
+ }
+ puts("Insert: click lower end and ground, cancel, reverse, undo, redo PASS");
  return 0;
 }

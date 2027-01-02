@@ -47,6 +47,8 @@ struct MapEditor {
 #include "docking.hpp"
 #include "extend.hpp"
 #include "brace.hpp"
+#include "insert.hpp"
+#include "ground_span.hpp"
  int object,orientation,wide,tall,depth;
  V propShift;
  void chooseObject(int id){
@@ -217,7 +219,7 @@ struct MapEditor {
   return p;
  }
  void defaults(){
-  cutBolt=false;braceHeightM=braceWidthM=0;edgeSnap={};construction=false;workspaces[0]=workspaces[1]={};
+  insertJoint=0;cutBolt=false;braceHeightM=braceWidthM=0;edgeSnap={};construction=false;workspaces[0]=workspaces[1]={};
   autoHeight=true;atHeight=false;heightM=0;degrees=15.f;percent=125.f;
   meters={2.4f,.3f,.3f};brush=palette[1].paint;tool=BRUSH;radius=0;height=1;slot=1;
   round=true;onSurface=true;fullHeight=true;screenMode=true;propShift={};fineMM=10;limitKN=100;

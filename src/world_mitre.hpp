@@ -21,7 +21,7 @@ struct Mitre {
   int a=m.axis();
   return m.kind==BEAM&&component(lo,a)==0&&component(hi,a)==0&&
    dot(lo,lo)<=100&&dot(hi,hi)<=100&&
-   component(span,a)-extent(hi-lo,span)>=.0099f&&
+   component(span,a)-extent(hi-lo,span)>=-.000001f&&
    component(span,a)+extent(lo,span)+extent(hi,span)<=80*pitch;
  }
  // Integrate the midpoint and the thickness over the rectangular section.

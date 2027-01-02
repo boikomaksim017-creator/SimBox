@@ -16,9 +16,9 @@ static void beginBrace(MapEditor& m){
 // move. The first, raw hit is retained if an inferred face changes.
 static void bracePointer(Application& app){
  auto& s=app.scene;auto& m=app.map;auto& d=m.dock;
- const bool cut=d.mode==m.CUT_DOCK;
+ const bool cut=d.mode==m.CUT_DOCK,insert=d.mode==m.INSERT_DOCK;
  auto reject=[&](const char* reason){d.error=reason;m.blocked=true;};
- if(!m.braceTarget(s,d.hover)){reject("Укажите плоскую грань опоры без запилов");return;}
+ if(!m.braceTarget(s,d.hover)){reject("Выберите плоскую грань или землю");return;}
  if(!cut&&!d.source.valid()){
   if(input.click){
    d.source=d.hover;d.hover={};
@@ -28,7 +28,7 @@ static void bracePointer(Application& app){
  }
  Paint p=m.brush;float unit=s.dims.unit();
  p.member.align(1);p.span.y=m.braceHeightM/unit;p.span.z=m.braceWidthM/unit;
- auto plan=cut?m.cutPreview(s,d.beam,d.hover):m.bracePreview(s,d.source,d.hover,&p);
+ auto plan=insert?m.insertPreview(s,d.source,d.hover):cut?m.cutPreview(s,d.beam,d.hover):m.bracePreview(s,d.source,d.hover,&p);
  if(plan.error){reject(plan.error);return;}
  if(!input.click){
   Scene& preview=m.history.temp;preview=s;
@@ -38,7 +38,7 @@ static void bracePointer(Application& app){
   for(int j=0;j<plan.bolts;j++){
    JointSite site;
    if(jointSite(preview,preview.joints[s.jointCount+j],site))
-    (!cut&&!j?d.firstPoint:d.lastPoint)=site.point;
+    (!cut&&preview.joints[s.jointCount+j].b==plan.from.id?d.firstPoint:d.lastPoint)=site.point;
   }
   return;
  }
@@ -48,8 +48,9 @@ static void bracePointer(Application& app){
  m.cancel();app.fault=nullptr;app.mapChanged();
  if(cut)app.notify(plan.bolts?"Торец подогнан. Болт установлен":"Торец подогнан");
  else{
-  m.clearSelection();m.dock.mode=m.BRACE_DOCK;
-  app.notify("Подкос установлен. Два болта");
+  m.clearSelection();m.dock.mode=insert?m.INSERT_DOCK:m.BRACE_DOCK;
+  if(insert)app.notify(plan.bolts?"Вставка закреплена":"Вставка установлена без крепежа");
+  else app.notify(plan.bolts==2?"Подкос установлен. Два болта":"Подкос опирается на землю. Один болт");
  }
 }
 

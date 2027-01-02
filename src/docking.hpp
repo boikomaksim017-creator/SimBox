@@ -4,6 +4,7 @@
   int id,axis,part;
   V center,normal,u,v,point;
   bool valid()const{return axis!=0;}
+  bool ground()const{return id==-1&&axis==2;}
  };
  static PickFace pickedFace(const Scene& s,int i,int axis,int part,V cursor){
   if(i<0||i>=s.n||!axis||axisIndex(axis)>3)return {};
@@ -29,7 +30,13 @@
   V grab=center+x*clamp(dot(cursor-center,x),-hx,hx)+y*clamp(dot(cursor-center,y),-hy,hy);
   return {i,axis,part,center,n,x*hx,y*hy,grab};
  }
- enum {NO_DOCK,FACE_DOCK,SPAN_DOCK,BRACE_DOCK,CUT_DOCK};
+ static PickFace groundFace(V point){
+  point.y=floorPlane;
+  return {-1,2,0,point,{0,1,0},{.12f,0,0},{0,0,-.12f},point};
+ }
+ enum {NO_DOCK,FACE_DOCK,SPAN_DOCK,BRACE_DOCK,CUT_DOCK,INSERT_DOCK};
+ int insertJoint; // 0 = free contact, otherwise a native fastener type
+ bool addingMember()const{return dock.mode==BRACE_DOCK||dock.mode==INSERT_DOCK;}
  struct Dock {
   int mode;
   PickFace source,hover;

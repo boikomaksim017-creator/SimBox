@@ -4,30 +4,39 @@
 inline void Application::dockPointer(){
  auto& m=map;auto& d=m.dock;
  V ray=cam.ray(input.x,input.y,W,Ht);
- RayCell h=hitCell(scene,m,cam.p,ray);
+ RayCell h=hitCell(scene,m,cam.p,ray,true);
  bool span=d.mode==m.SPAN_DOCK,second=d.source.valid();
  int i=mapHover=h.index;
- if(i<0)return;
  V cursor=cam.p+ray*h.distance;
- d.hover=m.pickedFace(scene,i,h.localSide*(h.localAxis+1),h.part,cursor);
- if(d.mode==m.BRACE_DOCK||d.mode==m.CUT_DOCK){bracePointer(*this);return;}
+ if(i<0){
+  if(d.mode==m.FACE_DOCK||ray.y>=-.00001f)return;
+  float t=(m.floorPlane-cam.p.y)/ray.y;
+  if(t<=0||t>300)return;
+  cursor=cam.p+ray*t;
+  if(!inside(gridCell(cursor,scene.phase)))return;
+  d.hover=m.groundFace(cursor);
+ }else d.hover=m.pickedFace(scene,i,h.localSide*(h.localAxis+1),h.part,cursor);
+ if(m.addingMember()||d.mode==m.CUT_DOCK){bracePointer(*this);return;}
  if(!d.hover.valid())d.error="Выберите плоскую грань куба или детали каркаса";
  else if(span){
   // The chosen post may be easier to hit on the side. Show its top.
+  if(i>=0){
   int axis=2;
   for(int j=1;j<=3;j++)if(ab(rotate(scene.rotation(i),directionOf(j)).y)>
                               ab(rotate(scene.rotation(i),directionOf(axis)).y))axis=j;
   if(rotate(scene.rotation(i),directionOf(axis)).y<0)axis=-axis;
   d.hover=m.pickedFace(scene,i,axis,h.part,cursor);
+  }
   if(second){
-   if(i==d.source.id)d.error="Выберите другую опору";
+   if(i>=0&&i==d.source.id)d.error="Выберите другую опору";
    else{
     Paint ink=m.brush;Cell target={};
     int firstAxis=0,lastAxis=0;
-    d.error=m.spanBeam(scene,d.source.id,i,ink,target,&firstAxis,&lastAxis);
+    bool ground=d.source.ground()||d.hover.ground();
+    d.error=ground?m.groundSpan(scene,d.source,d.hover,ink,target):m.spanBeam(scene,d.source.id,i,ink,target,&firstAxis,&lastAxis);
     if(!d.error){
-     d.source=m.pickedFace(scene,d.source.id,firstAxis,d.source.part,d.source.point);
-     d.hover=m.pickedFace(scene,i,lastAxis,h.part,cursor);
+     if(!ground)d.source=m.pickedFace(scene,d.source.id,firstAxis,d.source.part,d.source.point);
+     if(!ground)d.hover=m.pickedFace(scene,i,lastAxis,h.part,cursor);
      m.previewFree(scene,target,ink);m.changes(scene);
      if(m.overflow)d.error="Проверьте границы и лимит деталей";
      else if(m.blocked)d.error="Балка пересекает другую деталь";
@@ -56,7 +65,7 @@ inline void Application::dockPointer(){
 
 inline void Application::drawDock(){
  auto& m=map;auto& d=m.dock;
- if(d.mode==m.BRACE_DOCK||d.mode==m.CUT_DOCK){drawBrace(*this);return;}
+ if(m.addingMember()||d.mode==m.CUT_DOCK){drawBrace(*this);return;}
  auto face=[&](MapEditor::PickFace f,u32 color,bool moving){
   if(!f.valid())return;
   V p=f.center;

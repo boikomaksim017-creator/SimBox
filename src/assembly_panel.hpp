@@ -446,7 +446,7 @@ inline void Application::selectionPanel(){
  box(x,y,w,174,panel,9);
  if(m.dock.mode==m.CUT_DOCK){
   label(x+15,y+21,"Запил торца",17);
-  label(x+15,y+49,"Щёлкните по грани опоры",14,0x77ead5);
+  label(x+15,y+49,"Укажите грань или землю",14,0x77ead5);
   if(btn(x+12,y+68,129,32,"Без болта",!m.cutBolt,14))m.cutBolt=false;
   if(btn(x+147,y+68,129,32,"С болтом",m.cutBolt,14))m.cutBolt=true;
   if(m.dock.ready){
@@ -454,7 +454,7 @@ inline void Application::selectionPanel(){
    formatText(s,"Длина по оси    %.5g м",double(component(p.span,p.member.axis())*scene.dims.unit()));
    label(x+15,y+122,s,14,0x77ead5);
   }else label(x+15,y+122,"Ближний торец подстроится",13,muted);
-  label(x+15,y+149,"Дальний останется на месте",13,muted);
+  label(x+15,y+149,"На земле только опирание",13,muted);
  }else if(m.screenMode&&count&&m.dock.mode==m.FACE_DOCK){
   label(x+15,y+21,"Стыковка граней",17);
   bool second=m.dock.source.valid();

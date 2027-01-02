@@ -402,13 +402,20 @@ inline void Application::studioUI(){
   for(int row=0;row<=TUBE;row++){
    int k=row==TUBE?PLAIN:row+1;
    float t=y+43+row*30;
-   float rowWidth=k==BEAM?103:w-16;
-   bool active=m.brush.member.kind==k&&m.dock.mode!=m.BRACE_DOCK,hot=hover(x+8,t,rowWidth,29);
+   float rowWidth=k==BEAM||k==COLUMN?103:w-16;
+   bool active=m.brush.member.kind==k&&!m.addingMember(),hot=hover(x+8,t,rowWidth,29);
    if(active||hot)box(x+8,t,rowWidth,29,active?0x523522:0x303a45);
    if(active)rect(x+8,t+4,3,21,orange);
    sectionGlyph(x+27,t+14,k,active?orange:muted);
    label(x+48,t+14,memberName(k),14,active?orange:white);
    if(hot&&input.click)selectMember(k);
+   if(k==COLUMN&&btn(x+115,t,95,29,"Вставка",m.dock.mode==m.INSERT_DOCK,14)){
+    if(m.dock.mode==m.INSERT_DOCK)m.cancel();
+    else{
+     if(m.brush.member.kind!=BEAM)selectMember(BEAM);
+     m.toggleDock(m.INSERT_DOCK);notice=nullptr;
+    }
+   }
    if(k==BEAM&&btn(x+115,t,95,29,"Подкос",m.dock.mode==m.BRACE_DOCK,14)){
     if(m.dock.mode==m.BRACE_DOCK)m.cancel();
     else{
@@ -418,7 +425,9 @@ inline void Application::studioUI(){
    }
   }
   Member& r=m.brush.member;
-  if(m.dock.mode==m.BRACE_DOCK){
+  if(m.dock.mode==m.INSERT_DOCK){
+   label(x+14,y+329,"Вставка по двум граням",14,orange);
+  }else if(m.dock.mode==m.BRACE_DOCK){
    label(x+14,y+329,"Подкос по двум точкам",14,orange);
   }else if(r.kind){
    label(x+12,y+329,r.kind==SLAB?"Нормаль":"Ось",13,muted);
@@ -428,8 +437,10 @@ inline void Application::studioUI(){
     m.orientMember(i,false);m.resizeBar(scene,meter.densityInput,prev);m.syncSize(scene);
    }
   }else label(x+14,y+329,"Сплошное сечение",13,muted);
-  if(m.dock.mode==m.BRACE_DOCK){
-   label(x+14,y+361,"Запилы и два болта",14,muted);
+  if(m.dock.mode==m.INSERT_DOCK){
+   label(x+14,y+361,"Размеры по краям опор",13,muted);
+  }else if(m.dock.mode==m.BRACE_DOCK){
+   label(x+14,y+361,"Запилы по опорам",14,muted);
   }else if(r.profile()){
    float u=scene.dims.unit();
    number(x+10,y+346,198,"Стенка, мм",m.wallMM,.5f*u,r.maxWall(m.brush.span)*1000*u,1,"%.2f");
@@ -473,14 +484,28 @@ inline void Application::studioUI(){
   }
  }
  y=477;box(x,y,w,190,panel,9);
- if(m.dock.mode==m.BRACE_DOCK)formatText(s,"Сечение подкоса, м");
+ if(m.dock.mode==m.INSERT_DOCK)formatText(s,"Вставка");
+ else if(m.dock.mode==m.BRACE_DOCK)formatText(s,"Сечение подкоса, м");
  else if(m.framing())formatText(s,"%s, м",m.brush.shapeTitle());
  if(fastener.open){
   formatText(s,"№ %d / %d",fastener.a+1,fastener.b+1);
   label(x+15,y+21,s,minv(15.f,15.f*92/maxv(1.f,width(s,15))));
   label(x+w-15,y+21,removableJoint(fastener.kind)?"Разъёмное":"Неразъёмное",12,0x86e5e8,2);
  }else label(x+15,y+21,m.framing()?s:m.placingBar()?"Размеры бруса, м":m.groupBrush()?"Только выделение":"Параметры",16);
- if(m.dock.mode==m.BRACE_DOCK){
+ if(m.dock.mode==m.INSERT_DOCK){
+  label(x+14,y+45,"Крепление к деталям",13,muted);
+  int kinds[]={0,BOLT,GLUE,ANCHOR};
+  const char* names[]={"Нет","Болты","Клей","Анкеры"};
+  for(int i=0;i<4;i++)if(btn(x+11+100*(i%2),y+59+33*(i/2),96,29,names[i],m.insertJoint==kinds[i],13))
+   m.insertJoint=kinds[i];
+  if(m.dock.ready){
+   auto& d=m.history.temp;
+   formatText(s,"Объём    %.5g м³",double(paintVolume(d.paint(d.n-1),d.dims.edge)));
+   label(x+14,y+140,s,14,0x86e5e8);
+   formatText(s,"Масса    %.5g кг",double(d.kg[d.n-1]));
+   label(x+14,y+166,s,14,white);
+  }else label(x+14,y+148,"Форма по зазору",14,muted);
+ }else if(m.dock.mode==m.BRACE_DOCK){
   float u=scene.dims.unit();
   number(x+10,y+39,198,"Высота",m.braceHeightM,.01f*u,64*pitch*u,.01f,"%.3f");
   number(x+10,y+75,198,"Ширина",m.braceWidthM,.01f*u,80*pitch*u,.01f,"%.3f");
@@ -695,8 +720,8 @@ inline void Application::studioUI(){
   label(x+w-13,y+214,"Пределы    I",12,muted,2);
  }
  float size=paintVolume(m.brush,scene.dims.edge);
- if(m.dock.mode==m.BRACE_DOCK){
-  label(x+13,y+237,"Масса по длине и сечению",13,muted);
+ if(m.addingMember()){
+  label(x+13,y+237,"Масса по объёму детали",13,muted);
   float rho=scene.recipes.has(m.brush.recipe)?scene.recipes.get(m.brush.recipe).rho:densities[props.kind];
   label(x+13,y+272,"Плотность",14,muted);
   formatText(s,"%.5g кг/м³",double(rho));label(x+w-14,y+272,s,14,0x86e5e8,2);
@@ -727,11 +752,12 @@ inline void Application::studioUI(){
  number(x+13,y+369,262,"Трение",props.friction,0,2,.02f,"%.2f");
  number(x+13,y+406,262,"Отскок",props.restitution,0,1,.02f,"%.2f");
  y=533;box(x,y,w,134,panel,9);
- if(m.dock.mode==m.BRACE_DOCK){
+ if(m.addingMember()){
   bool second=m.dock.source.valid();
   label(x+14,y+19,second?"2    Щёлкните по второй опоре":"1    Щёлкните по первой опоре",14,0x77ead5);
-  label(x+14,y+42,"На каждом конце будет болт",13,muted);
-  number(x+13,y+56,262,"Прочность, кН",m.limitKN,.01f,1.e8f,1,"%.5g");
+  label(x+14,y+42,"Земля — опора без крепежа",13,muted);
+  if(m.dock.mode==m.INSERT_DOCK&&!m.insertJoint)label(x+14,y+73,"Свободный контакт и трение",13,muted);
+  else number(x+13,y+56,262,"Прочность, кН",m.limitKN,.01f,1.e8f,1,"%.5g");
   if(second&&btn(x+12,y+92,125,31,"Сначала",0,14))m.dock.source={};
   if(btn(x+(second?143:12),y+92,second?133:264,31,"Закончить   Esc",0,13))m.cancel();
  }else if(m.placingBar()){
@@ -748,7 +774,7 @@ inline void Application::studioUI(){
     float angle=90-float(acos(clamp(ab(axis.y),0.f,1.f)))*57.29578f;
     formatText(s,"Длина  %.3f м     Угол  %.2f°",double(component(ink.span,ink.member.axis())*scene.dims.unit()),double(angle));
     label(x+15,y+84,s,14,0x77ead5);
-   }else label(x+15,y+84,"Длина и угол по двум опорам",13,muted);
+   }else label(x+15,y+84,"Можно выбрать землю",13,muted);
    label(x+15,y+110,"Esc    Закончить без установки",13,muted);
   }else{
   if(btn(x+11,y+43,84,32,"Авто",m.onSurface&&!m.alignMode,13)){m.onSurface=true;m.alignMode=0;m.replace=false;}
@@ -873,7 +899,7 @@ inline void Application::studioUI(){
  label(259,y+44,s,minv(14.f,14.f*191/maxv(1.f,width(s,14))),white);
  if(m.tool==SELECT){
   if(btn(458,y+16,111,36,m.construction?"Детали    1":"Кисть    1",0,14))changeTool(BRUSH);
- }else if(m.dock.mode==m.BRACE_DOCK){
+ }else if(m.addingMember()){
   if(btn(458,y+16,111,36,"К балке    1",0,14))changeTool(BRUSH);
  }else if((!m.construction||m.tool==BRUSH)&&btn(458,y+16,111,36,"Замена",m.replace,14))m.replace=!m.replace;
  if(btn(577,y+16,110,36,"Сверху   T",0,13)||key['T'])mapFocus(true);
@@ -927,6 +953,7 @@ inline void Application::studioUI(){
  else if(m.dock.mode){
   if(m.dock.error)tip=m.dock.error;
   else if(m.dock.mode==m.CUT_DOCK)tip=m.cutBolt?"ЛКМ   Запил с болтом      ПКМ   Обзор      Esc   Отмена":"ЛКМ   Запил до грани      ПКМ   Обзор      Esc   Отмена";
+  else if(m.dock.mode==m.INSERT_DOCK)tip=m.dock.source.valid()?"ЛКМ   Вторая грань или земля      Esc   Отмена":"ЛКМ   Грань или земля      ПКМ   Обзор      Esc   Выход";
   else if(m.dock.mode==m.BRACE_DOCK)tip=m.dock.source.valid()?"ЛКМ   Вторая точка и установка      ПКМ   Обзор      Esc   Отмена":"ЛКМ   Первая точка      ПКМ   Обзор      Esc   Выход";
   else if(m.dock.mode==m.SPAN_DOCK)tip=m.dock.source.valid()?"ЛКМ   Вторая опора      Esc   Отмена":"ЛКМ   Первая опора      Esc   Отмена";
   else tip=m.dock.source.valid()?"ЛКМ   Целевая грань      ПКМ   Обзор      Esc   Отмена":"ЛКМ   Грань выделения      ПКМ   Обзор      Esc   Отмена";

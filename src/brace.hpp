@@ -7,9 +7,11 @@
   Cell cell;
   const char* error;
   int bolts;
+  bool insert;int fastening;
  };
  static bool braceTarget(const Scene& s,PickFace f){
-  return f.valid()&&f.id>=0&&f.id<s.n&&!s.mitre[f.id].any()&&!s.part[f.id]&&
+  if(f.ground())return true;
+  return f.valid()&&f.id>=0&&f.id<s.n&&!s.part[f.id]&&
    (s.form[f.id]==CUBOID||s.form[f.id]==BLOCK);
  }
  static V endSlope(Q q,int axis,V normal){
@@ -21,7 +23,8 @@
  const char* checkBrace(const Scene& s,BracePlan& plan,V stock,float rho)const{
   Paint& p=plan.ink;
   const int beam=plan.beam;
-  if(!p.validSpan())return "Торцы пересеклись или слишком острый угол запила";
+  if(!p.validSpan()||(!plan.insert&&p.mitre.any()&&
+      component(p.span,p.member.axis())-Mitre::extent(p.mitre.hi-p.mitre.lo,p.span)<.0099f))return "Торцы пересеклись или слишком острый угол запила";
   p.kg=rho*paintVolume(p,s.dims.edge);
   if(!(p.kg>=.000001f&&p.kg<=1.e9f))return "Масса вне диапазона";
   if(beam<0){
@@ -35,11 +38,19 @@
   V home=position(plan.cell,s.phase);
   if(colliding(s,plan.cell,p,beam)>=0)return "Запилу мешает другая деталь";
   int id=beam<0?s.n:beam;
-  int bolts=beam<0?2:cutBolt?1:0;
+  int bolts=0;
+  if(!plan.insert)plan.fastening=beam<0||cutBolt?BOLT:0;
   JointSite site={};V center;
   for(int t=0;t<(beam<0?2:1);t++){
    auto f=t?plan.from:plan.to;
-   Connection c={id,f.id,limitKN,BOLT,2,50,50};
+   if(f.ground()){
+    auto bottom=fitBounds(home,p);
+    if(ab(bottom.center.y-bottom.half.y-floorPlane)>fitTolerance)
+     return "Торец должен лежать на земле";
+    continue;
+   }
+   if(plan.fastening)++bolts;
+   Connection c={id,f.id,limitKN,byte(plan.fastening),2,50,50};
    if(!fastenerSite(home,p,s.home[f.id],s.paint(f.id),c,site)||
       ab(dot(site.normal,f.normal))<.99999f||ab(dot(site.point-f.center,f.normal))>.0001f)
     return "Торец не попал на выбранную грань";
@@ -78,7 +89,7 @@
   auto reject=[&](const char* reason){plan.error=reason;return plan;};
   if(!braceTarget(s,from)||!braceTarget(s,to)||from.id==to.id)
    return reject("Укажите две разные опоры с плоскими гранями");
-  if(dot(from.normal,to.normal)>.99999f){
+  if(!from.ground()&&!to.ground()&&dot(from.normal,to.normal)>.99999f){
    PickFace a=innerFace(s,from,to.point),b=innerFace(s,to,from.point);
    if(!a.valid()||!b.valid())return reject("Укажите внутренние грани опор");
    from=a;to=b;
@@ -120,6 +131,7 @@
   float old=component(p.span,a),speed=dot(along,to.normal);
   // From a front view the desired face can be edge-on. Intersect the
   // centreline with the nearest visible entrance plane of that support.
+  if(to.ground()&&ab(speed)<.1f)return reject("Ось балки почти параллельна земле");
   if(ab(speed)<.1f){
    float nearest=1.e10f;PickFace target={};
    for(int k=1;k<=3;k++){
@@ -156,12 +168,12 @@
    return "Обновите выбор опор";
   if(!preview)markSelection(s);
   if(fresh){
-   s.home[id]=position(plan.cell,s.phase);s.name[id]={"Подкос"};++s.n;
+   s.home[id]=position(plan.cell,s.phase);s.name[id]=plan.insert?ObjectName{"Вставка"}:ObjectName{"Подкос"};++s.n;
   }
   s.set(id,plan.ink);
-  for(int k=0;k<plan.bolts;k++){
-   int other=fresh&&!k?plan.from.id:plan.to.id;
-   s.joints[s.jointCount++]={id,other,limitKN,BOLT,2,50,50};
+  if(plan.bolts)for(int k=fresh?0:1;k<2;k++){
+   PickFace f=k?plan.to:plan.from;
+   if(!f.ground())s.joints[s.jointCount++]={id,f.id,limitKN,byte(plan.fastening),2,50,50};
   }
   if(!preview){
    reindex(s);selectMatching(s,[&](int i){return i==id;});
