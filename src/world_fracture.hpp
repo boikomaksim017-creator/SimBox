@@ -362,7 +362,9 @@ struct ShardWorld {
   bool directional=(kind==2||kind==3)&&!cells[i].localCut;
   u32 pattern=1237*i+97*start+29;
   int nx=2,ny=2,nz=2;
-  if(!opt.nodes&&kind==2&&!parent.level){
+  if(!opt.nodes&&kind==5){
+   nx=2;ny=parent.half.y>parent.half.z?4:1;nz=4/ny;
+  }else if(!opt.nodes&&kind==2&&(!parent.level||parent.half.x<2.8f*maxv(parent.half.y,parent.half.z))){
    nx=1;
    if(parent.half.y>parent.half.z)ny=4;else nz=4;
   }else if(!opt.nodes&&glazing(kind)){
@@ -383,10 +385,37 @@ struct ShardWorld {
    V offset={a&1?h.x:-h.x,a&2?h.y:-h.y,a&4?h.z:-h.z};
    float fraction=.125f;
    V speed=nodal?nodal[a]:parent.v;
-   if(directional||!opt.nodes){
+   if(!opt.nodes&&(kind==0||kind==1||kind==6)){
+    // Three successive binary cuts. Resample the longest dimension
+    // of each child, instead of inheriting the aspect ratio of a tile.
+    // Addresses with a common prefix evaluate exactly the same plane.
+    h=parent.half;offset={};fraction=1;
+    u32 node=1;
+    for(int bit=2;bit>=0;--bit){
+     u32 key=pattern+node*857;
+     float x=h.x*(.94f+.12f*rnd(key)),y=h.y*(.94f+.12f*rnd(key+1)),z=h.z*(.94f+.12f*rnd(key+2));
+     int axis=x>=y&&x>=z?1:y>=z?2:3;
+     float spread=kind==1?.18f:kind==6?.42f:.34f;
+     float cut=.5f+spread*(rnd(key+3)-.5f);
+     int upper=(a>>bit)&1;node=node*2+upper;
+     float share=upper?1-cut:cut;
+     V shrink=directionOf(axis)*(component(h,axis)*(1-share));
+     offset+=shrink*(upper?1.f:-1.f);h=h-shrink;
+     fraction*=share;
+    }
+   }else if(directional||!opt.nodes){
     int ix=a%nx,iy=a/nx%ny,iz=a/(nx*ny);
     V lo={cut(ix,nx,pattern+37),cut(iy,ny,pattern+89),cut(iz,nz,pattern+129)};
     V hi={cut(ix+1,nx,pattern+37),cut(iy+1,ny,pattern+89),cut(iz+1,nz,pattern+129)};
+    // Stagger the split between growth layers. Neighbouring strips
+    // share boundaries inside one layer, retaining its exact volume.
+    if(!opt.nodes&&kind==2){
+     if(ny>=nz){
+      lo.y=cut(iy,ny,pattern+89+iz*613);hi.y=cut(iy+1,ny,pattern+89+iz*613);
+     }else{
+      lo.z=cut(iz,nz,pattern+129+iy*613);hi.z=cut(iz+1,nz,pattern+129+iy*613);
+     }
+    }
     V size=(hi-lo)*.5f,mid=(lo+hi)*.5f;
     fraction=size.x*size.y*size.z;
     h={size.x*parent.half.x,size.y*parent.half.y,size.z*parent.half.z};
@@ -512,7 +541,7 @@ struct ShardWorld {
  // Impulse at the contact patch. The opposite impulse is applied to
  // another fragment, a weighted set of live nodes, or the immovable floor.
  template<class Target>
- void resolve(Fragment& a,V n,float depth,V ra,V vb,float wb,Surface mb,Target& target,int other=-1){
+ void resolve(Fragment& a,V n,float depth,V ra,V vb,float wb,Surface mb,Target& target,int other=-1,float* dissipated=nullptr){
   Surface ma=scene->surface[a.owner];
   float wa=1/a.mass;
   V relative=a.v+cross(a.spin,ra)-vb;
@@ -549,6 +578,7 @@ struct ShardWorld {
      float scale=quad>0?clamp(float(-linear/quad)*.99f,0.f,1.f):0.f;
      impulse=impulse*scale;j*=scale;work=scale*(linear+scale*quad);
     }
+    if(dissipated)*dissipated=float(maxv(0.,-work));
     energy.contacts-=work;
    }
    if(a.owner!=other){
@@ -573,11 +603,10 @@ struct ShardWorld {
   resolve(a,up,depth,a.arm({0,-1,0}),{},0,palette[0].paint.surface,floor);
   if(len(a.v)<.18f&&len(a.spin)*a.radius<.15f){a.spin=a.spin*.86f;a.v=a.v*.90f;}
  }
- void collide(Fragment& a,Fragment& b){
-  if(a.asleep()&&b.asleep())return;
+ static bool fragmentOverlap(const Fragment& a,const Fragment& b,V& normal,float& overlap){
   V delta=a.pose.p-b.pose.p;float radius=a.radius+b.radius;
-  if(dot(delta,delta)>=radius*radius)return;
-  float overlap=10;V normal={};
+  if(dot(delta,delta)>=radius*radius)return false;
+  overlap=1.e20f;normal={};
   auto axis=[&](V d){
    float r=dot(d,d);if(r<1.e-7f)return true;d=d*(1/root(r));
    float s=dot(d,delta),o=a.extent(d)+b.extent(d)-ab(s);
@@ -590,23 +619,29 @@ struct ShardWorld {
    if(o<overlap){overlap=o;normal=s<0?d*(-1):d;}return true;
   };
   if(a.sides||b.sides){
-   if(!axis(a.axis[2])||!axis(b.axis[2]))return;
+   if(!axis(a.axis[2])||!axis(b.axis[2]))return false;
    auto faces=[&](const Fragment& f){
     if(!f.sides)return axis(f.axis[0])&&axis(f.axis[1]);
     for(int j=0;j<f.sides;j++)
      if(!axis(cross(f.axis[2],f.corner((j+1)%f.sides)-f.corner(j))))return false;
     return true;
    };
-   if(!faces(a)||!faces(b))return;
+   if(!faces(a)||!faces(b))return false;
    auto dir=[](const Fragment& f,int j){
     return !f.sides?f.axis[j]:j==f.sides?f.axis[2]:unit(f.corner((j+1)%f.sides)-f.corner(j));
    };
    for(int j=0;j<(a.sides?a.sides+1:3);j++)for(int k=0;k<(b.sides?b.sides+1:3);k++)
-    if(!axis(cross(dir(a,j),dir(b,k))))return;
+    if(!axis(cross(dir(a,j),dir(b,k))))return false;
   }else{
-   for(int i=0;i<3;i++)if(!axis(a.axis[i])||!axis(b.axis[i]))return;
-   for(V x:a.axis)for(V y:b.axis)if(!axis(cross(x,y)))return;
+   for(int i=0;i<3;i++)if(!axis(a.axis[i])||!axis(b.axis[i]))return false;
+   for(V x:a.axis)for(V y:b.axis)if(!axis(cross(x,y)))return false;
   }
+  return true;
+ }
+ void collide(Fragment& a,Fragment& b){
+  if(a.asleep()&&b.asleep())return;
+  V normal;float overlap;
+  if(!fragmentOverlap(a,b,normal,overlap))return;
   if(a.asleep()||b.asleep()){a.wake();b.wake();}
   V ra=a.arm(normal*(-1)),rb=b.arm(normal);
   // A common contact point limits artificial torque on glancing impacts.

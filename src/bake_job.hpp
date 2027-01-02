@@ -53,7 +53,7 @@ struct BakeThread {
 // Own every byte used by the live renderer. In particular FlightPages,
 // track buffers and device handles cannot be shallow-copied from a bake.
 struct BakePreview {
- Scene scene;Options opt;Pose now[MAX_N];Masonry structure;Connections connections;
+ byte ends[MAX_N];Scene scene;Options opt;Pose now[MAX_N];Masonry structure;Connections connections;
  struct {NodeShape shape[MAX_N];ShardWorld debris;Options options;} lattice;
  Flight flights[MAX_SHOTS];FlightPoint points[MAX_SHOTS];FlightPoint* pages[MAX_SHOTS];
  bool fired[MAX_SHOTS],scanning,initialized;
@@ -72,7 +72,12 @@ struct BakePreview {
   cache.frames=s.cache.frames;quiet={s.quiet.stable,s.quiet.risky};
   active=s.activeBodies();asleep=s.sleepingBodies();saved=r;
   structure.broken=s.structure.broken;connections.broken=s.connections.broken;
-  int n=s.n;
+  int n=s.n;memset(ends,0,n);
+  if(s.opt.flex)for(int k=s.connections.firstCut;k<s.scene.jointCount;k++){
+   if(s.connections.brokenAt[k]<0)continue;
+   auto link=s.scene.joints[k];int side=2*(s.mesh.axis[k]-1);
+   ends[link.a]|=byte(1<<side);ends[link.b]|=byte(2<<side);
+  }
   memcpy(now,s.now,n*sizeof(Pose));
   connections.firstCut=s.connections.firstCut;
   int links=connections.firstCut;

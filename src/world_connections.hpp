@@ -1,4 +1,5 @@
 #pragma once
+#include "fracture_rule.hpp"
 #include "world_segments.hpp"
 
 // Explicit structural connections are independent of the cell-face bonds.
@@ -243,7 +244,7 @@ struct Connections {
     // Convert the couple to an equivalent force on half a grid pitch.
     // Impulses are in solver units. The limit entered in the UI is in kN.
     float arm=.5f*pitch;
-    float force=k>=firstCut?section[k].equivalent(q,opt.unitScale,h):
+    float force=k>=firstCut?section[k].equivalent(q,opt.unitScale,h,opt.slabChips()):
      c.kind?fastenerLoad(k,c,q,opt.unitScale,h):
      root(dot(q.x,q.x)+dot(q.r,q.r)/(arm*arm))*(opt.unitScale*.001f/h);
     if(rest.active(c.a)&&rest.active(c.b))force=maxv(force,seam[k].bearing);

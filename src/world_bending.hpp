@@ -4,11 +4,11 @@
  struct Section {
   int along;
   V linearK,stiffness,lever; // K in solver torque/rad and A/Z in inverse solver units
-  MaterialLaw law;
+  MaterialLaw law;FractureRule rule;
   float areaSI,capacity; // m² and tensile reference force in kN
 
   void init(Paint p,int axis,float unit){
-   along=axis;
+   along=axis;rule=FractureRule::of(p);
    int u=axis%3+1,v=6-axis-u;
    float l=component(p.span,axis),w=component(p.span,u),h=component(p.span,v);
    Profile g=p.profile();
@@ -47,11 +47,13 @@
    V m={ab(r.x)*lever.x,ab(r.y)*lever.y,ab(r.z)*lever.z};
    return m.x+m.y+m.z-component(m,along);
   }
-  float equivalent(Degrees q,float unit,float h)const{
+  float equivalent(Degrees q,float unit,float h,bool detailed=false)const{
    // Report tensile-equivalent kN so the existing demand/limit ratio
    // expresses utilization even for compression and shear.
    float normal=component(q.x,along),scale=unit/(h*areaSI);
-   float shear=len(q.x-directionOf(along)*normal)+ab(component(q.r,along))*component(lever,along);
+   float slide=len(q.x-directionOf(along)*normal),twist=ab(component(q.r,along))*component(lever,along);
+   if(detailed)return capacity*rule.stress(normal*scale,bendingForce(q.r)*scale,slide*scale,twist*scale,law);
+   float shear=slide+twist;
    return capacity*law.utilization(normal*scale,bendingForce(q.r)*scale,shear*scale);
   }
   void flow(V& set,V moment,float unit,float h,float strength)const{

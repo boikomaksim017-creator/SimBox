@@ -18,7 +18,7 @@ void sectionPanel(float x,float y,float w){
  label(x,y+206,"Все стены и перекрытия из плит",14,white);
  preset(x,y+223,145,"Плиты   ×2",3);preset(x+151,y+223,145,"Плиты   ×3",4);
  if(options.subdivision()){
-  label(x,y+276,"Дробление плит при ударе",14,white);
+  label(x,y+276,"Дробление деталей при ударе",14,white);
   auto& d=options.detail;
   const char* names[]={"Выкл","Крупно","Средне","Мелко"};
   for(int k=0;k<4;k++)if(btn(x+k*75,y+292,71,29,names[k],k==minv(d.depth,3),13)&&d.depth!=k){

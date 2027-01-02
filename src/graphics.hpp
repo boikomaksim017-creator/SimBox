@@ -1,5 +1,6 @@
 #pragma once
 #include "simulation.hpp"
+#include "glass_optics.hpp"
 #include "editor.hpp"
 #include "glyphs.inc"
 void* glAddress(const char*);
@@ -224,16 +225,18 @@ vec3 shardPoint(vec3 p){
   v.xy*=1.-.24*max(0.,p.z+facet);
   v+=(1.-face)*(random-.5)*.19;
  }else if(nodes[2].z>0.){
-  // Brittle cleavage. Intersect the block envelope with two different
-  // oblique planes. A layer has a preferred grain but each wedge has
-  // its own slope, thickness, chipped corners and thin end.
-  vec3 plane=nodes[3];
-  float bevel=max(0.,abs(p.x)+abs(p.z)-1.);
-  v.xz*=1.-(.05+.18*bevel+.13*tip)*(.36+.83*random.xz);
-  float thick=nodes[2].z*(1.+dot(v.xz,nodes[4].xy));
-  float mid=dot(plane.xz,v.xz)+plane.y;
-  v.y=clamp(mid+v.y*thick,-1.,1.);
-  v*=1.-.085*random*max(0.,degree-1.);
+  // Clip a rough solid against several independent fracture planes.
+  // No common thin axis or shared slope across an entire slab.
+  vec3 block=p+(1.-face)*(random-.5)*.49;
+  vec3 q=abs(block);
+  float limit=1./max(1.,dot(q,vec3(.39,.46,.41)));
+  for(int i=0;i<5;i++){
+   vec3 grain=sbFacet(vec3(detail.w*71.,float(i)*17.,4.));
+   vec3 plane=normalize(grain-.5+vec3(.0001));
+   float offset=.51+.47*sbFacet(grain*13.).z;
+   limit=min(limit,offset/max(.05,dot(plane,block)));
+  }
+  v=block*limit*(.89+.10*random);
  }else{
   vec3 cut=(.025+.088*(degree-1.)+.445*tip)*(.28+random*.87);
   v*=1.-min(vec3(.79),scale*cut);
@@ -801,15 +804,16 @@ struct Renderer {
   glBindFramebuffer(0x8d40,0);return glGetError()==0&&ok;
  }
  Atmosphere air;
- u32 sky,main,shadow,flat,vao,buffer,depth,fb,ui,vertices,font;
+ u32 sky,main,glassProgram,shadow,flat,vao,buffer,depth,fb,ui,vertices,font;
  const Pose* shadowPoses;double shadowTime;
  Instance balls[2*MAX_N+MAX_SHOTS];
- Instance all[12*MAX_N+maxLeaves+10002],rims[MAX_N],panes[MAX_N+1024];int rimCount,wedges;
+ Instance all[12*MAX_N+maxLeaves+10002],rims[4*MAX_N],panes[4*MAX_N+1024];int rimCount,wedges;
 #include "visible_selection.hpp"
  bool init(){
 #define LOAD(ret,name,...) if(!(gl##name=(decltype(gl##name))glAddress("gl"#name))){report("OpenGL 3.3 required: gl"#name);return false;}
   FUNCTIONS(LOAD)
 #undef LOAD
+  glassProgram=program(glassVertex,glassFragment);
   main=program(vs3d,fs3d);shadow=program(vs3d,"#version 330 core\nvoid main(){}");flat=program(vs2d,fs2d);
   sky=program(R"GL(#version 330 core
 out float y;
@@ -821,7 +825,7 @@ in float y;
 out vec4 color;
 void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42,1.12,y)),1.);}
 )GL");
-  if(!sky||!main||!shadow||!flat)return false;
+  if(!sky||!main||!shadow||!flat||!glassProgram)return false;
   glGenVertexArrays(1,&vao);glBindVertexArray(vao);glGenBuffers(1,&buffer);glBindBuffer(0x8892,buffer);
   for(int i=0;i<3;i++){glEnableVertexAttribArray(i);glVertexAttribPointer(i,i?4:3,0x1406,0,sizeof(Instance),i==0?0:i==1?12:28);glVertexAttribDivisor(i,1);}
   glGenTextures(1,&depth);glBindTexture(3553,depth);
@@ -954,7 +958,7 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
  }
  void draw(Camera& cam,Pose* pose,const Scene& scene,int selected,int w,int h,MapEditor* edit=nullptr,const NodeShape* cells=nullptr,const ShardWorld* d=nullptr,double time=0,bool hideGrid=false,
            const Flight* flights=nullptr,const Options* settings=nullptr,const Masonry* graph=nullptr,u32 target=0,
-           int selectedShot=-1,const Q* bodyColors=nullptr,const Q* shotColors=nullptr,const Connections* links=nullptr,bool live=false){
+           int selectedShot=-1,const Q* bodyColors=nullptr,const Q* shotColors=nullptr,const Connections* links=nullptr,bool live=false,const byte* liveEnds=nullptr){
   auto tint=[&](int slot)->Q{
    if(!scene.recipes.has(slot))return {};
    u32 c=scene.recipes.get(slot).color;
@@ -991,6 +995,29 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
    return g.count;
   };
   int n=0,glass=0;
+  // Canonicalise the material frame so X follows a member's grain.
+  // The actual profile rectangles keep their individual offsets and voids.
+  auto memberBox=[&](int i,Instance obj){
+   int mat=scene.surface[i].kind;
+   if(glazing(mat)&&!bodyColors){panes[glass++]=obj;return;}
+   int axis=scene.member[i].axis();
+   int mask=liveEnds?liveEnds[i]:detailed?debrisFx.exposed(i,time):0;
+   int ends=(mask>>(2*(axis-1)))&3;
+   V h=obj.nodes[0];
+   Q turn=axis==2?axisTurn({0,0,1},1.570796327f):axis==3?axisTurn({0,1,0},-1.570796327f):Q{0,0,0,1};
+   if(axis==2)h={h.y,h.x,h.z};
+   if(axis==3)h={h.z,h.y,h.x};
+   obj.pose.q=normalized(spin(obj.pose.q,turn));obj.nodes[0]=h;
+   if(!ends||bodyColors){all[n++]=obj;return;}
+   for(int k=0;k<8;k++)obj.nodes[k]=obj.pose.p+rotate(obj.pose.q,{k&1?h.x:-h.x,k&2?h.y:-h.y,k&4?h.z:-h.z});
+   V home=rotate(unturn(spin(scene.rotation(i),turn)),scene.center(i));
+   float rough=mat==2?1.f:mat==3?.7f:mat==5?.32f:.89f;
+   obj.pose.q={float(fl(home.x/h.x+.5f)),float(fl(home.y/h.y+.5f)),float(fl(home.z/h.z+.5f)),rough};
+   obj.half=-2;obj.detail={0,float(ends),4,rnd(87*i+19)};
+   for(int side=0;side<2;side++)if(ends&(1<<side))obj.splits[side].x=16777215.f;
+   if(mat==2){if(rimCount!=woodEnds)rims[rimCount]=rims[woodEnds];rimCount++;rims[woodEnds++]=obj;}
+   else rims[rimCount++]=obj;
+  };
   for(int i=0;i<scene.n;i++){
    if(physical&&d->replaced(i,time))continue;
    float highlight=selected==i?1.f:0.f;
@@ -1002,7 +1029,8 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
     if(edit->tool==FIXTURE&&!edit->blocked&&!edit->overflow&&edit->object<5&&inside(c)&&edit->planned[address(c)])continue;
    }
    if(scene.member[i].profile()){
-    n+=drawProfile(scene.paint(i),pose[i],highlight,n,bodyTint(i));
+    int start=n,count=drawProfile(scene.paint(i),pose[i],highlight,n,bodyTint(i));
+    for(int k=0;k<count;k++)memberBox(i,all[start+k]);
     continue;
    }
    if(scene.part[i]&&!(cells&&(cells[i].broken&NodeShape::rubble))){
@@ -1017,6 +1045,11 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
    if(scene.form[i]==SPHERE){
     balls[shots++]={pose[i],.5f*scene.side(i),1,highlight,float(9+scene.surface[i].kind)};balls[shots-1].tint=bodyTint(i);
     continue;
+   }
+   if(!cells&&(scene.member[i].kind==BEAM||scene.member[i].kind==COLUMN)&&!scene.mitre[i].any()){
+    Instance obj={pose[i],.5f,1.f,highlight,float(scene.surface[i].kind)};
+    obj.detail={0,0,4,rnd(87*i+19)};obj.nodes[0]=scene.halfSize(i);obj.tint=bodyTint(i);
+    memberBox(i,obj);continue;
    }
    float tone=scene.surface[i].kind+((scene.home[i].y>(scene.preset==2?9.6f:scene.preset==1?17.4f:50.f)||scene.home[i].y<.56f)?.5f:0.f);
    float shade=.94f+.12f*rnd(i*7547);
@@ -1153,11 +1186,7 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
    }
    if(kind==0||kind==1||kind==6||kind==7){
     wedges++;
-    float slope=rnd(113*owner+37)>.5f?.32f:-.32f;
-    float flip=rnd(seed+5)<.2f?-1.f:1.f;
-    obj.nodes[2].z=kind==6?.76f+.17f*rnd(seed+6):.52f+.34f*rnd(seed+6);
-    obj.nodes[3]={slope*flip*(.54f+1.06f*rnd(seed+7)),.18f*(rnd(seed+8)-.5f),.61f*(rnd(seed+9)-.5f)};
-    obj.nodes[4]={.81f*(rnd(seed+10)-.5f),.66f*(rnd(seed+11)-.5f),0};
+    obj.nodes[2].z=1;
    }
   };
   if(d&&d->enabled){
@@ -1245,13 +1274,31 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
   vec(main,"mist",{air.start/scene.dims.unit(),air.end/scene.dims.unit(),float(air.fog)},0);
   V shift=lattice(scene.phase);vec(main,"workspace",{shift.x,shift.z,scene.dims.grid/scene.dims.unit()},edit?(edit->construction||edit->continuous()||edit->tool==SELECT?2.f:1.f):0.f);
   glDrawArraysInstanced(4,0,36,n+1);drawDetails(glassChips);
-  if(glass){
+  // Multiply the background by per-channel transmission, then add
+  // surface reflections. No readback and no double tint at the exit.
+  auto optical=[&](const Instance* items,int count,int vertices){
+   glUseProgram(glassProgram);
+   vec(glassProgram,"eye",cam.p,cam.xoff);vec(glassProgram,"forward",cam.d,0);
+   vec(glassProgram,"rightAxis",cam.r,2.f*cam.focal*h/w);vec(glassProgram,"upAxis",cam.u,2.f*cam.focal);
+   vec(glassProgram,"optics",{scene.dims.unit(),0,0},0);
+   glBufferData(0x8892,sizeof(Instance)*count,items,0x88e0);
+   glEnable(0x0be2);glDepthMask(0);
+   for(int pass=0;pass<2;pass++){
+    glUniform1i(glGetUniformLocation(glassProgram,"reflection"),pass);
+    glBlendFunc(pass?1:0,pass?1:0x0300);
+    glDrawArraysInstanced(4,0,vertices,count);
+   }
+   glDepthMask(1);glDisable(0x0be2);glBlendFunc(0x0302,0x0303);glUseProgram(main);
+  };
+  if(glass&&!bodyColors)optical(panes,glass,36);
+  else if(glass){
    // Blending readings through a pane would create a spurious third value.
    if(!bodyColors){glEnable(0x0be2);glBlendFunc(0x0302,0x0303);glDepthMask(0);}
    glBufferData(0x8892,sizeof(Instance)*glass,panes,0x88e0);
    glDrawArraysInstanced(4,0,36,glass);glDepthMask(1);glDisable(0x0be2);
   }
-  if(glassChips){
+  if(glassChips&&physical)optical(all+n+1,glassChips,144);
+  else if(glassChips){
    glEnable(0x0be2);glBlendFunc(0x0302,0x0303);glDepthMask(0);
    glBufferData(0x8892,sizeof(Instance)*glassChips,all+n+1,0x88e0);
    glDrawArraysInstanced(4,0,36*4,glassChips);

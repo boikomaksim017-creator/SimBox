@@ -257,8 +257,103 @@ static void shardRest(){
  sim.stop();sim.sleepDisabled=false;
  puts("Partial rest with live debris, checkpoint, resume and disable PASS");
 }
+static void combinations(){
+ for(int shape=PLAIN;shape<=TUBE;shape++)for(int k=0;k<materialCount;k++){
+  scene.make(3);opt.defaults();opt.subdivide(1);opt.duration=1;opt.gravity=opt.drag=0;
+  opt.detail.depth=1;opt.detail.limit=4096;
+  Paint p=palette[k].paint;p.form=CUBOID;p.span={1.8f,.42f,.34f};
+  if(shape==COLUMN)p.span={.42f,1.8f,.34f};
+  if(shape==SLAB)p.span={1.1f,1.f,.04f};
+  p.member={shape};
+  if(shape)p.member.align(shape==COLUMN?2:shape==SLAB?3:1);
+  if(p.member.profile())p.member.wall=.04f;
+  scene.add(0,5,0);scene.set(0,p);scene.fromDensity(0);
+  assert(sim.begin(scene,opt)&&sim.opt.slabChips());
+  assert(sim.scene.member[0].kind==shape&&sim.scene.surface[0].kind==k);
+  for(int j=sim.connections.firstCut;j<sim.scene.jointCount;j++)sim.connections.brokenAt[j]=0;
+  sim.refreshSeams();
+  auto& b=sim.body[0];auto& d=sim.lattice.debris;
+  float mass=b.kg,work=mass*20000;
+  d.cells[0].normal={0,0,-1};d.cells[0].compaction=work;b.hit=200;
+  assert(sim.slabStep(.001f,1));
+  if(!d.cells[0].retired)fprintf(stderr,"Intact shape %d material %d, threshold %f\n",shape,k,d.threshold(0));
+  assert(d.cells[0].retired&&d.live>1);
+  double kg=0,total=0;V moment={},linear={},spin={};
+  for(int j=0;j<d.used;j++){
+   auto& f=d.parts[j];if(f.dead)continue;
+   V r=f.pose.p-sim.now[0].p;
+   assert(f.mass>0&&f.owner==0);
+   kg+=f.mass;moment+=r*f.mass;linear+=f.v*f.mass;
+   spin+=f.angularMomentum()+cross(r,f.v*f.mass);total+=f.kinetic();
+   if(shape==TUBE)assert(ab(r.y)>=.1699f||ab(r.z)>=.1299f);
+   if(k==2&&shape!=SLAB)assert(ab(dot(f.axis[0],directionOf(shape==COLUMN?2:1)))>.999f);
+   if(glazing(k))assert(f.sides>=3);
+  }
+  assert(ab(float(kg)-mass)<.0001f*mass&&len(moment)<.0001f*mass);
+  assert(len(linear)<.003f*mass&&len(spin)<.003f*mass);
+  assert(total>0&&total<.63*work);
+  sim.stop();
+ }
+ puts("9 sections x 9 materials: volume, hollow core, grain, momentum and work PASS");
+}
+static bool fromDebris(int k,float speed,float thickness,bool polygon){
+ scene.make(3);opt.defaults();opt.subdivide(1);opt.duration=1;opt.gravity=opt.drag=0;
+ opt.detail.depth=1;opt.detail.limit=4096;
+ Paint p=palette[k].paint;p.form=CUBOID;p.span={1.5f,1.5f,thickness};
+ p.member.kind=SLAB;p.member.align(3);
+ scene.add(0,5,0);scene.set(0,p);scene.fromDensity(0);
+ scene.add(10,5,0);scene.set(1,palette[polygon?4:0].paint);
+ assert(sim.begin(scene,opt)&&sim.n==2);
+ auto& d=sim.lattice.debris;
+ auto& f=d.parts[0];f={};f.owner=1;f.level=1;f.half={.04f,.04f,.04f};
+ f.radius=len(f.half);f.mass=.2f;
+ if(polygon){
+  f.sides=4;
+  for(int j=0;j<4;j++){f.edge[j].x=j==0||j==3?-.04f:.04f;f.edge[j].y=j<2?-.04f:.04f;}
+ }
+ f.pose={sim.now[0].p+V{.15f,0,.041f+.5f*thickness},{0,0,0,1}};
+ f.v={0,0,-speed};f.axes();f.beginLife(0);d.used=d.live=1;d.cells[1].retired=true;
+ sim.body[1].pinned=2;
+ for(int j=1;j<=10&&!d.cells[0].retired;j++)assert(sim.slabStep(.0005f,j));
+ bool broken=d.cells[0].retired;
+ assert(broken?d.live>1:f.v.z>-speed);
+ sim.stop();return broken;
+}
+static void secondaryGlass(){
+ for(int polygon=0;polygon<=1;polygon++){
+  assert(!fromDebris(4,1,.01f,polygon));
+  assert(fromDebris(4,15,.01f,polygon));
+  assert(!fromDebris(4,15,.04f,polygon));
+  assert(!fromDebris(8,15,.01f,polygon));
+  assert(fromDebris(8,50,.01f,polygon));
+ }
+ puts("Secondary strikes by concrete and polygon glass, speed, thickness and temper PASS");
+}
+static void loadPaths(){
+ Paint p=palette[0].paint;p.form=CUBOID;p.span={2,.24f,.2f};p.member.align(1);
+ auto rule=[&](int shape){p.member.kind=shape;return FractureRule::of(p);};
+ auto beam=rule(BEAM),post=rule(COLUMN);auto m=materialLaw(p.surface);
+ assert(beam.stress(0,0,m.shear,0,m)>post.stress(0,0,m.shear,0,m));
+ assert(post.stress(-m.compression,0,0,0,m)>beam.stress(-m.compression,0,0,0,m));
+ p.member.wall=.01f;
+ auto channel=rule(CHANNEL);
+ float lip=channel.exposure(p,{0,.12f,.1f},{0,1,0});
+ assert(lip>channel.exposure(p,{0,.12f,-.1f},{0,1,0}));
+ p.member.u=-p.member.u;
+ assert(ab(lip-channel.exposure(p,{0,.12f,-.1f},{0,1,0}))<.00001f);
+ // A long thin chunk of concrete must not turn into parallel strips.
+ scene.make(3);opt.defaults();opt.subdivide(1);opt.duration=1;opt.detail.depth=1;
+ p.member={};p.span={.2f,.2f,2.f};
+ scene.add(0,5,0);scene.set(0,p);scene.fromDensity(0);
+ assert(sim.begin(scene,opt));auto& d=sim.lattice.debris;
+ sim.memberStrike(0,{},{0,0,1},sim.body[0].kg*200);
+ assert(sim.slabStep(.001f,1)&&d.live==8);
+ for(int j=0;j<d.used;j++)assert(d.parts[j].half.z<.36f);
+ sim.stop();
+ puts("Beam shear, column compression, mirrored flange impact and concrete aspect PASS");
+}
 int main(){
- sim.detect();shardRest();mesh();repeat();glazingTest();
+ sim.detect();loadPaths();combinations();secondaryGlass();shardRest();mesh();repeat();glazingTest();
  for(int k=0;k<materialCount;k++)material(k,8);
  puts("SBX24, section counts, mass, disk resume, causal debris, vacuum and seek PASS");
  puts("Slab replacement, 9 materials, momentum, energy, limit and attached section PASS");

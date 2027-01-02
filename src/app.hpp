@@ -666,7 +666,7 @@ struct Application {
    if(btn(W-335,11,139,35,"Экспорт    V",2,14))showVideo();
    if(btn(W-186,11,166,35,"В редактор    Esc"))edit();
   }
-  else{label(W-108,29,"v0.32.0",13,muted,2);if(btn(W-94,12,74,34,"Tab",0,14))hidden=true;}
+  else{label(W-108,29,"v0.33.0",13,muted,2);if(btn(W-94,12,74,34,"Tab",0,14))hidden=true;}
  }
  void sidebar(){
   float x=17,y=76,w=213;
@@ -1490,7 +1490,7 @@ struct Application {
    if(!started)renderer.draw(cam,poses,scene,-1,winW,winH);
    else renderer.draw(cam,v.now,v.scene,-1,winW,winH,nullptr,v.opt.nodes?v.lattice.shape:nullptr,
     (v.opt.nodes||v.opt.slabChips())?&v.lattice.debris:nullptr,double(v.tick)/(v.opt.hz*v.opt.sub),!options.detail.grid,
-    v.flights,&v.opt,&v.structure,0,-1,nullptr,nullptr,&v.connections,true);
+    v.flights,&v.opt,&v.structure,0,-1,nullptr,nullptr,&v.connections,true,v.ends);
    renderer.overlay();input.reset();return;
   }
   if(mode==BAKE&&started&&sim.busy){

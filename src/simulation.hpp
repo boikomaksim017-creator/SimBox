@@ -755,21 +755,9 @@ struct Simulation {
   V tangent=relative+nrm*approach;
   V impulse=nrm*j-tangent*minv(1/mobility,opt.friction*mat.friction*j/maxv(1.e-6f,len(tangent)));
   if(opt.slabChips()&&id>=0&&hit.fragment<0&&sheet(id)){
-   auto& c=shards.cells[id];V span=scene.span[id];
+   V span=scene.span[id];
    float thickness=minv(span.x,minv(span.y,span.z));
-   float t=thickness*opt.unitScale,r=e.ballRadius()*opt.unitScale;
-   V local=rotate(unturn(now[id].q),arm);
-   float edge=1.e6f;
-   for(int k=1;k<=3;k++)if(component(span,k)>thickness)
-    edge=minv(edge,.5f*component(span,k)-ab(component(local,k)));
-   float strength=materialLaw(mat).tension/40.e6f*opt.strength;
-   // Effective initiation work in joules. Surface compression raises
-   // the face threshold. Close to a free edge less bending is needed.
-   float limit=8.f*strength*strength*(t/.01f)*(t/.01f)*(.72f+minv(2.f,r/.14f))
-              *(.42f+.58f*clamp(edge/(e.ballRadius()+thickness),0.f,1.f));
-   float work=.5f*approach*approach*opt.unitScale*opt.unitScale/mobility;
-   float load=root(work/maxv(1.e-6f,limit));
-   if(load>c.glassLoad){c.contact=arm;c.normal=nrm*(-1);c.glassLoad=load;c.patch=e.ballRadius();}
+   float load=glassStrike(id,arm,nrm,e.ballRadius(),approach,mobility);
    if(load>=1&&shards.room(8)){
     // Only the loaded patch initially follows the ball. Bound the
     // impulse by the sticking impulse of the intact body.
@@ -835,12 +823,14 @@ struct Simulation {
     ledger.contacts+=-work-irreversible;
    }else shards.energy.contacts-=work;
   }
-  if(opt.slabChips()&&id>=0&&hit.fragment<0&&(scene.member[id].kind==SLAB||sheet(id))){
+  if(opt.slabChips()&&id>=0&&hit.fragment<0&&stock(id)){
    auto& c=shards.cells[id];auto& a=body[id];
    V torque=cross(arm,impulse);
    float loss=-dot(relative,impulse)-.5f*((1/e.mass+1/a.kg)*dot(impulse,impulse)
               +dot(torque,Connections::Tensor::of(a).solve(torque)));
-   c.compaction+=maxv(0.f,loss);c.direct=maxv(c.direct,j/a.kg);
+   if(sheet(id))c.compaction+=maxv(0.f,loss);
+   else memberStrike(id,arm,nrm,loss);
+   c.direct=maxv(c.direct,j/a.kg);
   }
   ball.normalImpulse+=maxv(0.f,j);ball.target=id;
   ball.v+=impulse*(1/e.mass);

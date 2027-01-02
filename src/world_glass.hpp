@@ -13,11 +13,11 @@ struct Polygon {
   n=m;for(int j=0;j<n;j++)p[j]=out[j];
  }
 };
-bool pane(Fragment parent,float load){
+bool pane(Fragment parent,float load,int reserveOthers=0){
  int i=parent.owner,start=used;
  auto& c=cells[i];V h=parent.half;
  int depth=minv(3,opt.detail.depth);
- int budget=minv(opt.detail.limit-live,maxPieces-used-1);
+ int budget=minv(opt.detail.limit-live,maxPieces-used-1)-reserveOthers;
  if(budget<8)return false;
  bool hardened=scene->surface[i].kind==tempered;
  V origin=rotate(unturn(parent.pose.q),c.contact);
