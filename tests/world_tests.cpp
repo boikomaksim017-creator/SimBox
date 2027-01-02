@@ -304,6 +304,28 @@ static void longReplay(){
 }
 #include "mitre_fit.hpp"
 #include "section_pressure.hpp"
+static void islandTests(){
+ Options o;o.defaults();o.duration=3;o.gravity=o.drag=0;
+ bridge.make(3);bridge.add(0,2,0);bridge.add(1,2,0);bridge.add(12,2,0);
+ assert(world.begin(bridge,o));
+ world.body[2].vx=1;
+ for(int k=0;k<o.hz*o.sub;k++)assert(world.step());
+ assert(world.sleepingBodies()==2&&world.activeBodies()==1);
+ assert(world.resting(0)&&world.resting(1)&&!world.resting(2));
+ // Contact with one member must release the entire assembly.
+ auto& b=world.body[2];b.x=world.body[1].x+.9f*blockSide;b.vx=-3;
+ world.now[2].p=pos(b);world.wakeContacts();
+ assert(!world.sleepingBodies());
+ world.stop();
+ ShardWorld::Fragment f={};f.mass=1;f.pose={{0,.104f,0},{0,0,0,1}};
+ f.half={.1f,.1f,.1f};f.axes();f.radius=.174f;
+ for(int k=0;k<40;k++)f.observeFloor(1.f/60,1);
+ assert(f.asleep());f.kick({},{1,0,0});assert(!f.asleep()&&f.v.x==1);
+ f.pose.p.y=2;f.v={};
+ for(int k=0;k<40;k++)f.observeFloor(1.f/60,1);
+ assert(!f.asleep());
+ puts("Independent island, contact wake, shard floor and impulse PASS");
+}
 static void sleepTests(){
  Options o;o.defaults();o.duration=3;o.flex=1;
  auto& s=bridge;
@@ -354,7 +376,7 @@ static void sleepTests(){
 int main(){
  mitreFitTests();
  contacts();bearingContacts();tetherMasonry();
- world.detect();sleepTests();longReplay();localImpact();atmosphere();Options opt;opt.defaults();opt.duration=4;
+ world.detect();islandTests();sleepTests();longReplay();localImpact();atmosphere();Options opt;opt.defaults();opt.duration=4;
  bridge.make(2);run(opt);
  assert(world.moving==0);
  float initial=eastHeight(0);

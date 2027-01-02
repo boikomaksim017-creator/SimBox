@@ -182,6 +182,23 @@ struct ShardWorld {
   int owner,level,next;bool dead;
   struct Point{float x,y;} edge[12];
   byte sides;
+  float still;
+  V restPoint;
+  bool asleep()const{return still<0;}
+  void wake(){still=0;}
+  void observeFloor(float dt,float scale){
+   if(asleep()){still+=dt;if(still>=0)wake();return;}
+   // Only the permanent floor is an unconditional support. A shard
+   // balancing on a movable object must continue to follow that object.
+   float gap=pose.p.y-support({0,-1,0})-.004f;
+   if(ab(gap)>.001f||len(v)*scale>.018f||len(spin)*radius*scale>.012f){
+    wake();return;
+   }
+   if(!still)restPoint=pose.p;
+   if(len(pose.p-restPoint)*scale>.00045f){wake();return;}
+   still+=dt;
+   if(still>=.5f){v=spin={};still=-2;}
+  }
   V corner(int k)const{return axis[0]*edge[k].x+axis[1]*edge[k].y;}
   V angularMomentum()const{
    V L={};float h[]={half.x,half.y,half.z};
@@ -233,7 +250,7 @@ struct ShardWorld {
   float mobility(V r,V dir)const{
    V t=cross(r,dir);return 1/mass+dot(t,invI(t));
   }
-  void kick(V r,V impulse){v+=impulse*(1/mass);spin+=invI(cross(r,impulse));}
+  void kick(V r,V impulse){if(asleep()&&dot(impulse,impulse)>0)wake();v+=impulse*(1/mass);spin+=invI(cross(r,impulse));}
  } parts[maxPieces];
  struct Cell {
   float risk,peak,slide,wear,shock,damage,local[8],direct,compaction;bool refined,retired,coarse,localCut;int leaves,born;
@@ -246,6 +263,11 @@ struct ShardWorld {
  bool enabled,scanning;
  Options opt;const Scene* scene;
  ShardTrack track;FractureLog log;
+ int asleepCount()const{
+  int count=0;
+  for(int k=0;k<used;k++)if(!parts[k].dead&&parts[k].asleep())count++;
+  return count;
+ }
  bool replaced(int id,double t)const{
   return cells[id].retired&&int(t*opt.clockHz()+1.e-8)>=cells[id].born;
  }
@@ -557,6 +579,7 @@ struct ShardWorld {
   if(len(a.v)<.18f&&len(a.spin)*a.radius<.15f){a.spin=a.spin*.86f;a.v=a.v*.90f;}
  }
  void collide(Fragment& a,Fragment& b){
+  if(a.asleep()&&b.asleep())return;
   V delta=a.pose.p-b.pose.p;float radius=a.radius+b.radius;
   if(dot(delta,delta)>=radius*radius)return;
   float overlap=10;V normal={};
@@ -589,6 +612,7 @@ struct ShardWorld {
    for(int i=0;i<3;i++)if(!axis(a.axis[i])||!axis(b.axis[i]))return;
    for(V x:a.axis)for(V y:b.axis)if(!axis(cross(x,y)))return;
   }
+  if(a.asleep()||b.asleep()){a.wake();b.wake();}
   V ra=a.arm(normal*(-1)),rb=b.arm(normal);
   // A common contact point limits artificial torque on glancing impacts.
   V point=(a.pose.p+ra+b.pose.p+rb)*.5f;
@@ -646,6 +670,8 @@ struct ShardWorld {
   int sub=1;float span=.01f;
   for(int k=0;k<used;k++)if(!parts[k].dead){
    auto& a=parts[k];span=maxv(span,2.01f*a.radius);
+   if constexpr(requires{world.sleepDisabled;})
+    if(world.sleepDisabled||world.trial)a.wake();
    if(opt.adaptive()||!opt.nodes){
     float step=opt.nodes?.65f*a.radius:maxv(.12f*a.radius,minv(a.half.x,minv(a.half.y,a.half.z)));
     float demand=maxv(len(a.v)*dt/step,len(a.spin)*dt/.6f);
@@ -663,7 +689,9 @@ struct ShardWorld {
   for(int s=0;s<sub;s++){
    for(int k=0;k<used;k++){
     auto& a=parts[k];if(a.dead)continue;
-    a.age+=h;a.v.y-=opt.gravity*h;
+    a.age+=h;
+    if(a.asleep()){normalImpulse[a.owner]+=a.mass*opt.gravity*h;continue;}
+    a.v.y-=opt.gravity*h;
     float spinDrag=1.f/(1+(.08f/.12f)*opt.airDrag()*h);
     double before=opt.adaptive()?a.kinetic():0;
     a.v=a.v*(1.f/(1+opt.airDrag()*h));
@@ -726,13 +754,15 @@ struct ShardWorld {
        auto& b=world.hull[j];if(b.x==x&&b.y==y&&b.z==z)touch(a,world,b);
       }
      });
-     ground(a);
+     if(!a.asleep())ground(a);
     }
    }
   }
   int end=used;
   for(int k=0;k<end;k++){
    auto& a=parts[k];if(a.dead)continue;
+   if constexpr(requires{world.sleepDisabled;})
+    if(!world.sleepDisabled&&!world.trial)a.observeFloor(dt,opt.unitScale);
    float load=a.peak/(threshold(a.owner)*(.9f+.16f*a.level));
    float release=minv(1.f,a.peak*.12f*laws[scene->surface[a.owner].kind].roughness);a.peak=0;
    if(opt.detail.fatigue)a.wear+=.1f*load*load;

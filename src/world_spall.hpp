@@ -19,6 +19,8 @@ void shardContact(ShardWorld& debris,Shard& f){
    if(dot(delta,delta)>=reach*reach||bodyCell(b.x,&b)!=x||bodyCell(b.y,&b)!=y||bodyCell(b.z,&b)!=z)continue;
    Axis normal,arm;float depth;
    if(!memberContact(&shape,&b,axis3(delta),&normal,&depth,0,&arm))continue;
+   if(f.asleep()&&(resting(j)||b.pinned))continue;
+   f.wake();wakeIsland(j);quiet.blocked[j]=true;
    V ra=vector3(arm),rb=ra+delta;
    struct Target {
     Particle& b;V r;float inv;

@@ -143,7 +143,7 @@ struct CL {
 struct CUDA {
  API(int,cuInit,u32);API(int,cuDeviceGetCount,int*);API(int,cuDeviceGetName,char*,int,int);
  API(int,cuDeviceGet,int*,int);API(int,cuDeviceGetAttribute,int*,int,int);
- API(int,cuCtxCreate_v2,H*,u32,int);API(int,cuCtxDestroy_v2,H);
+ API(int,cuCtxSetCurrent,H);API(int,cuCtxCreate_v2,H*,u32,int);API(int,cuCtxDestroy_v2,H);
  API(int,cuModuleLoadData,H*,const void*);API(int,cuModuleGetFunction,H*,H,const char*);
  API(int,cuMemAlloc_v2,u64*,usize);API(int,cuMemcpyHtoD_v2,u64,const void*,usize);
  API(int,cuMemcpyDtoH_v2,void*,u64,usize);
@@ -162,7 +162,7 @@ struct CUDA {
 #endif
   if(!r)return false;
   BIND(l,cuInit);BIND(l,cuDeviceGetCount);BIND(l,cuDeviceGetName);BIND(l,cuDeviceGet);
-  BIND(l,cuDeviceGetAttribute);BIND(l,cuCtxCreate_v2);BIND(l,cuCtxDestroy_v2);
+  BIND(l,cuDeviceGetAttribute);BIND(l,cuCtxSetCurrent);BIND(l,cuCtxCreate_v2);BIND(l,cuCtxDestroy_v2);
   BIND(l,cuModuleLoadData);BIND(l,cuModuleGetFunction);BIND(l,cuMemAlloc_v2);
   BIND(l,cuMemcpyHtoD_v2);BIND(l,cuMemcpyDtoH_v2);BIND(l,cuLaunchKernel);
   BIND(r,nvrtcCreateProgram);BIND(r,nvrtcCompileProgram);BIND(r,nvrtcGetPTXSize);

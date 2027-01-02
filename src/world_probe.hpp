@@ -125,7 +125,7 @@ struct ProbeTrack {
    transferred[i]+=compression[i]*area(scene,i);
  }
  void forces(const Scene& scene,const Options& opt,const Masonry& graph,const Particle* body,
-             const NodeLattice& lattice,float dt,float fraction,bool seal,float frozen=0){
+             const NodeLattice& lattice,float dt,float fraction,bool seal,float frozen=0,const bool* asleep=nullptr){
   int n=scene.n;
   memset(compression,0,n*sizeof(float));
   for(int k=0;k<graph.count;k++){
@@ -146,7 +146,7 @@ struct ProbeTrack {
    step=maxv(step,transferred[i]);transferred[i]=0;
    // Keep the last equilibrium reaction during sleep, including the
    // skipped fraction of a tick when a projectile wakes the structure.
-   if(frozen==1)step=held[i];
+   if(frozen==1||(asleep&&asleep[i]))step=held[i];
    else if(frozen>0)step+=frozen*held[i];
    else held[i]=step;
    integrated[i]+=fraction*step;

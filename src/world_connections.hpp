@@ -196,6 +196,7 @@ struct Connections {
  int solve(const Scene& s,const Options& opt,const Pose* poses,Particle* body,
            const FrameRest& rest,Degrees* v,float h,double time,FractureLog* log=nullptr){
   if(broken==s.jointCount)return 0;
+  auto frozen=[&](Connection c){return body[c.a].pinned==3||body[c.b].pinned==3;};
   int before=broken;
   for(int i=0;i<s.n;i++)inertia[i]=Tensor::of(body[i]);
   // Reject the trial impulses of failed connections. In particular a
@@ -216,7 +217,7 @@ struct Connections {
    bool released=false;
    if(!transient&&hasStops&&trial<retries)for(int k=0;k<firstCut;k++){
     auto& c=s.joints[k];auto& w=wear[k];
-    if(delayed(k,c)||c.kind!=HINGE||brokenAt[k]>=0||!c.stop.enabled()||w.stopAt>=0)continue;
+    if(frozen(c)||delayed(k,c)||c.kind!=HINGE||brokenAt[k]>=0||!c.stop.enabled()||w.stopAt>=0)continue;
     float moment=stopMoment(k,c,v,body,h);
     w.peakStop=maxv(w.peakStop,moment);
     if(moment>c.stop.capacity){w.stopAt=time;released=true;}
@@ -238,7 +239,7 @@ struct Connections {
    };
    for(int k=0;k<s.jointCount;k++)if(brokenAt[k]<0){
     auto c=s.joints[k];const auto& q=impulse[k];
-    if(delayed(k,c))continue;
+    if(frozen(c)||delayed(k,c))continue;
     // Convert the couple to an equivalent force on half a grid pitch.
     // Impulses are in solver units. The limit entered in the UI is in kN.
     float arm=.5f*pitch;
@@ -260,13 +261,13 @@ struct Connections {
    if(worst>=0)failLink(worst,cause);
    if(old==broken){
     // Advance wear exactly once, including when a neighbouring link failed.
-    if(!transient)for(int k=0;k<firstCut;k++)if(brokenAt[k]<0&&!delayed(k,s.joints[k])){
+    if(!transient)for(int k=0;k<firstCut;k++)if(brokenAt[k]<0&&!frozen(s.joints[k])&&!delayed(k,s.joints[k])){
      auto c=s.joints[k];
      if(c.kind==HINGE&&c.stop.enabled())wear[k].angle=row[k].angle;
      if(opt.wear.progressive())damage[k]=assess(k,c,opt,h,true).damage;
     }
     // Rejected trials must not age surviving cuts more than once.
-    if(!transient)for(int k=firstCut;k<s.jointCount;k++)if(brokenAt[k]<0&&!delayed(k,s.joints[k])){
+    if(!transient)for(int k=firstCut;k<s.jointCount;k++)if(brokenAt[k]<0&&!frozen(s.joints[k])&&!delayed(k,s.joints[k])){
      damage[k]=nextDamage(k,s.joints[k],opt,h);
      section[k].flow(plastic[k],impulse[k].r,opt.unitScale,h,opt.strength);
     }

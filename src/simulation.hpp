@@ -407,7 +407,7 @@ struct Simulation {
   pendingShock=0;shockStart=0;crushWork=0;
   local.reset();for(auto& path:flights)path.reset();
   moving=tick=0;memset(fired,0,sizeof(fired));memset(damage,0,sizeof(damage));
-  quiet.remaining=quiet.stable=0;quiet.risky=false;
+  quiet.count=quiet.remaining=quiet.stable=0;memset(quiet.age,0,n*sizeof(int));quiet.risky=false;
   pieceCount=linksLost=0;awake=false;recheck=true;
   // A contact can span the whole diagonal of the largest body. Use the
   // same hash width for CPU, accelerator and the final projection pass.
@@ -705,7 +705,7 @@ struct Simulation {
  // momentum applied to the support, loose body, fragment or nodal face.
  void ballResponse(const Event& e,FlightPoint& ball,BallHit& hit,bool child=false){
   V nrm=hit.normal;int id=hit.id;
-  if(id>=0&&!opt.nodes)wakeBodies();
+  if(id>=0&&!opt.nodes){if(sleeping())wakeBodies();else wakeIsland(id);}
   Surface mat=id<0?palette[0].paint.surface:scene.surface[id];
   float inv=0;V at={},arm={};float weight[8]={};
   auto& shards=lattice.debris;
@@ -953,16 +953,16 @@ struct Simulation {
   for(int i=0;i<n;++i)v[i]={vel(body[i]),vector3(body[i].omega)};
   int count=structure.count;auto& joints=structure.joints;
   for(int k=0;k<count;k++){
-   Joint& j=joints[k];if(j.broken)continue;
+   Joint& j=joints[k];if(j.broken||resting(j.a))continue;
    structure.solver[k].prepare(j,v,now,body,h);
   }
   int passes=opt.cubePasses();
   for(int pass=0;pass<passes;pass++)for(int t=0;t<count;t++){
    int k=(pass&1)?count-1-t:t;
-   if(!joints[k].broken)structure.solver[k].iterate(joints[k],v);
+   if(!joints[k].broken&&!resting(joints[k].a))structure.solver[k].iterate(joints[k],v);
   }
   for(int k=0;k<count;k++){
-   Joint& j=joints[k];if(j.broken)continue;
+   Joint& j=joints[k];if(j.broken||resting(j.a))continue;
    j.force=j.force*(1.f/h);j.moment=j.moment*(1.f/h);
    j.measure(structure.solver[k].normal,opt.strength,now[j.a].q,h);
    if(opt.realisticCubes)j.damage=accumulateDamage(j.damage,j.demand,h);
@@ -999,6 +999,9 @@ struct Simulation {
   }
   if(opt.waves())for(int i=0;i<n;i++)
    connections.correction[i]=connections.correction[i]*(.018f/(.018f+h));
+  wakeContacts();
+  // Temporary fixed marker, never persisted or used in the support graph.
+  if(quiet.count)for(int i=0;i<n;i++)if(resting(i)&&!body[i].pinned)body[i].pinned=3;
   rest.update(body,n);
   float damp=1.f/(1+opt.airDrag()*h);
   for(int j=1;j<=pieceCount;j++)if(pieces[j].active){
@@ -1073,6 +1076,7 @@ struct Simulation {
   // Bearing impulses have already been grouped by contacting face.
   // The collision passes below accumulate only the residual impacts.
   if(rectangular)for(int i=0;i<n;i++)body[i].normalImpulse=0;
+  wakeContacts();
   Particle *a=body,*b=tmp;
   for(int pass=0;pass<passes;pass++){
    hash(a);
@@ -1083,6 +1087,8 @@ struct Simulation {
   if(a!=body)memcpy(body,a,n*sizeof(Particle));
   for(int i=0;i<n;i++){
    auto& p=body[i];now[i].p=pos(p);
+   if(p.pinned==3)p.pinned=0;
+   if(resting(i))continue;
    if(!trial&&p.hit*opt.unitScale>1.8f&&p.normalImpulse>0&&!landings.seen[i]&&landings.count<Landings::limit){
     Axis arm;
     if(p.y<=floorReach(&p,&arm)+.005f){
@@ -1106,6 +1112,7 @@ struct Simulation {
  struct Plane {int a,b;V normal;float extent,share,shift;};
  Plane contacts[16*MAX_N];
  void projectContacts(){
+  for(int i=0;i<n;i++)quiet.parent[i]=owner[i];
   for(int sweep=0;sweep<6;sweep++){
    hash(body);int count=0;float worst=0;
    for(int i=0;i<n;i++){
@@ -1117,6 +1124,10 @@ struct Simulation {
       if(bodyCell(b.x,&b)!=x||bodyCell(b.y,&b)!=y||bodyCell(b.z,&b)!=z)continue;
       Axis normal;float depth;
       if(!solidContact(&a,&b,axis3(d),&normal,&depth,.025f))continue;
+      quiet.join(i,j);
+      if(resting(i)&&resting(j))continue;
+      if(resting(i))wakeIsland(i);
+      if(resting(j))wakeIsland(j);
       worst=maxv(worst,depth);
       float share=a.pinned?0:b.pinned?1:b.kg/(a.kg+b.kg);
       V v=vector3(normal);
@@ -1139,7 +1150,7 @@ struct Simulation {
      a.x+=move.x*c.share;a.y+=move.y*c.share;a.z+=move.z*c.share;
      b.x-=move.x*(1-c.share);b.y-=move.y*(1-c.share);b.z-=move.z*(1-c.share);
     }
-    for(int i=0;i<n;i++)if(!body[i].pinned){
+    for(int i=0;i<n;i++)if(!body[i].pinned&&!resting(i)){
      Axis point;
      body[i].y=maxv(body[i].y,floorReach(&body[i],&point)+.004f);
     }
@@ -1264,12 +1275,17 @@ struct Simulation {
    linksLost+=structure.broken-before;labelComponents();
   }else{
    if(recheck||sleepDisabled)wakeBodies();
+   memset(quiet.blocked,0,n*sizeof(bool));
+   if(quiet.count&&!sleeping())for(int i=0;i<n;i++)
+    if(resting(i)&&quiet.age[i]==-1)wakeIsland(i);
+    else if(resting(i))++quiet.age[i];
+   for(int i=0;i<n;i++)quiet.held[i]=resting(i)&&!sleeping();
    // Periodically re-solve even a quiet structure, retaining its original
    // reference poses so that creep across audits also invalidates rest.
    if(quiet.remaining==1)wakeBodies(true);
    else if(sleeping())--quiet.remaining;
    if(recheck)supports();
-   int slices=opt.slices(),before=linksLost;bool unsafe=false;
+   int slices=opt.slices(),before=linksLost;
    // The recording rate need not divide the physics rate. Sample before
    // any later failure in this tick. Sleeping bodies retain their load.
    int stamp=save&&fasteners.count?((cache.frames*frequency-tick*opt.rate)*slices)/opt.rate:-1;
@@ -1285,18 +1301,20 @@ struct Simulation {
     if(!integrate(dt/slices,s+1==slices?opt.iterations:1,s))
      return fail("Ошибка вычислителя. Расчёт прерван");
     if(opt.slabChips()&&!slabStep(dt/slices,tick*slices+s+1))return fail("Ошибка расчёта осколков");
-    if(!sleepDisabled&&!unsafe&&s+1<slices)unsafe=nearLimit();
+    if(!sleepDisabled&&s+1<slices)watchPeaks();
+    if(linksLost!=before&&quiet.count)wakeBodies();
     if(recheck)supports();
    }
    if(sampleStep>=0&&!lattice.debris.save(prior,sampleStep==slices?1.f:fraction))
     return fail("Ошибка записи осколков. Проверьте диск");
    if(stamp==slices&&!fasteners.record(cache.frames,scene,connections))return fail("Ошибка записи крепежа");
    if(awake&&!sleeping())projectContacts();
-   if(!opt.slabChips()||!lattice.debris.live)observeRest(frequency,unsafe||linksLost!=before);
+   for(int i=0;i<n;i++)quiet.held[i]&=resting(i);
+   observeRest(frequency,linksLost!=before);
   }
   MassFrame measured=heaviest();
   float f=save?float(cache.frames*frequency-tick*opt.rate)/opt.rate:1;
-  if(!scanning&&!trial)probe.forces(scene,opt,structure,body,lattice,dt,f,save,heldSlices?float(heldSlices)/opt.slices():0);
+  if(!scanning&&!trial)probe.forces(scene,opt,structure,body,lattice,dt,f,save,heldSlices?float(heldSlices)/opt.slices():0,opt.nodes?nullptr:quiet.held);
   if(save){
    if(!energyReady)probe.energyAt(scene,opt,body,lattice);
    probe.addPressure(scene,opt,flights,cache.frames);

@@ -39,7 +39,7 @@ struct Recovery {
  const char* framesPath()const{return testing?"Test-Frames.sbd":"SimBox-Frames.sbd";}
  const char* scratchPath()const{return testing?"Test-Resume.tmp":"SimBox-Resume.tmp";}
  bool testing;
- static constexpr u32 magic=0x52425853,version=919;
+ static constexpr u32 magic=0x52425853,version=920;
  static constexpr u32 layout=sizeof(Particle)*127+sizeof(Options)*13+sizeof(ShardWorld::Fragment)*31+
                              sizeof(Scene)+sizeof(MapFile::Data)*3+sizeof(Joint)*17;
  bool inspect(bool test=false){
@@ -101,10 +101,21 @@ struct Recovery {
   int hz=s.opt.hz*s.opt.sub;
   if(!f.ok||q.stable<0||q.stable>(hz+1)/2+1||q.remaining<0||q.remaining>2*hz||
      (q.remaining&&(!q.stable||s.opt.nodes||s.sleepDisabled)))return false;
-  if(q.stable){
+  if(!s.opt.nodes){
    f.many(q.start,n);f.many(q.face,g.count);f.many(q.joint,joints);
+   f.many(q.age,n);f.many(q.group,n);f.many(q.resume,n);f.many(s.probe.held,n);
+   if(f.reading){
+    q.count=0;
+    for(int i=0;i<n;i++){
+     if(q.age[i]<-2*hz||q.age[i]>(hz+1)/2+1)return false;
+     if(q.age[i]<0){
+      if(q.group[i]<0||q.group[i]>=n||s.sleepDisabled)return false;
+      q.count++;
+     }
+    }
+    if(q.remaining&&q.count!=n)return false;
+   }
   }
-  if(q.remaining){f.many(q.resume,n);f.many(s.probe.held,n);}
   if(s.opt.waves()){
    f.one(s.pendingShock);f.many(c.source,n);f.many(c.correction,n);f.one(s.shockStart);f.one(s.crushWork);f.one(c.fractureWork);
    if(!(s.pendingShock>=0&&s.pendingShock<=1&&s.shockStart>=0&&s.shockStart<=s.opt.duration&&s.crushWork>=0&&c.fractureWork>=0))return false;

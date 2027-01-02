@@ -46,6 +46,19 @@ static int smokeTest(){
   click(x,798);if(app.sim.sleepDisabled)return 802;
  }
  key(27);if(app.mode!=EDIT||app.sim.busy)return 5;
+ // Exercise the real asynchronous desktop path as well as deterministic
+ // stepping below. Rotate through the immutable preview and pause to disk.
+ app.recovery.testing=true;app.recovery.enabled=true;
+ key(32);double deadline=seconds()+30;
+ do{app.pumpBake();}while(!app.started&&app.mode==BAKE&&seconds()<deadline);
+ if(!app.job.live||!app.started)return 805;
+ float oldYaw=app.cam.yaw;input.right=true;input.dx=40;frame();input.right=false;
+ if(app.cam.yaw==oldYaw)return 806;
+ app.cam.yaw=oldYaw;app.cam.basis();
+ click(1320,798);
+ while(app.mode==BAKE&&seconds()<deadline)app.pumpBake();
+ if(app.mode!=EDIT||app.sim.busy||!app.recovery.pending)return 807;
+ app.recovery.discard();app.recovery={};
  key(32);int budget=10000;
  while(app.mode==BAKE&&--budget)app.work();
  if(app.mode!=PLAYBACK)return 6;
