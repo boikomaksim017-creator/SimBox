@@ -921,6 +921,7 @@ struct Simulation {
    rectangular|=body[i].form==CUBOID||body[i].form==MITRE_FORM;
   }
   if(rectangular)bearings.beginSample(n);
+  bearings.debris=linksLost>0;
   if(rectangular&&coupled){
    hash(body);
    bearings.solve(body,n,grid,h,opt.friction);

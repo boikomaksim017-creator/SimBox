@@ -32,6 +32,16 @@ static void patches(){
  seats.ground(b,0,.016f,.5f);assert(seats.count==4);
  for(int i=0;i<4;i++)seats.points[i].load=5;
  seats.measure(b);check(seats.intensity[0],100);
+ // Only the two vertices along the low edge touch the horizontal seat.
+ orient(b[0],{0,0,0,1});orient(b[1],axisTurn({0,0,1},.25f));
+ b[0].y=.1f;b[1].x=0;
+ b[1].y=.2f+ab(b[1].axis[0].y)+.1f*ab(b[1].axis[1].y);
+ seats.count=0;seats.debris=true;
+ seats.patch(b,0,1,pos(b[0])-pos(b[1]),{0,-1,0},.016f,.5f);
+ assert(seats.count==2);
+ seats.count=0;b[1].y+=.01f;
+ seats.patch(b,0,1,pos(b[0])-pos(b[1]),{0,-1,0},.016f,.5f);
+ assert(!seats.count);seats.debris=false;
 }
 int main(){
  patches();

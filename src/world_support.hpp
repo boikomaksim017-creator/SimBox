@@ -11,7 +11,7 @@ struct BearingSolver {
  };
  static constexpr int limit=12*MAX_N;
  Point points[limit];
- int count;
+ int count;bool debris=false;
  // Peak patch impulse per solver area. Preserve the true impulses on
  // particles for dynamics and keep the observation entirely separate.
  float intensity[MAX_N];
@@ -158,7 +158,12 @@ struct BearingSolver {
   V na=vector3(a.axis[k]),nb=vector3(b.axis[l]);
   if(dot(na,n)<0)na=na*(-1);
   if(dot(nb,n)<0)nb=nb*(-1);
-  if(dot(na,n)<.99999f||dot(nb,n)<.995f)return;
+  // A loose slab can rest on the edge of a tilted neighbour. Keep the
+  // reference face parallel to the contact plane, but let the incident
+  // face tilt. Its closest axis is always within acos(1/sqrt(3)).
+  // point() rejects separated vertices and defers impacts to restitution.
+  bool loose=debris&&!a.adjacent[0]&&!b.adjacent[0];
+  if(dot(na,n)<.99999f||(!loose&&dot(nb,n)<.995f))return;
   // Project the incident quad onto A and clip against its four edges.
   // Recover the true separation from B's plane at every polygon vertex.
   int u=(k+1)%3,v=(k+2)%3;
