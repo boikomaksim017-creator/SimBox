@@ -802,6 +802,7 @@ struct Renderer {
  }
  Atmosphere air;
  u32 sky,main,shadow,flat,vao,buffer,depth,fb,ui,vertices,font;
+ const Pose* shadowPoses;double shadowTime;
  Instance balls[2*MAX_N+MAX_SHOTS];
  Instance all[12*MAX_N+maxLeaves+10002],rims[MAX_N],panes[MAX_N+1024];int rimCount,wedges;
 #include "visible_selection.hpp"
@@ -1114,6 +1115,20 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
    Pose at={solidCenter(position(edit->plan[k],scene.phase),ink),ink.rotation()};
    drawFixture(all,n,panes,glass,ink.part,at,nullptr,2,ink.diameter?ink.diameter:pitch);
   }
+  // Only for dense live previews. At a diameter below four pixels the
+  // chipped edge is subpixel. Keep the actual pose, material and extents.
+  // Glazing always uses its cut polygon and the transparent pass.
+  auto small=[&](const ShardWorld::Fragment& a){
+   return !a.sides&&!glazing(scene.surface[a.owner].kind)&&
+          a.radius*cam.focal*h<2*dot(a.pose.p-cam.p,cam.d);
+  };
+  bool dense=live&&d&&d->enabled&&d->live>=4096;
+  if(dense)for(int k=0;k<d->used;k++){
+   auto& a=d->parts[k];if(a.dead||!small(a))continue;
+   auto& obj=all[n++];
+   obj={a.pose,a.radius,.83f+.21f*rnd(u32(a.seed)*97),0,float(scene.surface[a.owner].kind)};
+   obj.tint=bodyTint(a.owner);obj.nodes[0]=a.half;obj.detail.z=4;
+  }
   all[n]={{{},{0,0,0,1}},0,1,0,-1};
   // This scratch range is reused for particles after both solid passes.
   int fragments=0,slivers=0,glassChips=0;
@@ -1149,7 +1164,7 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
    if(live){
     for(int k=0;k<d->used;k++){
      const auto& a=d->parts[k];
-     if(!a.dead)piece(a.owner,a.pose,a.half,u32(a.seed)*97,a.cornerBit,&a);
+     if(!a.dead&&(!dense||!small(a)))piece(a.owner,a.pose,a.half,u32(a.seed)*97,a.cornerBit,&a);
     }
    }else for(int k=0;k<d->track.visible;k++){
     const auto& sample=d->track.view[k];auto& a=d->parts[sample.id];
@@ -1210,11 +1225,19 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
    glBufferData(0x8892,sizeof(Instance)*shots,balls,0x88e0);
    glDrawArraysInstanced(4,0,40*24*6,shots);
   };
-  glEnable(0x0b71);glDisable(0x0be2);glBindFramebuffer(0x8d40,fb);glViewport(0,0,2048,2048);
-  glClear(0x100);glUseProgram(shadow);glUniform1i(glGetUniformLocation(shadow,"pass"),1);
-  drawDetails(glassChips);
+  // The light projection is fixed in world space. Orbiting a published
+  // preview does not move the light or the objects. A new snapshot,
+  // editor draw or replay invalidates the depth map.
+  bool reuse=live&&shadowPoses==pose&&shadowTime==time;
+  shadowPoses=live?pose:nullptr;shadowTime=time;
+  glEnable(0x0b71);glDisable(0x0be2);
+  if(!reuse){
+   glBindFramebuffer(0x8d40,fb);glViewport(0,0,2048,2048);
+   glClear(0x100);glUseProgram(shadow);glUniform1i(glGetUniformLocation(shadow,"pass"),1);
+   drawDetails(glassChips);
+  }
   glBufferData(0x8892,sizeof(Instance)*(n+1+pending),all,0x88e0);
-  glDrawArraysInstanced(4,0,36,n);
+  if(!reuse)glDrawArraysInstanced(4,0,36,n);
   glBindFramebuffer(0x8d40,target);glViewport(0,0,w,h);
   glClearColor(.675f,.801f,.924f,1);glClear(0x4100);glDisable(0xb71);glUseProgram(sky);glDrawArrays(4,0,3);glEnable(0xb71);glUseProgram(main);
   glBindTexture(3553,depth);vec(main,"eye",cam.p,cam.xoff);vec(main,"forward",cam.d,0);
