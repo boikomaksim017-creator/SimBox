@@ -29,14 +29,58 @@ struct Cache {
  // transition per cell as well, so it cannot hide behind an old face.
  struct Release {double time;NodeShape shape;};
  Release release[MAX_N];
+ // One extra rigid pose per projectile, shared by playback, inspection
+ // and export. Keep the fixed-rate tape (including GPU strides) unchanged.
+ struct Impact {double time;Pose* poses;MassFrame mass;};
+ Impact impacts[MAX_SHOTS];
+ int impactCount;
+ Impact* addImpact(double time){
+  if(impactCount>=MAX_SHOTS)return nullptr;
+  Pose* poses=(Pose*)malloc(n*sizeof(Pose));if(!poses)return nullptr;
+  // Shots are processed in editor order within a solver slice.
+  int i=impactCount++;
+  while(i&&impacts[i-1].time>time){impacts[i]=impacts[i-1];--i;}
+  impacts[i]={time,poses,{}};
+  return impacts+i;
+ }
+ struct Span {
+  double begin,end;
+  const Pose *left,*right;
+  MassFrame a,b;
+  float fraction(double t)const{return end>begin?clamp(float((t-begin)/(end-begin)),0.f,1.f):0.f;}
+ };
+ // Split both the physics tick being recorded and the playback interval.
+ // Two hits in one recording frame must not hide one another.
+ Span split(Span r,double t)const{
+  for(int i=0;i<impactCount;i++){
+   auto& key=impacts[i];
+   if(key.time<=r.begin||key.time>r.end)continue;
+   if(key.time<=t&&key.time<r.end){
+    r.begin=key.time;r.left=key.poses;r.a=key.mass;
+   }else{
+    r.end=key.time;r.right=key.poses;r.b=key.mass;break;
+   }
+  }
+  return r;
+ }
+ Span interval(int i,int j,int hz,double t,const Pose* x,const Pose* y)const{
+  return split({double(i)/hz,double(j)/hz,x,y,massFrames[i],massFrames[j]},t);
+ }
  MassFrame massAt(double time,int hz)const{
   double frame=replayFrame(time,hz,frames);int i=int(frame);
-  return MassFrame::blendAt(massFrames[i],massFrames[minv(i+1,frames-1)],float(frame-i));
+  if(frame==i)return massFrames[i];
+  auto r=interval(i,i+1,hz,time,nullptr,nullptr);
+  return MassFrame::blendAt(r.a,r.b,r.fraction(time));
  }
  static constexpr int limit=MAX_N*(sizeof(Pose)+sizeof(NodeShape)+sizeof(Probe));
  alignas(Pose) byte pair[2][limit];
  Compute* video;byte* ram;bool nodes;Temp file;int n,frames,loaded[2],readFault;u32 stride;
- void clear(){if(massFrames)free(massFrames);massFrames=nullptr;if(ram)free(ram);ram=nullptr;video=nullptr;file.close();frames=0;loaded[0]=loaded[1]=-1;}
+ void clear(){
+  while(impactCount)free(impacts[--impactCount].poses);
+  if(massFrames)free(massFrames);
+  if(ram)free(ram);
+  massFrames=nullptr;ram=nullptr;video=nullptr;file.close();frames=0;loaded[0]=loaded[1]=-1;
+ }
  bool init(Options o,int count,Compute* machine){
   clear();n=count;nodes=o.nodes;
   if(nodes)for(int i=0;i<n;i++)release[i].time=-1;
@@ -87,8 +131,10 @@ struct Cache {
   Pose* x=at(a);if(!x)return false;
   if(probes)memcpy(probes,readings(x),n*sizeof(Probe));
   Pose* y=frame==a?x:at(minv(frames-1,a+1));if(!y)return false;
+  auto r=interval(a,frame==a?a:a+1,hz,time,x,y);
+  float fraction=frame==a?0.f:r.fraction(time);
   for(int i=0;i<n;++i){
-   dest[i]=blend(x[i],y[i],float(frame-a));
+   dest[i]=blend(r.left[i],r.right[i],fraction);
    if(!cells||!nodes)continue;
    const auto& left=((NodeShape*)(x+n))[i];const auto& right=((NodeShape*)(y+n))[i];
    auto& key=release[i];
@@ -173,6 +219,11 @@ struct Piece {
  }
 };
 struct Simulation {
+ struct Landings {
+  static constexpr int limit=768;
+  struct Hit {double time;V p;float power;int id;} items[limit];
+  int count;bool seen[MAX_N];
+ } landings;
  FastenerTrack fasteners;
  BearingSolver bearings;
  Flight flights[MAX_SHOTS];
@@ -348,6 +399,7 @@ struct Simulation {
   }
  }
  bool resetStage(bool retain){
+  landings.count=0;memset(landings.seen,0,n*sizeof(bool));
   pendingShock=0;shockStart=0;crushWork=0;
   local.reset();for(auto& path:flights)path.reset();
   moving=tick=0;memset(fired,0,sizeof(fired));memset(damage,0,sizeof(damage));
@@ -790,6 +842,7 @@ struct Simulation {
   }
   if(opt.nodes&&approach>1.f)shards.event(id,hit.point,nrm,approach*.04f,mat.kind==3?SPARK:STRIKE);
  }
+ bool energyReady; // only valid within one step
  bool fly(int slice,int slices,int frequency,FlightTrial* journal=nullptr){
   double beginTime=(double(tick)+double(slice)/slices)/frequency;
   double endTime=(double(tick)+double(slice+1)/slices)/frequency;
@@ -810,6 +863,16 @@ struct Simulation {
     auto point=key.at(time,opt);
     if(journal)journal->touch(lattice,hit,point.v);
     if(opt.local()&&!scanning)local.contact(point,k,track,hit,scene,opt.unitScale);
+    if(!opt.nodes&&!trial&&hit.id>=0&&track.first<0){
+     auto* contact=cache.addImpact(time);
+     if(!contact)return false;
+     memcpy(contact->poses,now,n*sizeof(Pose));
+     contact->mass=heaviest();
+     // A recording boundary may precede the impulse within this tick.
+     if(!energyReady&&time>double(cache.frames)/opt.rate){
+      probe.energyAt(scene,opt,body,lattice);energyReady=true;
+     }
+    }
     ballResponse(e,point,hit);
     // Remaining flight into the contact plane is not free space.
     // Wait for the lattice/rigid solver to move the obstruction. The
@@ -970,6 +1033,14 @@ struct Simulation {
   if(a!=body)memcpy(body,a,n*sizeof(Particle));
   for(int i=0;i<n;i++){
    auto& p=body[i];now[i].p=pos(p);
+   if(!trial&&p.hit*opt.unitScale>1.8f&&p.normalImpulse>0&&!landings.seen[i]&&landings.count<Landings::limit){
+    Axis arm;
+    if(p.y<=floorReach(&p,&arm)+.005f){
+     landings.seen[i]=true;
+     double t=(tick+(slice+1.)/opt.slices())/(opt.hz*opt.sub);
+     landings.items[landings.count++]={t,{p.x+arm.x,.004f,p.z+arm.z},minv(.5f,p.hit*opt.unitScale*.044f),i};
+    }
+   }
    lattice.debris.normalImpulse[i]+=probe.contact(scene,i,p,opt.unitScale,p.normalImpulse,
                                                rectangular?bearings.intensity[i]+(coupled?bearings.preload[i]:0):0);
    // A pinned support does not run its own Jacobi solve.
@@ -1096,6 +1167,7 @@ struct Simulation {
  bool step(){
   int frequency=opt.hz*opt.sub;float dt=1.f/frequency;
   bool save=!trial&&!scanning&&(tick+1)*opt.rate>=cache.frames*frequency;
+  energyReady=false;
   if(save)memcpy(last,now,n*sizeof(Pose));
   memset(lattice.debris.normalImpulse,0,n*sizeof(float));
   // Align the variable population and the source lattice to the same clock.
@@ -1169,10 +1241,14 @@ struct Simulation {
   float f=save?float(cache.frames*frequency-tick*opt.rate)/opt.rate:1;
   if(!scanning&&!trial)probe.forces(scene,opt,structure,body,lattice,dt,f,save,heldSlices?float(heldSlices)/opt.slices():0);
   if(save){
-   probe.capture(scene,opt,body,lattice,flights,cache.frames);
-   for(int i=0;i<n;++i)snap[i]=blend(last[i],now[i],f);
+   if(!energyReady)probe.energyAt(scene,opt,body,lattice);
+   probe.addPressure(scene,opt,flights,cache.frames);
+   double t=double(cache.frames)/opt.rate;
+   auto r=cache.split({double(tick)/frequency,double(tick+1)/frequency,last,now,previous,measured},t);
+   float weight=cache.impactCount?r.fraction(t):f;
+   for(int i=0;i<n;++i)snap[i]=blend(r.left[i],r.right[i],weight);
    if(opt.nodes)for(int i=0;i<n;i++)snap[i].p=lattice.snap[i].center();
-   if(!cache.put(snap,MassFrame::blendAt(previous,measured,f),opt.nodes?lattice.snap:nullptr,probe.sample))return fail("Ошибка записи. Проверьте место на диске");
+   if(!cache.put(snap,MassFrame::blendAt(r.a,r.b,weight),opt.nodes?lattice.snap:nullptr,probe.sample))return fail("Ошибка записи. Проверьте место на диске");
   }
   previous=measured;
   ++tick;elapsed=seconds()-startTime;

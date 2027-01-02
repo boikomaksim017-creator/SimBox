@@ -32,19 +32,22 @@ struct MemberMesh {
    while(target>1&&length/target<.0099f)--target;
    return target;
   }
-  static Cut of(Paint p,bool refine=false){
+  static Cut of(Paint p,int refine=0){
    if(p.form!=CUBOID||!p.member.kind)return {0,0,1,1};
    if(p.member.kind==SLAB){
     int u=axisIndex(p.member.u),v=axisIndex(p.member.v);
     auto count=[&](int a){
      float length=component(p.span,a);int n=pieces(length,true);
-     return refine&&length/n>=.02f?2*n:n;
+     int factor=1+refine;
+     while(factor>1&&length/n<.01f*factor)--factor;
+     return factor*n;
     };
     return {u,v,count(u),count(v)};
    }
    int u=p.member.axis();
    float length=component(p.span,u);int n=pieces(length,false);
-   if(refine&&length/n>=.02f)n*=2;
+   while(refine&&length/n<.01f*(1+refine))--refine;
+   n*=1+refine;
    if(p.mitre.any()){
     // Only the two terminal sections carry a bevel. Keep internal cuts
     // normal to the axis, reducing resolution if a plane would cross one.
@@ -61,7 +64,7 @@ struct MemberMesh {
   Cut cut;
   Paint paint;
   V start,du,dv;
-  Tiles(const Scene& s,int i,bool fine=false):cut(Cut::of(s.paint(i),fine)),paint(s.paint(i)),start(s.home[i]),du{},dv{}{
+  Tiles(const Scene& s,int i,int fine=0):cut(Cut::of(s.paint(i),fine)),paint(s.paint(i)),start(s.home[i]),du{},dv{}{
    if(cut.count()==1)return;
    auto divide=[&](int along,int n){
     float& span=along==1?paint.span.x:along==2?paint.span.y:paint.span.z;
@@ -88,8 +91,8 @@ struct MemberMesh {
  // Predict only the first intersected stock on the unperturbed arc.
  // The real CCD still uses moving bodies. Keep the subdivision immutable
  // through replay, impulses, changes of trajectory and checkpoint reload.
- bool refined[MAX_N];
- static void forecast(const Scene& s,const Options& settings,bool* fine){
+ byte refined[MAX_N];
+ static void forecast(const Scene& s,const Options& settings,byte* fine){
   Options o=s.inWorld(settings);
   for(int k=0;k<s.count;k++)if(s.events[k].projectile){
    Event e=s.inWorld(s.events[k]);
@@ -110,16 +113,20 @@ struct MemberMesh {
    }
   }
  }
- static int estimate(const Scene& s,const Options* settings=nullptr,bool* plan=nullptr){
+ static int estimate(const Scene& s,const Options* settings=nullptr,byte* plan=nullptr){
   int bodies=s.n,links=s.jointCount;
   if(s.count<0||s.count>MAX_SHOTS||bodies<0||bodies>MAX_N||links<0||links>MAX_CONNECTIONS)return -1;
-  bool localPlan[MAX_N];
+  byte localPlan[MAX_N];
   if(!plan)plan=localPlan;
-  memset(plan,0,s.n*sizeof(bool));
-  if(settings&&settings->waves())forecast(s,*settings,plan);
+  memset(plan,0,s.n*sizeof(byte));
+  int level=settings?settings->subdivision():0;
+  if(level<0||level>4)return -1;
+  if(settings&&(settings->waves()||level==1||level==2))forecast(s,*settings,plan);
   for(int i=0;i<s.n;i++){
    Paint p=s.paint(i);
    if(!p.validSpan())return -1;
+   if((level==1||level==2)&&plan[i])plan[i]=byte(1+level);
+   if(level>=3&&p.member.kind==SLAB)plan[i]=byte(level-2);
    Cut c=Cut::of(p,plan[i]);
    bodies+=c.count()-1;links+=c.links();
    if(bodies>MAX_N||links>MAX_CONNECTIONS)return -1;

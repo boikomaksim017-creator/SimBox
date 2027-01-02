@@ -156,8 +156,7 @@ struct ProbeTrack {
    }
   }
  }
- void capture(const Scene& scene,const Options& opt,const Particle* body,const NodeLattice& lattice,
-              const Flight* flights,int frame){
+ void energyAt(const Scene& scene,const Options& opt,const Particle* body,const NodeLattice& lattice){
   const auto& d=lattice.debris;
   double scale2=double(opt.unitScale)*opt.unitScale;
   for(int i=0;i<scene.n;i++){
@@ -182,6 +181,8 @@ struct ProbeTrack {
     sample[f.owner].velocity+=f.v*(opt.unitScale*f.mass/scene.kg[f.owner]);
    }
   }
+ }
+ void addPressure(const Scene& scene,const Options& opt,const Flight* flights,int frame){
   // Inspect accepted flight keys only. Rejected adaptive trials leave
   // no pressure; a CCD impulse goes into exactly one recording window.
   double end=double(frame)/opt.rate,begin=double(frame-1)/opt.rate;

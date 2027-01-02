@@ -226,11 +226,15 @@ struct Options{
  int spatialMM; // Target maximum cell edge for projectile contacts only.
  int flex; // Bit 0 enables sections. Bit 1 selects transient propagation.
  static constexpr int waveModel=3;
- bool waves()const{return flex==waveModel;}
+ // SBX24 stores the refinement preset above the two original model bits.
+ bool waves()const{return (flex&3)==waveModel;}
+ int subdivision()const{return flex>>2;}
+ static bool validSections(int f){return f>=1&&f<=19&&(f&1);}
+ void subdivide(int level){flex=(waves()?waveModel:1)|(level<<2);}
  int realisticCubes; // Use material stress limits for lattice bonds in Blocks mode.
  WearSettings wear;
  bool validFlex()const{
-  return wear.valid()&&(flex==0||flex==1||waves())&&(realisticCubes==0||realisticCubes==1)&&
+  return wear.valid()&&(flex==0||validSections(flex))&&(realisticCubes==0||realisticCubes==1)&&
          (!nodes||(!flex&&!realisticCubes));
  }
  bool local()const{return nodes&&impact.enabled==2;}

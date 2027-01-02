@@ -39,7 +39,7 @@ struct Recovery {
  const char* framesPath()const{return testing?"Test-Frames.sbd":"SimBox-Frames.sbd";}
  const char* scratchPath()const{return testing?"Test-Resume.tmp":"SimBox-Resume.tmp";}
  bool testing;
- static constexpr u32 magic=0x52425853,version=916;
+ static constexpr u32 magic=0x52425853,version=917;
  static constexpr u32 layout=sizeof(Particle)*127+sizeof(Options)*13+sizeof(ShardWorld::Fragment)*31+
                              sizeof(Scene)+sizeof(MapFile::Data)*3+sizeof(Joint)*17;
  bool inspect(bool test=false){
@@ -109,7 +109,7 @@ struct Recovery {
    f.one(s.pendingShock);f.many(c.source,n);f.many(c.correction,n);f.one(s.shockStart);f.one(s.crushWork);f.one(c.fractureWork);
    if(!(s.pendingShock>=0&&s.pendingShock<=1&&s.shockStart>=0&&s.shockStart<=s.opt.duration&&s.crushWork>=0&&c.fractureWork>=0))return false;
   }
-  f.one(c.broken);f.many(c.brokenAt,joints);f.many(c.peak,joints);f.many(c.demand,joints);
+  f.one(c.broken);f.many(c.brokenAt,joints);f.many(c.breakPoint,joints);f.many(c.peak,joints);f.many(c.demand,joints);
   f.many(c.seatRatio,c.firstCut);f.many(c.seatPeak,c.firstCut);
   f.many(c.damage,joints);f.many(c.plastic,joints);f.many(c.wear,c.firstCut);
   if(!f.ok||c.broken<0||c.broken>joints)return false;
@@ -166,6 +166,24 @@ struct Recovery {
     auto& cue=log.cues[i];
     if(cue.type!=FASTENER_BREAK||cue.kind<0||cue.kind>=FASTENER_COUNT||
        !(cue.time>=(i?log.cues[i-1].time:0.)&&cue.time<=s.opt.duration))return false;
+   }
+   auto& land=s.landings;
+   f.one(land.count);if(!f.ok||land.count<0||land.count>Simulation::Landings::limit)return false;
+   f.many(land.items,land.count);if(!f.ok)return false;
+   if(f.reading)for(int j=0;j<land.count;j++){
+    auto& a=land.items[j];
+    if(a.id<0||a.id>=n||!(a.time>=0&&a.time<=s.opt.duration&&a.power>0&&a.power<=.5f))return false;
+    land.seen[a.id]=true;
+   }
+   auto& cache=s.cache;
+   int count=cache.impactCount;f.one(count);
+   if(!f.ok||count<0||count>s.scene.count)return false;
+   for(int i=0;i<count;i++){
+    double time=f.reading?0:cache.impacts[i].time;f.one(time);
+    if(!f.ok||!(time>=(i?cache.impacts[i-1].time:0.)&&time<=s.opt.duration))return false;
+    auto* key=f.reading?cache.addImpact(time):cache.impacts+i;
+    if(!key)return false;
+    f.one(key->mass);f.many(key->poses,n);
    }
    return f.ok;
   }

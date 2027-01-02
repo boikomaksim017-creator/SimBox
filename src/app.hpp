@@ -434,7 +434,7 @@ struct Application {
   if(!options.flex)return;
   if(btn(x,y,w,h,options.waves()?"Волновая":"Классика",options.waves(),13)){
    map.history.mark(scene,&options);
-   options.flex=options.waves()?1:Options::waveModel;
+   options.flex^=2;
    map.dirty=true;sim.estimate=0;
    notify(options.waves()?"Волновое разрушение • более долгий расчёт":"Классическое разрушение 0.27");
   }
@@ -485,7 +485,7 @@ struct Application {
   sim.estimate=0;tool=0;tab=0;cam.frame(k);edit();
  }
  bool init(){
-  resolution=1;frameRate=1;map.defaults();meter.keepDensity=true;options.defaults();options.wear=WearSettings::standard();sim.detect();threads=clamp(cpus(),1,MAX_THREADS);load(2);setMaterial(1);speedIndex=4;
+  renderer.debrisFx.style=DebrisFx::Style::normal();resolution=1;frameRate=1;map.defaults();meter.keepDensity=true;options.defaults();options.wear=WearSettings::standard();sim.detect();threads=clamp(cpus(),1,MAX_THREADS);load(2);setMaterial(1);speedIndex=4;
   return renderer.init();
  }
  float speed(){return speedIndex==0?.01f:speedIndex==1?.05f:speedIndex==2?.25f:speedIndex==3?.5f:speedIndex==4?1.f:2.f;}
@@ -524,6 +524,7 @@ struct Application {
   }
   // Starting or recovering a recording never inherits editor diagnostics.
   meter.info=false;showMass=false;heat.reset();
+  fxOpen=false;renderer.debrisFx.prepare(sim);
   issue=NO_ISSUE;mode=PLAYBACK;focusFlight=-1;playing=firstReplayFrame=autoplay;speedIndex=4;
   t=0;selected=selectedShot=-1;showEnergy=showTrace=scrub=false;readFrame();
  }
@@ -624,6 +625,7 @@ struct Application {
    if(i<2){line(x+62,24,x+67,29,2,inactive);line(x+67,29,x+62,34,2,inactive);}x+=91;
   }
   if(mode==PLAYBACK){
+   if(!options.nodes)btn(343,11,122,35,"Эффекты   X",fxOpen,14);
    if(!options.nodes&&sim.connections.firstCut){
     auto& sound=options.detail.sound;
     if(btn(W-460,11,115,35,sound?"Звук вкл.":"Звук выкл.",sound,14))sound=!sound;
@@ -631,7 +633,7 @@ struct Application {
    if(btn(W-335,11,139,35,"Экспорт    V",2,14))showVideo();
    if(btn(W-186,11,166,35,"В редактор    Esc"))edit();
   }
-  else{label(W-108,29,"v0.28.2",13,muted,2);if(btn(W-94,12,74,34,"Tab",0,14))hidden=true;}
+  else{label(W-108,29,"v0.29.0",13,muted,2);if(btn(W-94,12,74,34,"Tab",0,14))hidden=true;}
  }
  void sidebar(){
   float x=17,y=76,w=213;
@@ -659,10 +661,12 @@ struct Application {
   if(scene.preset!=3&&btn(x+10,y+74,w-20,28,"Вернуть пример",0,13)){scene.demo();eventIndex=0;modified=true;}
   if(scene.preset==3&&btn(x+10,y+74,w-20,28,"Редактор карт    B",1,13))enterStudio();
  }
+#include "detail_panel.hpp"
  void detailPanel(float x,float y,float w){
   auto& d=options.detail;
   if(!options.nodes){
-   label(x,y+12,"Дробление доступно в модели «Узлы»",14,muted);
+   if(scene.hasMembers()||options.flex){sectionPanel(x,y,w);return;}
+   label(x,y+12,"Дробление кубов в модели «Узлы»",14,muted);
    if(btn(x,y+38,w,34,"Включить узлы на CPU",2)){
     if(scene.freeForms()){notify("Для узлов оставьте на карте только кубы");return;}
     enableNodes(0);
@@ -1335,6 +1339,14 @@ struct Application {
   if(mode==EDIT&&!building&&k[17]&&(p['S']||p['O'])){
    bool save=p['S'];enterStudio();fileCommand(save,false);p['S']=p['O']=false;
   }
+  if(mode==PLAYBACK&&!options.nodes&&!hidden){
+   if(p['X']||clicked(343,11,122,35)){
+    fxOpen=!fxOpen;input.click=false;
+    if(fxOpen){showMass=heat.active=heat.menu=meter.info=meter.loads=meter.ruler=false;}
+   }
+   if(fxOpen&&p[27]){fxOpen=false;p[27]=false;}
+   if(p['M']||p['B']||p['H']||meter.info||meter.loads||meter.ruler||clicked(18,76,268,34))fxOpen=false;
+  }
   if(mode==PLAYBACK&&!hidden&&heat.active&&heat.menu&&p[27]){heat.menu=false;p[27]=false;}
   if(p[27]&&mode!=EDIT){edit();p[27]=false;}
   if(mode!=BAKE){
@@ -1369,7 +1381,7 @@ struct Application {
     cam.yaw+=input.dx*.004f;cam.tilt=clamp(cam.tilt-input.dy*.004f,-1.535f,1.535f);
     cam.basis();
    }
-   if(input.wheel&&(hidden||mode!=EDIT||input.x<W-345||input.y>653))
+   if(input.wheel&&!(mode==PLAYBACK&&fxOpen&&!hidden&&hover(18,117,290,379))&&(hidden||mode!=EDIT||input.x<W-345||input.y>653))
     cam.speed=clamp(cam.speed*float(pow(1.19,input.wheel)),.3f,90.f);
    if(!field.active())cam.p+=(cam.d*float(k['W']-k['S'])+cam.r*float(k['D']-k['A'])+V{0,float(k['E']-k['Q']),0})*
     (float(minv(dt,.09))*cam.speed*(k[16]?3.f:1.f));
@@ -1407,6 +1419,7 @@ struct Application {
   if(mode==PLAYBACK&&playing&&replaySound())
    audio.tick(sim.lattice.debris.log,t,speed(),cam.p,cam.r);
   else audio.pause();
+  if(mode==PLAYBACK&&!hidden&&fxOpen)fxPanel();
   if(mode==PLAYBACK){heatInput();pointer();}
   if(!hidden&&mode==PLAYBACK){connectionOverlay(true);nodeOverlay();massOverlay();if(!meter.loads)inspector();}
   if(!hidden&&mode!=BAKE)instruments();

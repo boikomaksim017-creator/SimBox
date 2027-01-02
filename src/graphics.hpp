@@ -308,6 +308,11 @@ uniform vec4 workspace,mist;
 float sbStoneHash(vec3 p){
  p=fract(p*.1031);p+=dot(p,p.yzx+33.33);return fract((p.x+p.y)*p.z);
 }
+float sbCloud(vec2 p,float seed){
+ vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
+ return mix(mix(sbStoneHash(vec3(i,seed)),sbStoneHash(vec3(i+vec2(1,0),seed)),f.x),
+            mix(sbStoneHash(vec3(i+vec2(0,1),seed)),sbStoneHash(vec3(i+vec2(1),seed)),f.x),f.y);
+}
 // Piecewise-linear offsets keep sharp kinks. The sample is attached to
 // the damaged face, so the trace stays put when a piece rotates or rewinds.
 float sbTrace(float t,float seed){
@@ -379,7 +384,12 @@ void main(){
   if(r>1.)discard;
   float opacity=meta.y*(1.-r)*(1.-mist.z*smoothstep(mist.x,mist.y,length(eye.xyz-world)));
   if(meta.w< -3.5)color=vec4(1.,.51+.45*(1.-r),.1,opacity);
-  else color=vec4(particleTint,opacity*(.75+.25*sbStoneHash(floor(localPos*33.))));
+  else {
+   float seed=fractureData.w*73.;
+   vec2 xy=localPos.xy;
+   float cloud=.57*sbCloud(xy*3.,seed)+.29*sbCloud(xy*7.,seed)+.14*sbCloud(xy*17.,seed);
+   color=vec4(particleTint*(.94+.10*xy.y+.12*cloud),opacity*(1.-r)*(.14+1.35*cloud));
+  }
   return;
  }
  vec3 n=normalize(normal),c;
@@ -659,7 +669,10 @@ static void label(float x,float cy,const char*s,float size=15,u32 color=0xf2f5fa
   x+=g.advance*f;
  }
 }
+#include "debris_fx.hpp"
 struct Renderer {
+ DebrisFx debrisFx;
+ Instance clouds[1200];
  FastenerVisuals hardware;
  u32 offscreen,targets[2];
  void releaseTarget(){
@@ -844,6 +857,7 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
   // A value of 2 selects the map shader without changing the model.
   auto mapped=[](Q c){c.w=2;return c;};
   auto bodyTint=[&](int i){return bodyColors?mapped(bodyColors[i]):tint(scene.recipe[i]);};
+  bool detailed=flights&&settings&&!settings->nodes&&!bodyColors&&!live&&!edit;
   bool joined=cells&&d&&graph;
   if(joined)stitch(*graph,cells,d->log,time,scene.n,scene,hideGrid);
   int shots=0,ghosts=0,woodEnds=0;rimCount=wedges=0;
@@ -902,11 +916,16 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
    }else{
     all[n]={pose[i],cells?-1.f:.5f*scene.side(i),shade,highlight,tone};all[n].tint=bodyTint(i);
     int mask=d?(d->log.exposed(i,time)|(d->log.marks[i].crackFaces<<6)):0;
+    bool torn=detailed&&debrisFx.style.secondary&&scene.member[i].kind;
+    if(torn){
+     mask=debrisFx.exposed(i,time);
+     if(mask)mask|=(63^(mask&63))<<6;
+    }
     // Faces behind chipped lips are still inside the joined wall.
     // Avoid bright strips of exterior paint in a deep cavity.
     if(graph&&d)for(int side=0;side<6;side++)
      if(graph->link[i][side]>=0&&!(mask&(1<<side)))mask|=1<<(18+side);
-    all[n].detail={d?d->log.crack(i,time):0.f,float(mask),hideGrid?1.f:0.f,rnd(87*i+19)};
+    all[n].detail={d?d->log.crack(i,time):torn&&mask?.67f:0.f,float(mask),hideGrid?1.f:0.f,rnd(87*i+19)};
     bool metal=cells&&scene.surface[i].kind==3;
     if(metal)all[n].detail.z=1;
     if(hideGrid||metal){all[n].shade=1;all[n].mode=float(scene.surface[i].kind);if(!cells&&!scene.form[i]&&!scene.shifted(i))all[n].half=.3f;}
@@ -989,6 +1008,7 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
    for(int i=0;i<scene.n;i++)if(cells[i].broken&NodeShape::rubble)
     for(int j=0;j<8;j++)piece(i,{cells[i].p[j],{0,0,0,1}},{r,r,r},(8*i+j)*97,0);
   }
+  if(detailed)debrisFx.render(scene,*settings,time,piece,clouds);
   int pending=0;
   if(edit){
    if(edit->level>0&&(!edit->onSurface||edit->slice))
@@ -1056,11 +1076,11 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
    glBufferData(0x8892,sizeof(Instance)*glass,panes,0x88e0);
    glDrawArraysInstanced(4,0,36,glass);glDepthMask(1);glDisable(0x0be2);
   }
-  if(d&&!bodyColors){
-   int particles=effects(all+n+1,*d,time);
+  if((d||detailed)&&!bodyColors){
+   int particles=detailed?debrisFx.clouds:effects(all+n+1,*d,time);
    if(particles){
     glEnable(0x0be2);glBlendFunc(0x0302,0x0303);glDepthMask(0);
-    glBufferData(0x8892,sizeof(Instance)*particles,all+n+1,0x88e0);
+    glBufferData(0x8892,sizeof(Instance)*particles,detailed?clouds:all+n+1,0x88e0);
     glDrawArraysInstanced(4,0,6,particles);glDepthMask(1);
    }
   }

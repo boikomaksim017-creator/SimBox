@@ -157,7 +157,7 @@ struct Schedule:Buffer<Moment> {
    auto& f=sim.flights[i];
    if(!sim.scene.events[i].projectile||!f.count)continue;
    if(!event(sim.scene.events[i].delay,end,0))return false;
-   if(f.first>=0&&f.keys[f.first].time<=end&&!add({f.keys[f.first].time,1}))return false;
+   if(f.first>=0&&f.keys[f.first].time<=end&&!add({f.keys[f.first].time,opt.nodes?1ULL:~0ULL}))return false;
   }
   for(u32 i=n/2;i>0;i--)sink(i-1,n);
   for(u32 i=n-1;i>0;i--){Moment m=p[0];p[0]=p[i];p[i]=m;sink(0,i);}

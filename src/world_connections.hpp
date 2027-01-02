@@ -6,6 +6,7 @@
 // time per connection, even when frames are cached on disk or on the GPU.
 struct Connections {
  double brokenAt[MAX_CONNECTIONS];
+ V breakPoint[MAX_CONNECTIONS]; // anchor in the accepted pose at failure
  float demand[MAX_CONNECTIONS],peak[MAX_CONNECTIONS]; // equivalent kN at the seam
  float damage[MAX_CONNECTIONS]; // accumulated overload of a member section
  V plastic[MAX_CONNECTIONS]; // permanent bend in local section axes
@@ -92,7 +93,7 @@ struct Connections {
     seatRatio[k]=seatPeak[k]=0;
     wear[k]={};wear[k].stopAt=-1;seatLaw[k]=substrate(s,c,site.area,unit);
    }
-   brokenAt[k]=-1;damage[k]=0;plastic[k]={};peak[k]=demand[k]=f.bearing;
+   breakPoint[k]={};brokenAt[k]=-1;damage[k]=0;plastic[k]={};peak[k]=demand[k]=f.bearing;
   }
   if(typed)pairLayers(s);
   return true;
@@ -225,10 +226,11 @@ struct Connections {
    auto failLink=[&](int k,int reason){
     auto c=s.joints[k];
     if(opt.waves())separate(k,c,body,opt);
+    breakPoint[k]=poses[c.a].p+rotate(delta(poses,c.a),seam[k].arm);
     brokenAt[k]=time;broken++;damage[k]=1;
     if(k<firstCut)wear[k].cause=reason;
     if(k<firstCut&&log){
-     V point=poses[c.a].p+rotate(delta(poses,c.a),seam[k].arm);
+     V point=breakPoint[k];
      if(tetherJoint(c.kind))point=(point+poses[c.b].p+rotate(delta(poses,c.b),seam[k].other))*.5f;
      float power=.65f+.35f*demand[k]/(demand[k]+25.f);
      log->add(time,point,{},power,c.kind,FASTENER_BREAK);
