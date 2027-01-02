@@ -12,7 +12,7 @@ struct DebrisFx {
  static constexpr int limit=2048;
  Burst events[limit];
  int count,visible,clouds;
- double cuts[MAX_N][6];
+ double cuts[MAX_N][6];int neighbor[MAX_N][6];
  int exposed(int id,double time)const{
   int mask=0;
   for(int j=0;j<6;j++)if(cuts[id][j]>=0&&cuts[id][j]<=time)mask|=1<<j;
@@ -62,7 +62,7 @@ struct DebrisFx {
   for(int k=links.firstCut;k<s.jointCount;k++){
    double t=links.brokenAt[k];if(t<0)continue;
    auto c=s.joints[k];int side=2*(sim.mesh.axis[k]-1);
-   if(side>=0&&side<6){cuts[c.a][side]=t;cuts[c.b][side+1]=t;}
+   if(side>=0&&side<6){cuts[c.a][side]=t;cuts[c.b][side+1]=t;neighbor[c.a][side]=c.b;neighbor[c.b][side+1]=c.a;}
    if(which++%stride)continue;
    add(t,links.breakPoint[k],{},.13f+.09f*rnd(k),c.a,0x92721u+k,false,true);
   }
@@ -93,8 +93,8 @@ struct DebrisFx {
    if(b.time>time||(b.secondary&&!style.secondary))continue;
    int mat=scene.surface[b.owner].kind;
    float age=float(time-b.time),power=b.power;
-   float factor=mat==5?.06f:mat==3?.22f:mat==4?1.18f:1.f;
-   int n=int((b.secondary?18.f:144.f)*factor*power*style.chips*.01f+.5f);
+   float factor=mat==5||mat==3?0.f:mat==4?1.18f:1.f;
+   int n=settings.slabChips()?0:int((b.secondary?18.f:144.f)*factor*power*style.chips*.01f+.5f);
    for(int k=0;k<n&&visible<2800;k++){
     u32 seed=b.seed+127u*k;
     float r=rnd(seed+7);
@@ -133,7 +133,7 @@ struct DebrisFx {
     p.y+=age*(.16f+.28f*rnd(seed+5))-.16f*age*f;
     float size=(.18f+1.02f*power)*(.4f+.75f*rnd(seed+6))*(.21f+1.24f*root(f)+.53f*minv(1.f,age*5));
     p.y=maxv(size*.16f,p.y);
-    float opacity=(.17f+.29f*power)*minv(1.f,air)*(1-f)*(1-f)*style.dust*.01f;
+    float opacity=(mat==4?.12f:mat==7?.46f:1.f)*(settings.slabChips()?.54f:1.f)*(.17f+.29f*power)*minv(1.f,air)*(1-f)*(1-f)*style.dust*.01f;
     auto& fx=mist[clouds++];fx={};fx.pose.p=p*(1/u);fx.half=size/u;fx.shade=opacity;fx.mode=-3;
     fx.nodes[1]=tint*(.72f+.42f*rnd(seed+9));fx.detail.w=rnd(seed+14);
    }

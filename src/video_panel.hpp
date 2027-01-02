@@ -8,7 +8,7 @@ inline void Application::videoPanel(int w,int h){
  auto& d=sim.lattice.debris;
  auto render=[&](int width,int height,double time,u32 target){
   renderer.draw(cam,poses,scene,-1,width,height,nullptr,options.nodes?recorded:nullptr,
-   options.nodes?&d:nullptr,time,!options.detail.grid,sim.flights,&options,&sim.structure,target,
+   (options.nodes||options.slabChips())?&d:nullptr,time,!options.detail.grid,sim.flights,&options,&sim.structure,target,
    -1,nullptr,nullptr,&sim.connections);
  };
  double savedTime=t,shown=t;

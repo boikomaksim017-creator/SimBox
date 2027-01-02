@@ -27,7 +27,8 @@
  int pickSurface(V ray,float& depth,int& shot){
   bool replay=mode==PLAYBACK,studio=mode==EDIT&&building;
   int id=replay&&options.nodes?pickNodes(recorded,scene.n,cam.p,ray,options.fine()?&sim.lattice.debris:nullptr,&depth):
-   pick(poses,scene.n,cam.p,ray,&scene,&depth,studio&&map.slice?map.level:-1,!studio&&!options.detail.grid);
+   pick(poses,scene.n,cam.p,ray,&scene,&depth,studio&&map.slice?map.level:-1,!studio&&!options.detail.grid,
+        replay&&options.slabChips()?&sim.lattice.debris:nullptr,t);
   shot=-1;
   if(!studio)for(int k=0;k<scene.count;k++){
    if(!scene.events[k].projectile||(replay&&!visibleShot(k,t)))continue;

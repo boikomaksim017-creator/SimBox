@@ -135,7 +135,7 @@ struct ProbeTrack {
   }
   for(int i=0;i<n;i++){
    // Avoid counting the same transmitted load at two opposite faces.
-   bool anchored=body[i].pinned!=0;
+   bool anchored=body[i].pinned==1;
    if(opt.nodes){
     anchored=false;
     if(!lattice.debris.cells[i].retired)
@@ -174,7 +174,7 @@ struct ProbeTrack {
    }
    sample[i].joules=float(energy*scale2);
   }
-  if(opt.nodes)for(int k=0;k<d.used;k++){
+  if(opt.nodes||opt.slabChips())for(int k=0;k<d.used;k++){
    auto& f=d.parts[k];
    if(!f.dead){
     sample[f.owner].joules+=float(f.kinetic()*scale2);

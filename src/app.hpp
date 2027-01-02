@@ -110,9 +110,10 @@ static float profileEntry(V eye,V ray,const Profile& g,int& axis,int& sign,int* 
  }
  return best;
 }
-static int pick(Pose* ps,int n,V p,V dir,const Scene* scene=nullptr,float* distance=nullptr,int slice=-1,bool seamless=false){
+static int pick(Pose* ps,int n,V p,V dir,const Scene* scene=nullptr,float* distance=nullptr,int slice=-1,bool seamless=false,const ShardWorld* shards=nullptr,double time=0){
  float best=300;int found=-1;
  for(int i=0;i<n;++i){
+  if(shards&&shards->replaced(i,time))continue;
   if(slice>=0&&scene&&scene->center(i).y-envelope(scene->home[i],scene->paint(i)).half.y>=(slice+1)*pitch)continue;
   Q q=ps[i].q;q.w=-q.w;int axis,sign,form=scene?scene->form[i]:0;
   V eye=rotate(q,p-ps[i].p),ray=rotate(q,dir);
@@ -120,6 +121,12 @@ static int pick(Pose* ps,int n,V p,V dir,const Scene* scene=nullptr,float* dista
     scene&&scene->member[i].profile()?profileEntry(eye,ray,scene->paint(i).profile(),axis,sign):
     solidEntry(eye,ray,form,axis,sign,seamless&&!form&&(!scene||!scene->shifted(i))?.3f:(scene?scene->side(i):blockSide)*.5f,scene?scene->halfSize(i):V{});
   if(t<best){best=t;found=i;}
+ }
+ if(shards)for(int j=0;j<shards->track.visible;j++){
+  const auto& v=shards->track.view[j];auto& part=shards->parts[v.id];
+  Q q=unturn(v.pose.q);int axis,sign;
+  float t=solidEntry(rotate(q,p-v.pose.p),rotate(q,dir),CUBOID,axis,sign,0,part.half);
+  if(t<best){best=t;found=part.owner;}
  }
  if(distance)*distance=best;
  return found;
@@ -633,7 +640,7 @@ struct Application {
    if(btn(W-335,11,139,35,"Экспорт    V",2,14))showVideo();
    if(btn(W-186,11,166,35,"В редактор    Esc"))edit();
   }
-  else{label(W-108,29,"v0.29.0",13,muted,2);if(btn(W-94,12,74,34,"Tab",0,14))hidden=true;}
+  else{label(W-108,29,"v0.30.0",13,muted,2);if(btn(W-94,12,74,34,"Tab",0,14))hidden=true;}
  }
  void sidebar(){
   float x=17,y=76,w=213;
@@ -1014,7 +1021,8 @@ struct Application {
    label(x+17,top+19,s,14,orange);
    formatText(s,"Запись    %.2f МиБ    %s",pieces.track.bytes/1048576.,pieces.track.diskBytes?"Диск":"RAM");
    label(x+17,top+44,s,13,muted);
-   formatText(s,"За весь расчёт    /    Сколов   %d",pieces.chips);
+   if(options.slabChips())formatText(s,"Раздроблено секций за расчёт    %d",pieces.chips);
+   else formatText(s,"За весь расчёт    /    Сколов   %d",pieces.chips);
    label(x+17,top+68,pieces.blocked?"Лимит достигнут за время записи":s,13,pieces.blocked?orange:muted);
   }
   bool section=segmented&&selected>=0&&scene.member[selected].kind;
@@ -1046,6 +1054,10 @@ struct Application {
     formatText(s,"№ %d    %s    /    секция %d из %d",id+1,scene.paint(selected).shapeTitle(),part,total);
     label(x+17,y+182,s,minv(15.f,15.f*248/maxv(1.f,width(s,15))));
     formatText(s,"Секция    %.3g кг     /     Вся деталь    %.3g кг",double(scene.kg[selected]),double(design.kg[id]));
+    if(options.slabChips()&&pieces.replaced(selected,t)){
+     int count=0;for(int j=0;j<pieces.track.visible;j++)count+=pieces.parts[pieces.track.view[j].id].owner==selected;
+     formatText(s,"%d оск.  /  всего %.3g кг  /  центр масс",count,double(scene.kg[selected]));
+    }
     label(x+17,y+317,s,minv(13.f,13.f*248/maxv(1.f,width(s,13))),muted);
     if(meter.info){
      int cuts=0;double first=-1;
@@ -1228,7 +1240,8 @@ struct Application {
    formatText(msg,"Пик %d Гц    /    Подшагов %d    /    Отсечек %d    /    Осколков %d",e.peakHz,e.steps,e.clamps,sim.lattice.debris.live);
   }else if(started&&options.fine()){
    auto& d=sim.lattice.debris;
-   formatText(msg,"Зоны риска    %d    /    Осколки    %d из %d",d.refined,d.live,options.detail.limit);
+   if(options.slabChips())formatText(msg,"Раздроблено секций    %d    /    Осколки    %d из %d",d.chips,d.live,options.detail.limit);
+   else formatText(msg,"Зоны риска    %d    /    Осколки    %d из %d",d.refined,d.live,options.detail.limit);
   }else if(options.nodes||measure)formatText(msg,"Непрерывный расчёт без сна");
   else if(sim.sleepDisabled)formatText(msg,"Сон отключён    /    Все шаги рассчитываются полностью");
   else if(rest)formatText(msg,"Нагрузки сохранены    /    Контроль ударов и событий");
@@ -1431,12 +1444,12 @@ struct Application {
   faultBanner();
   if(mode==BAKE&&started&&sim.busy){
    renderer.draw(cam,sim.now,sim.scene,-1,winW,winH,nullptr,sim.opt.nodes?sim.lattice.shape:nullptr,
-    sim.opt.nodes?&sim.lattice.debris:nullptr,double(sim.tick)/(sim.opt.hz*sim.opt.sub),!options.detail.grid,
+    (sim.opt.nodes||sim.opt.slabChips())?&sim.lattice.debris:nullptr,double(sim.tick)/(sim.opt.hz*sim.opt.sub),!options.detail.grid,
     sim.flights,&sim.opt,&sim.structure,0,-1,nullptr,nullptr,&sim.connections,true);
    renderer.overlay();input.reset();return;
   }
   renderer.draw(cam,poses,scene,meter.loads?meter.focus:selected,winW,winH,nullptr,mode==PLAYBACK&&options.nodes?recorded:nullptr,
-   mode==PLAYBACK&&options.nodes?&sim.lattice.debris:nullptr,t,!options.detail.grid,
+   mode==PLAYBACK&&(options.nodes||options.slabChips())?&sim.lattice.debris:nullptr,t,!options.detail.grid,
    mode==PLAYBACK?sim.flights:nullptr,&options,&sim.structure,0,mode==PLAYBACK&&!meter.loads?selectedShot:-1,
    mapped?heat.bodyColors:nullptr,mapped?heat.shotColors:nullptr,mode==PLAYBACK?&sim.connections:nullptr);renderer.overlay();input.reset();
  }

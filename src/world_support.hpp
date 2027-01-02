@@ -217,7 +217,7 @@ struct BearingSolver {
  void solve(Particle* body,int size,const int* grid,float h,float friction,const int* assembly=nullptr){
   count=0;
   for(int i=0;i<size;i++){
-   auto& a=body[i];if((a.form!=CUBOID&&a.form!=MITRE_FORM)||a.sections||a.part)continue;
+   auto& a=body[i];if(a.pinned==2||(a.form!=CUBOID&&a.form!=MITRE_FORM)||a.sections||a.part)continue;
    if(!a.pinned)ground(body,i,h,friction);
    int ix=bodyCell(a.x,&a),iy=bodyCell(a.y,&a),iz=bodyCell(a.z,&a);
    for(int x=ix-1;x<=ix+1;x++)for(int y=iy-1;y<=iy+1;y++)for(int z=iz-1;z<=iz+1;z++)

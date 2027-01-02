@@ -209,7 +209,7 @@ struct Export {
   for(int g=0;g<groups;g++)if(at.mask&(1ULL<<g)){
    geometry.reset(sim.scene.dims.unit());
    for(int i=g*batch;i<minv(sim.n,(g+1)*batch);i++)
-    geometry.block(sim,i,poses[i],sim.opt.nodes?cells+i:nullptr);
+    if(!sim.opt.slabChips()||!d.replaced(i,at.time))geometry.block(sim,i,poses[i],sim.opt.nodes?cells+i:nullptr);
    for(int k=head[g];k>=0;k=next.p[k]){
     auto& shard=d.track.view[k];auto& p=d.parts[shard.id];
     geometry.id=MAX_N+shard.id;

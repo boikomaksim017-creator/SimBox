@@ -206,7 +206,7 @@ struct ShardWorld {
   void kick(V r,V impulse){v+=impulse*(1/mass);spin+=invI(cross(r,impulse));}
  } parts[maxPieces];
  struct Cell {
-  float risk,peak,slide,wear,shock,damage,local[8],direct,compaction;bool refined,retired,coarse,localCut;int leaves;
+  float risk,peak,slide,wear,shock,damage,local[8],direct,compaction;bool refined,retired,coarse,localCut;int leaves,born;
   V sum;
  } cells[MAX_N];
  int used,live,hot,splits,secondary,chips,refined,blocked,deepest,wearBreaks,heads[BUCKETS];
@@ -216,6 +216,9 @@ struct ShardWorld {
  bool enabled,scanning;
  Options opt;const Scene* scene;
  ShardTrack track;FractureLog log;
+ bool replaced(int id,double t)const{
+  return cells[id].retired&&int(t*opt.clockHz()+1.e-8)>=cells[id].born;
+ }
  void init(const Scene& src,Options settings,bool scan,bool retain=false){
   memset(normalImpulse,0,src.n*sizeof(float));
   energy={};scene=&src;opt=settings;time=0;substep=0;scanning=scan;enabled=settings.fine()&&!scan;
@@ -293,7 +296,7 @@ struct ShardWorld {
   auto& c=cells[i];c.peak=maxv(c.peak,impact);c.slide=maxv(c.slide,slide);
  }
  void event(int i,V p,V n,float power,int type){
-  if(!scanning)log.add(time,p,n,power,scene->surface[i].kind,type);
+  if(opt.nodes&&!scanning)log.add(time,p,n,power,scene->surface[i].kind,type);
  }
  bool room(int cost)const{return live+cost<=opt.detail.limit&&used+cost+1<=maxPieces;}
  // Use the same cut for both neighbours. First split runs along X,
@@ -311,7 +314,18 @@ struct ShardWorld {
   bool directional=(kind==2||kind==3)&&!cells[i].localCut;
   u32 pattern=1237*i+97*start+29;
   int nx=2,ny=2,nz=2;
-  if(directional&&!parent.level){
+  if(!opt.nodes&&kind==2&&!parent.level){
+   nx=1;
+   if(parent.half.y>parent.half.z)ny=4;else nz=4;
+  }else if(!opt.nodes&&kind==4){
+   // Cut thin slivers from the broad face, with fewer subdivisions
+   // through very thin panes to avoid vanishingly small inertias.
+   if(parent.half.z*3<minv(parent.half.x,parent.half.y)){
+    nz=1;if(parent.half.x>parent.half.y)nx=4;else ny=4;
+   }else if(!parent.level){
+    nz=4;if(parent.half.x>parent.half.y)ny=1;else nx=1;
+   }
+  }else if(directional&&!parent.level){
    nx=1;
    if(rnd(pattern)<.5f)ny=4;else nz=4;
   }
@@ -321,7 +335,7 @@ struct ShardWorld {
    V offset={a&1?h.x:-h.x,a&2?h.y:-h.y,a&4?h.z:-h.z};
    float fraction=.125f;
    V speed=nodal?nodal[a]:parent.v;
-   if(directional){
+   if(directional||!opt.nodes){
     int ix=a%nx,iy=a/nx%ny,iz=a/(nx*ny);
     V lo={cut(ix,nx,pattern+37),cut(iy,ny,pattern+89),cut(iz,nz,pattern+129)};
     V hi={cut(ix+1,nx,pattern+37),cut(iy+1,ny,pattern+89),cut(iz+1,nz,pattern+129)};
@@ -475,13 +489,13 @@ struct ShardWorld {
      a.wornCorner=(dot(leading,a.axis[0])>0?1:0)|(dot(leading,a.axis[1])>0?2:0)|(dot(leading,a.axis[2])>0?4:0);
     }
    }
-   if(opt.adaptive()){
+   if(opt.adaptive()||!opt.nodes){
     V t=cross(ra,impulse);
     double work=dot(relative,impulse)+.5*(dot(impulse,impulse)*wa+dot(t,a.invI(t)));
     if(dot(impulse,impulse)>0)work+=.5*dot(impulse,impulse)*target.angular(unit(impulse));
     // A diagonal rotational inertia couples the normal and friction
     // impulses. Shorten the pair together if it would create energy.
-    if(opt.local()&&work>0){
+    if((opt.local()||!opt.nodes)&&work>0){
      double linear=dot(relative,impulse);
      double quad=work-linear;
      float scale=quad>0?clamp(float(-linear/quad)*.99f,0.f,1.f):0.f;
@@ -580,8 +594,9 @@ struct ShardWorld {
   int sub=1;float span=.01f;
   for(int k=0;k<used;k++)if(!parts[k].dead){
    auto& a=parts[k];span=maxv(span,2.01f*a.radius);
-   if(opt.adaptive()){
-    float demand=maxv(len(a.v)*dt/(.65f*a.radius),len(a.spin)*dt/.6f);
+   if(opt.adaptive()||!opt.nodes){
+    float step=opt.nodes?.65f*a.radius:maxv(.12f*a.radius,minv(a.half.x,minv(a.half.y,a.half.z)));
+    float demand=maxv(len(a.v)*dt/step,len(a.spin)*dt/.6f);
     sub=maxv(sub,1+int(minv(63.f,demand)));
    }else sub=maxv(sub,clamp(1+int(minv(7.f,len(a.v)*dt/(.65f*a.radius))),1,8));
   }
@@ -653,7 +668,8 @@ struct ShardWorld {
       int id=bucket(fl(a.pose.p.x/span),fl(a.pose.p.y/span),fl(a.pose.p.z/span));
       a.next=heads[id];heads[id]=k;
      }
-     if(world.used)near(world.span,[&](int x,int y,int z){
+     if constexpr(requires{world.shardContact(*this,a);})world.shardContact(*this,a);
+     else if(world.used)near(world.span,[&](int x,int y,int z){
       for(int j=world.head[bucket(x,y,z)];j>=0;j=world.hull[j].next){
        auto& b=world.hull[j];if(b.x==x&&b.y==y&&b.z==z)touch(a,world,b);
       }
@@ -668,7 +684,7 @@ struct ShardWorld {
    float load=a.peak/(threshold(a.owner)*(.9f+.16f*a.level));
    float release=minv(1.f,a.peak*.12f*laws[scene->surface[a.owner].kind].roughness);a.peak=0;
    if(opt.detail.fatigue)a.wear+=.1f*load*load;
-   if(cells[a.owner].localCut||!opt.detail.secondary||a.age<dt*.95f||a.level>=opt.levels())continue;
+   if(!opt.nodes||cells[a.owner].localCut||!opt.detail.secondary||a.age<dt*.95f||a.level>=opt.levels())continue;
    if(load<1.f&&a.wear<1){
     if(opt.detail.crumbs&&a.slideWork>.11f&&!a.cornerBit){
      if(room(1))spall(a);else {blocked++;a.slideWork=0;}
@@ -686,8 +702,9 @@ struct ShardWorld {
   for(int j=0;j<used;j++)if(!parts[j].dead){
    auto& a=parts[j];cells[a.owner].sum+=a.pose.p*(a.mass/scene->kg[a.owner]);
   }
-  for(int i=0;i<scene->n;i++)if(cells[i].retired)
-   for(V& p:world.shape[i].p)p=cells[i].sum;
+  if constexpr(requires{world.shape[0].p;})
+   for(int i=0;i<scene->n;i++)if(cells[i].retired)
+    for(V& p:world.shape[i].p)p=cells[i].sum;
   return true;
  }
 };

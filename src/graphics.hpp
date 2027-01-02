@@ -98,6 +98,11 @@ vec3 rimPoint(vec3 p){
   float ramp=opened*smoothstep(.3,1.,abs(p[i]));
   bool crushed=(int(detail.y)&(4096<<(2*i+s)))!=0;
   float loss=crushed?.085+.235*grain[i]:.008+.06*grain[i]*grain[i];
+  bool plate=detail.z==4.;
+  if(plate&&crushed){
+   float lip=max(abs(p[(i+1)%3]),abs(p[(i+2)%3]));
+   loss+=.23*smoothstep(.35,1.,lip)*(.18+.82*grain[i]);
+  }
   float profile=sbProfile(plane+float(i)*19.);
   if(int(stone.w)==2){
    // A shared cut through the grain makes complementary tongues at
@@ -119,6 +124,9 @@ vec3 rimPoint(vec3 p){
    q-=side*(ramp*(.22+.14*shear-.08*curl));
    q+=tangent*ramp*ramp*.32;
    q[i]+=ramp*(lift+.27*shear-sign(p[i])*.075);
+  }else if(plate){
+   float jagged=profile*1.35+.23*(sbFacet(plane+32.).y-.5);
+   q[i]+=ramp*clamp(jagged-sign(p[i])*loss,-.62,.56);
   }else q[i]+=ramp*clamp(profile-sign(p[i])*loss,-.425,.425);
   depth=max(depth,opened*max(0.,abs(p[i])*4.-3.)*(crushed?1.:.77));
  }
@@ -189,6 +197,32 @@ vec3 shardPoint(vec3 p){
    v.x*=1.-(.15+.31*fibre.x+.24*p.y*sign(t))*face.x;
    v.y*=.89-.11*face.x+.12*skew.x*t;
   }
+ }else if(int(stone.w)==4){
+  // Sharp edge and an asymmetric point. Keep both optical faces
+  // planar across all triangles so a highlight travels as one.
+  float tipSide=detail.w>.5?1.:-1.;
+  float t=.5+.5*tipSide*p.x;
+  vec3 skew=sbFacet(vec3(detail.w,1.,4.));
+  v=p;
+  v.y=p.y*(.99-(.64+.31*skew.x)*t)+(skew.z-.5)*t;
+  v.x-=tipSide*(1.-t)*(.1+.41*skew.y)*max(0.,p.y);
+  v.z*=.81-.35*t;
+ }else if(int(stone.w)==1){
+  // Fired clay breaks into squat sections with chipped corners.
+  vec3 plane=sbFacet(vec3(detail.w,4.,7.))-.5;
+  float corner=max(0.,p.x*sign(plane.x)+p.z*sign(plane.z)-.86);
+  v=p*(1.-(.045+.23*tip+.085*max(0.,degree-1.))*(.5+random*.67));
+  v.y=clamp(v.y*(.76-.34*corner)+.6*dot(plane.xz,p.xz),-1.,1.);
+  v.xz*=1.-corner*(.18+.32*abs(plane.y));
+  v+=(1.-face)*(random-.5)*.35;
+ }else if(int(stone.w)==7){
+  // Blocky ice with cleaved facets and a frosted perimeter.
+  vec3 frost=sbFacet(vec3(detail.w,2.,5.))-.5;
+  float facet=dot(p.xy,normalize(frost.xy+vec2(.0001)));
+  v=p*(1.-(.035+.19*tip+.075*max(0.,degree-1.))*(.48+random*.68));
+  v.z=clamp(v.z*(.67-.29*facet)+.41*facet,-1.,1.);
+  v.xy*=1.-.24*max(0.,p.z+facet);
+  v+=(1.-face)*(random-.5)*.19;
  }else if(nodes[2].z>0.){
   // Brittle cleavage. Intersect the block envelope with two different
   // oblique planes. A layer has a preferred grain but each wedge has
@@ -547,6 +581,34 @@ void main(){
     c+=vec3(.09,.082,.068)*smoothstep(.76,1.,localPos.y)*max(0.,n.y);
    }
   }
+  if(meta.x== -1.25){
+   float seed=fractureData.w;
+   float chip=sbStoneHash(floor(localPos*6.+seed*71.));
+   float grit=sbStoneHash(floor(localPos*25.+seed*113.));
+   float edgeLight=pow(1.-clamp(abs(dot(n,normalize(eye.xyz-world))),0.,1.),3.);
+   if(mat==0){
+    c*=.93+(.36*(chip-.5)+.22*(grit-.5))*nearGrain;
+   }else if(mat==1){
+    c*=vec3(.99,.97,.86)*(.88+.21*seed+.24*(grit-.5)*nearGrain);
+    c*=1.-.39*step(.91,chip)*nearGrain;
+   }else if(mat==6){
+    c*=.83+.24*seed+.36*(chip-.5)*nearGrain;
+    c+=vec3(.21,.22,.24)*step(.89,grit)*nearGrain;
+   }else if(mat==2){
+    c*=1.-.23*abs(localPos.x);
+    c+=vec3(.10,.059,.022)*step(.76,abs(localPos.x));
+   }else if(mat==4){
+    vec3 reflected=reflect(normalize(world-eye.xyz),n);
+    float band=smoothstep(.12,.22,reflected.y);
+    vec3 glass=paintColor.w>0.?paintColor.rgb:vec3(.29,.80,.85);
+    c=mix(glass*(.44+.51*band),vec3(.91,.995,1.),.21+.53*edgeLight);
+    c+=.36*pow(max(0.,1.-abs(reflected.y-.16)),23.);
+    c+=.29*smoothstep(.82,1.,e);
+   }else if(mat==7){
+    float frost=.12+.34*edgeLight+.19*smoothstep(.6,1.,e)+.12*chip*nearGrain;
+    c=mix(c,vec3(.91,.979,1.),frost);
+   }
+  }
   if(mat!=2&&mat!=3&&(fractureData.x>0.||meta.x< -1.5)&&fractureData.y<.5){
    vec2 xy=surfaceAxis==2?localPos.xy:surfaceAxis==0?localPos.yz:localPos.zx;
    float seed=fractureData.w*23.71+float(surfaceAxis)*5.31+step(0.,localPos[surfaceAxis])*3.17;
@@ -579,7 +641,11 @@ void main(){
   }
  }
  c=mix(c,vec3(.795,.884,.968),mist.z*smoothstep(mist.x,mist.y,distanceToEye));
- color=vec4(c,paintColor.w>0.&&paintColor.w<.5?paintColor.w:1.);
+ float opacity=paintColor.w>0.&&paintColor.w<.5?paintColor.w:1.;
+ if(meta.x== -1.25&&int(meta.w)==4&&paintColor.w<1.5){
+  opacity=.41+.52*pow(1.-clamp(abs(dot(n,normalize(eye.xyz-world))),0.,1.),2.);
+ }
+ color=vec4(c,opacity);
 }
 )GL";
 static const char vs2d[]=R"GL(#version 330 core
@@ -858,6 +924,7 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
   auto mapped=[](Q c){c.w=2;return c;};
   auto bodyTint=[&](int i){return bodyColors?mapped(bodyColors[i]):tint(scene.recipe[i]);};
   bool detailed=flights&&settings&&!settings->nodes&&!bodyColors&&!live&&!edit;
+  bool physical=d&&!cells&&settings&&settings->slabChips();
   bool joined=cells&&d&&graph;
   if(joined)stitch(*graph,cells,d->log,time,scene.n,scene,hideGrid);
   int shots=0,ghosts=0,woodEnds=0;rimCount=wedges=0;
@@ -884,6 +951,7 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
   };
   int n=0,glass=0;
   for(int i=0;i<scene.n;i++){
+   if(physical&&d->replaced(i,time))continue;
    float highlight=selected==i?1.f:0.f;
    if(edit){
     Cell c=gridCell(scene.home[i],scene.phase);
@@ -911,21 +979,22 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
    }
    float tone=scene.surface[i].kind+((scene.home[i].y>(scene.preset==2?9.6f:scene.preset==1?17.4f:50.f)||scene.home[i].y<.56f)?.5f:0.f);
    float shade=.94f+.12f*rnd(i*7547);
+   if(physical&&scene.member[i].kind==SLAB){shade=1.f;tone=float(scene.surface[i].kind);}
    if(cells&&(cells[i].broken&NodeShape::rubble)){
     continue; // draw loose chips in the fragment batch
    }else{
     all[n]={pose[i],cells?-1.f:.5f*scene.side(i),shade,highlight,tone};all[n].tint=bodyTint(i);
-    int mask=d?(d->log.exposed(i,time)|(d->log.marks[i].crackFaces<<6)):0;
-    bool torn=detailed&&debrisFx.style.secondary&&scene.member[i].kind;
+    int mask=d&&cells?(d->log.exposed(i,time)|(d->log.marks[i].crackFaces<<6)):0;
+    bool torn=detailed&&(physical||debrisFx.style.secondary)&&scene.member[i].kind;
     if(torn){
      mask=debrisFx.exposed(i,time);
      if(mask)mask|=(63^(mask&63))<<6;
     }
     // Faces behind chipped lips are still inside the joined wall.
     // Avoid bright strips of exterior paint in a deep cavity.
-    if(graph&&d)for(int side=0;side<6;side++)
+    if(graph&&cells&&d)for(int side=0;side<6;side++)
      if(graph->link[i][side]>=0&&!(mask&(1<<side)))mask|=1<<(18+side);
-    all[n].detail={d?d->log.crack(i,time):torn&&mask?.67f:0.f,float(mask),hideGrid?1.f:0.f,rnd(87*i+19)};
+    all[n].detail={d&&cells?d->log.crack(i,time):torn&&mask?.67f:0.f,float(mask),hideGrid?1.f:0.f,rnd(87*i+19)};
     bool metal=cells&&scene.surface[i].kind==3;
     if(metal)all[n].detail.z=1;
     if(hideGrid||metal){all[n].shade=1;all[n].mode=float(scene.surface[i].kind);if(!cells&&!scene.form[i]&&!scene.shifted(i))all[n].half=.3f;}
@@ -941,7 +1010,7 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
      }
      all[n].nodes[j]=p;
     }
-    int rim=d?d->log.rim(i,time):0;
+    int rim=d&&cells?d->log.rim(i,time):0;
     float rough=laws[scene.surface[i].kind].roughness;
     int opened=0;
     bool ductile=metal||scene.surface[i].kind==2;
@@ -953,12 +1022,44 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
       opened|=bits;
      }
     }
+    // The same torn-edge tessellation as the nodal model. Both sides
+    // use matching coordinates in the original plate, even after rotation.
+    bool slab=physical&&torn&&scene.member[i].kind==SLAB&&rough>=.20f&&scene.surface[i].kind!=3;
+    if(slab&&(mask&63)){
+     V h=scene.halfSize(i);
+     for(int k=0;k<8;k++)all[n].nodes[k]=pose[i].p+rotate(pose[i].q,{k&1?h.x:-h.x,k&2?h.y:-h.y,k&4?h.z:-h.z});
+     for(int side=0;side<6;side++)if(mask&(1<<side)){
+      int j=debrisFx.neighbor[i][side];
+      bool crushed=d->replaced(j,time);
+      if(crushed)rim|=1<<side;
+      // Reconstruct the four original attachment points on the two
+      // lips independently. The 6-bit fields are shared with Nodes+.
+      int axis=side/2,packed=0;
+      V shift=directionOf(1+axis)*(component(scene.span[i],1+axis)*(side&1?-1.f:1.f));
+      for(int q=0;q<4;q++){
+       int bits=(side&1?0:1<<axis)|((q&1)<<(axis==0?1:0))|((q>>1)<<(axis==2?1:2));
+       V r={bits&1?h.x:-h.x,bits&2?h.y:-h.y,bits&4?h.z:-h.z};
+       V other=pose[j].p+rotate(pose[j].q,r-shift);
+       float gap=len(all[n].nodes[bits]-other);
+       float relative=gap/maxv(.001f,component(scene.span[i],axis+1));
+       int amount=crushed?63:clamp(int(8+210*root(minv(1.f,relative))),8,63);
+       packed|=amount<<(6*q);
+      }
+      auto& v=all[n].splits[side&1];
+      (side<2?v.x:side<4?v.y:v.z)=float(packed);
+      opened=1;
+     }
+    }
     bool curved=metal&&joined&&curve(all[n],i,scene,cells,*graph,d->log,time);
     if(opened||curved){
      auto& edge=rims[rimCount++];edge=all[n];
      edge.detail.y=float(mask|(rim<<12));
      edge.half=-2;
      V home=scene.home[i]*(2.f/pitch);
+     if(slab){
+      V p=rotate(unturn(scene.rotation(i)),scene.center(i)),h=scene.halfSize(i);
+      home={p.x/h.x,p.y/h.y,p.z/h.z};
+     }
      edge.pose.q={float(fl(home.x+.5f)),float(fl(home.y+.5f)),float(fl(home.z+.5f)),ductile?1.f:minv(1.f,rough*3.f)};
      if(scene.surface[i].kind==2&&(edge.splits[0].x||edge.splits[1].x)){
       Instance tmp=rims[woodEnds];rims[woodEnds++]=edge;edge=tmp;
@@ -973,22 +1074,26 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
   }
   all[n]={{{},{0,0,0,1}},0,1,0,-1};
   // This scratch range is reused for particles after both solid passes.
-  int fragments=0,slivers=0;
+  int fragments=0,slivers=0,glassChips=0;
   Instance* tail=all+sizeof(all)/sizeof(*all);
   auto piece=[&](int owner,Pose at,V half,u32 seed,int missing){
    int kind=scene.surface[owner].kind;
    auto& obj=(kind==2||kind==3)?*(tail-++slivers):all[n+1+fragments++];
    obj={at,-1.25f,.83f+.21f*rnd(seed),selected==owner?1.f:0.f,float(kind)};
    obj.tint=bodyTint(owner);obj.detail={0,63,1,rnd(seed+1)};
-   if(kind==4||kind==7)half.z*=.38f+.62f*rnd(seed+31);
+   if(!physical&&(kind==4||kind==7))half.z*=.38f+.62f*rnd(seed+31);
    obj.nodes[0]=half;
    obj.nodes[1]=unit({rnd(seed+2)-.5f,rnd(seed+3)-.5f,rnd(seed+4)-.5f});
    obj.nodes[2]={minv(1.25f,laws[kind].roughness*3.2f),float(missing),0};
+   if(kind==4&&!bodyColors){
+    auto& first=all[n+1+glassChips++];
+    Instance temp=first;first=obj;obj=temp;
+   }
    if(kind==0||kind==1||kind==6||kind==7){
     wedges++;
     float slope=rnd(113*owner+37)>.5f?.32f:-.32f;
     float flip=rnd(seed+5)<.2f?-1.f:1.f;
-    obj.nodes[2].z=.44f+.355f*rnd(seed+6);
+    obj.nodes[2].z=kind==6?.76f+.17f*rnd(seed+6):.52f+.34f*rnd(seed+6);
     obj.nodes[3]={slope*flip*(.54f+1.06f*rnd(seed+7)),.18f*(rnd(seed+8)-.5f),.61f*(rnd(seed+9)-.5f)};
     obj.nodes[4]={.81f*(rnd(seed+10)-.5f),.66f*(rnd(seed+11)-.5f),0};
    }
@@ -1039,16 +1144,16 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
    }
   }
   glBindVertexArray(vao);glBindBuffer(0x8892,buffer);
-  auto drawDetails=[&](){
+  auto drawDetails=[&](int skip){
    hardware.draw(scene,pose,edit,links,time);
    if(rimCount){
     glBufferData(0x8892,sizeof(Instance)*rimCount,rims,0x88e0);
     glDrawArraysInstanced(4,0,36*64,rimCount);
     if(woodEnds)glDrawArraysInstanced(4,36*64,2*49*9,woodEnds);
    }
-   if(fragments){
-    glBufferData(0x8892,sizeof(Instance)*fragments,all+n+1,0x88e0);
-    glDrawArraysInstanced(4,0,36*4,fragments);
+   if(fragments>skip){
+    glBufferData(0x8892,sizeof(Instance)*(fragments-skip),all+n+1+skip,0x88e0);
+    glDrawArraysInstanced(4,0,36*4,fragments-skip);
    }
    if(slivers){
     glBufferData(0x8892,sizeof(Instance)*slivers,tail-slivers,0x88e0);
@@ -1060,7 +1165,7 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
   };
   glEnable(0x0b71);glDisable(0x0be2);glBindFramebuffer(0x8d40,fb);glViewport(0,0,2048,2048);
   glClear(0x100);glUseProgram(shadow);glUniform1i(glGetUniformLocation(shadow,"pass"),1);
-  drawDetails();
+  drawDetails(0);
   glBufferData(0x8892,sizeof(Instance)*(n+1+pending),all,0x88e0);
   glDrawArraysInstanced(4,0,36,n);
   glBindFramebuffer(0x8d40,target);glViewport(0,0,w,h);
@@ -1069,12 +1174,18 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
   vec(main,"rightAxis",cam.r,2.f*cam.focal*h/w);vec(main,"upAxis",cam.u,2.f*cam.focal);
   vec(main,"mist",{air.start/scene.dims.unit(),air.end/scene.dims.unit(),float(air.fog)},0);
   V shift=lattice(scene.phase);vec(main,"workspace",{shift.x,shift.z,scene.dims.grid/scene.dims.unit()},edit?(edit->construction||edit->continuous()||edit->tool==SELECT?2.f:1.f):0.f);
-  glDrawArraysInstanced(4,0,36,n+1);drawDetails();
+  glDrawArraysInstanced(4,0,36,n+1);drawDetails(glassChips);
   if(glass){
    // Blending readings through a pane would create a spurious third value.
    if(!bodyColors){glEnable(0x0be2);glBlendFunc(0x0302,0x0303);glDepthMask(0);}
    glBufferData(0x8892,sizeof(Instance)*glass,panes,0x88e0);
    glDrawArraysInstanced(4,0,36,glass);glDepthMask(1);glDisable(0x0be2);
+  }
+  if(glassChips){
+   glEnable(0x0be2);glBlendFunc(0x0302,0x0303);glDepthMask(0);
+   glBufferData(0x8892,sizeof(Instance)*glassChips,all+n+1,0x88e0);
+   glDrawArraysInstanced(4,0,36*4,glassChips);
+   glDepthMask(1);glDisable(0x0be2);
   }
   if((d||detailed)&&!bodyColors){
    int particles=detailed?debrisFx.clouds:effects(all+n+1,*d,time);

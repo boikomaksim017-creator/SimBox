@@ -17,17 +17,36 @@ void sectionPanel(float x,float y,float w){
  preset(x,y+151,145,"Цель   ×3",1);preset(x+151,y+151,145,"Цель   ×4",2);
  label(x,y+206,"Все стены и перекрытия из плит",14,white);
  preset(x,y+223,145,"Плиты   ×2",3);preset(x+151,y+223,145,"Плиты   ×3",4);
- label(x,y+276,"Множитель по каждой оси плиты.",13,muted);
- label(x,y+296,"×3 даёт до 9 раз больше секций.",13,muted);
- rect(x,y+316,w,1,border);
+ if(options.subdivision()){
+  label(x,y+276,"Дробление плит при ударе",14,white);
+  auto& d=options.detail;
+  const char* names[]={"Выкл","Крупно","Средне","Мелко"};
+  for(int k=0;k<4;k++)if(btn(x+k*75,y+292,71,29,names[k],k==minv(d.depth,3),13)&&d.depth!=k){
+   map.history.mark(scene,&options);d.depth=k;
+   map.dirty=modified=true;sim.estimate=0;
+  }
+ }else{
+  label(x,y+279,"Для физических осколков выберите",14,muted);
+  label(x,y+300,"«Цель» или «Плиты» выше.",14,muted);
+ }
  int n=MemberMesh::estimate(scene,&options);
  char text[120];
  if(n<0)formatText(text,"Превышен лимит тел или стыков");
  else formatText(text,"%d тел     /     %.1f МиБ кэша",n,options.bytes(n)/1048576.);
  label(x,y+341,text,15,n<0?0xff786b:orange);
- label(x,y+370,"Мельче сетка — дольше расчёт.",13,white);
- label(x,y+391,"Результат разрушения может измениться.",13,muted);
- label(x,y+429,"Пыль и крошка в повторе    /    X",14,orange);
+ if(options.slabChips()){
+  auto& d=options.detail;
+  label(x,y+378,"Лимит осколков",14,white);
+  formatText(text,"%d",d.limit);label(x+216,y+378,text,14,orange,1);
+  bool minus=btn(x+145,y+363,28,29,"-",0,15),plus=btn(x+262,y+363,28,29,"+",0,15);
+  if(minus||plus){
+   map.history.mark(scene,&options);d.limit=clamp(plus?d.limit*2:d.limit/2,8,100000);
+   map.dirty=modified=true;sim.estimate=0;
+  }
+  formatText(text,"Запись осколков до %.1f МиБ",double(d.limit)*options.frames()*sizeof(ShardSample)/1048576.);
+  label(x,y+407,text,13,muted);
+ }else label(x,y+380,"Множитель по каждой оси плиты.",13,muted);
+ label(x,y+431,"Мельче сетка — дольше расчёт.",13,muted);
 }
 bool fxOpen;
 void fxPanel(){
@@ -47,14 +66,19 @@ void fxPanel(){
   if(hover(x+10,top,270,28)&&input.wheel)val=clamp(val+(input.wheel>0?step:-step),lo,hi);
   formatText(text,"%d%s",val,unit);label(x+215,top+14,text,14,val?white:muted,1);
  };
- row(0,"Крошка",f.chips,0,250,25,"%");
- row(1,"Размер крошки",f.size,25,200,5,"%");
- row(2,"Разлёт",f.spread,25,200,5,"%");
+ if(options.slabChips()){
+  label(x+15,y+110,"Физические осколки",15,orange);
+  label(x+15,y+134,"Количество задано при запекании.",13,muted);
+ }else{
+  row(0,"Крошка",f.chips,0,250,25,"%");
+  row(1,"Размер крошки",f.size,25,200,5,"%");
+ }
+ row(2,options.slabChips()?"Разлёт пыли":"Разлёт",f.spread,25,200,5,"%");
  row(3,"Плотность пыли",f.dust,0,200,10,"%");
  row(4,"Время рассеивания",f.seconds,1,8,1," с");
  if(btn(x+14,y+285,262,30,f.secondary?"Разломы и падения    Вкл":"Разломы и падения    Выкл",f.secondary,13))f.secondary=!f.secondary;
  rect(x+14,y+328,262,1,border);
- label(x+15,y+345,"Только повтор и видео",13,orange);
+ label(x+15,y+345,options.slabChips()?"Настройки пыли   /   повтор и видео":"Только повтор и видео",13,orange);
  label(x+15,y+364,options.air.factor()?"Колесо над строкой меняет значение":"В вакууме пыль отключена",12.5f,muted);
  if(hover(x,y,w,379))input.click=false;
 }

@@ -257,7 +257,8 @@ struct Options{
  int clockHz()const{return baseHz()*refinement();}
  float airDrag()const{return drag*air.factor();}
  int levels()const{return detail.levels(unitScale);}
- bool fine()const{return nodes&&(levels()>0||local());}
+ bool slabChips()const{return !nodes&&subdivision()>0&&detail.depth>0;}
+ bool fine()const{return slabChips()||(nodes&&(levels()>0||local()));}
  bool survey()const{return nodes&&levels()>0&&detail.adaptive&&detail.scan;}
  int minHz()const{return nodes&&!quality?180:(flex?240:120)<<quality;}
  int passes()const{return nodes&&!quality?3:2<<quality;}

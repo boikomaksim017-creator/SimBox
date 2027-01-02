@@ -39,7 +39,7 @@ struct Recovery {
  const char* framesPath()const{return testing?"Test-Frames.sbd":"SimBox-Frames.sbd";}
  const char* scratchPath()const{return testing?"Test-Resume.tmp":"SimBox-Resume.tmp";}
  bool testing;
- static constexpr u32 magic=0x52425853,version=917;
+ static constexpr u32 magic=0x52425853,version=918;
  static constexpr u32 layout=sizeof(Particle)*127+sizeof(Options)*13+sizeof(ShardWorld::Fragment)*31+
                              sizeof(Scene)+sizeof(MapFile::Data)*3+sizeof(Joint)*17;
  bool inspect(bool test=false){
@@ -185,10 +185,11 @@ struct Recovery {
     if(!key)return false;
     f.one(key->mass);f.many(key->poses,n);
    }
-   return f.ok;
-  }
-  f.many(s.cache.release,n);f.many(l.state,n);f.many(l.seams,g.count);f.many(l.shape,n);
+   if(!s.opt.slabChips())return f.ok;
+  }else{
+   f.many(s.cache.release,n);f.many(l.state,n);f.many(l.seams,g.count);f.many(l.shape,n);
   f.one(l.fractures);f.one(l.dt);f.one(l.reverse);f.one(l.pass);
+  }
   f.one(d.energy);f.one(d.used);f.one(d.live);f.one(d.hot);f.one(d.splits);
   f.one(d.secondary);f.one(d.chips);f.one(d.refined);f.one(d.blocked);f.one(d.deepest);f.one(d.wearBreaks);
   f.one(d.substep);f.one(d.quota);f.one(d.reserve);f.one(d.time);
