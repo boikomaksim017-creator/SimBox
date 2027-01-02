@@ -48,6 +48,7 @@ struct Temp {
  }
  bool put(const void*p,u32 n){u32 count;return WriteFile(f,p,n,&count,nullptr)&&n==count;}
  bool get(u64 pos,void*p,u32 n){u32 count;return SetFilePointerEx(f,pos,nullptr,0)&&ReadFile(f,p,n,&count,nullptr)&&count==n;}
+ bool seek(u64 pos){return SetFilePointerEx(f,pos,nullptr,0);}
  bool toEnd(){return !f||SetFilePointerEx(f,0,nullptr,2);}
  void close(){if(f)CloseHandle(f);f=nullptr;}
 };
@@ -79,6 +80,7 @@ struct Temp {
  bool open(){f=tmpfile();if(!f){char path[]=".simboxXXXXXX";int fd=mkstemp(path);if(fd<0)return false;unlink(path);f=fdopen(fd,"w+b");if(!f)::close(fd);}return f;}
  bool put(const void*p,u32 n){return fwrite(p,1,n,f)==n;}
  bool get(u64 pos,void*p,u32 n){return !fseeko(f,pos,SEEK_SET)&&fread(p,1,n,f)==n;}
+ bool seek(u64 pos){return !fseeko(f,pos,SEEK_SET);}
  bool toEnd(){return !f||!fseeko(f,0,SEEK_END);}
  void close(){if(f)fclose(f);f=nullptr;}
 };

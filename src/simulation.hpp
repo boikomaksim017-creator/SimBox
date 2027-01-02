@@ -74,7 +74,7 @@ struct Cache {
  }
  static constexpr int limit=MAX_N*(sizeof(Pose)+sizeof(NodeShape)+sizeof(Probe));
  alignas(Pose) byte pair[2][limit];
- Compute* video;byte* ram;bool nodes;Temp file;int n,frames,loaded[2],readFault;u32 stride;
+ Compute* video;byte* ram;bool nodes,seekWrite;Temp file;int n,frames,loaded[2],readFault;u32 stride;
  void clear(){
   while(impactCount)free(impacts[--impactCount].poses);
   if(massFrames)free(massFrames);
@@ -82,7 +82,7 @@ struct Cache {
   massFrames=nullptr;ram=nullptr;video=nullptr;file.close();frames=0;loaded[0]=loaded[1]=-1;
  }
  bool init(Options o,int count,Compute* machine){
-  clear();n=count;nodes=o.nodes;
+  clear();seekWrite=false;n=count;nodes=o.nodes;
   if(nodes)for(int i=0;i<n;i++)release[i].time=-1;
   stride=n*(sizeof(Pose)+sizeof(Probe)+(nodes?sizeof(NodeShape):0));
   massFrames=(MassFrame*)malloc(o.frames()*sizeof(MassFrame));if(!massFrames)return false;
@@ -107,6 +107,8 @@ struct Cache {
   if(info)memcpy(data,info,n*sizeof(Probe));else memset(data,0,n*sizeof(Probe));
   if(!ram){
    loaded[0]=-1;
+   if(!video&&seekWrite&&!file.seek(u64(frames)*stride))return false;
+   seekWrite=false;
    if(video?!video->videoWrite(usize(frames)*stride,(Pose*)out,stride):!file.put(out,stride))return false;
   }
   bounds.append(frames,n,poses,data);
@@ -118,6 +120,7 @@ struct Cache {
   int i=f&1;
   if(loaded[i]!=f){
    loaded[i]=-1;
+   seekWrite=!video;
    if(video?!video->videoRead(usize(f)*stride,(Pose*)pair[i],stride):!file.get(u64(f)*stride,pair[i],stride)){
     readFault=f;return nullptr;
    }

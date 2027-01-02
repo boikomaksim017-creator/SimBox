@@ -9,7 +9,7 @@ struct ShardSample {int id;Pose pose;};
 struct ShardTrack {
  struct Page {ShardSample* ram;u64 offset;int count;};
  Page pages[60001];Temp disk;
- int frames,loaded[2],visible;
+ int frames,loaded[2],visible;bool seekWrite;
  u64 freeBytes,bytes,diskBytes;
  ShardSample buffer[2][maxLeaves],view[maxLeaves];
  int readFault;
@@ -19,13 +19,14 @@ struct ShardTrack {
    if(p.ram){free(p.ram);freeBytes+=size;}else diskBytes-=size;
    bytes-=size;
   }
-  visible=0;loaded[0]=loaded[1]=-1;
+  visible=0;loaded[0]=loaded[1]=-1;seekWrite=disk.f!=nullptr;
  }
  void clear(){
   truncate(0);bytes=diskBytes=0;disk.close();
  }
  bool write(int count){
   if(frames>=60001||count>maxLeaves)return false;
+  loaded[0]=-1; // capture reuses the even playback buffer
   auto& page=pages[frames];page={nullptr,diskBytes,count};
   u32 size=count*sizeof(ShardSample);
   if(size&&size<=freeBytes)page.ram=(ShardSample*)malloc(size);
@@ -33,6 +34,10 @@ struct ShardTrack {
    memcpy(page.ram,buffer[0],size);freeBytes-=size;
   }else if(size){
    if(!disk.f&&!disk.open())return false;
+   // A preview or checkpoint read moved the shared file cursor.
+   // Resume at the logical tail, including after a truncated recording.
+   if(seekWrite&&!disk.seek(diskBytes))return false;
+   seekWrite=false;
    if(!disk.put(buffer[0],size))return false;
    diskBytes+=size;
   }
@@ -43,6 +48,7 @@ struct ShardTrack {
   int i=frame&1;
   if(p.count&&loaded[i]!=frame){
    loaded[i]=-1;
+   seekWrite=true;
    if(!disk.get(p.offset,buffer[i],p.count*sizeof(ShardSample))){readFault=frame;return nullptr;}
    loaded[i]=frame;
   }

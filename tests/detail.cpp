@@ -192,6 +192,7 @@ static void glazingTest(){
    if(mode==2)e.p.x+=.66f;
    if(mode==3){e.speed=115;e.mass=95;e.diameter=.337f;copy.span[k].z=.14f;copy.fromDensity(k);}
   }
+  settings.disk=mode==1;
   if(!sim.begin(copy,settings)){fprintf(stderr,"%s mode=%d\n",sim.error,mode);assert(false);}
   assert(sim.n==copy.n);
   auto& d=sim.lattice.debris;
@@ -216,6 +217,19 @@ static void glazingTest(){
    double t=double(d.cells[i].born)/sim.opt.clockHz();
    assert(d.sample(t,settings.rate)&&d.track.visible>0);
    assert(!d.replaced(i,t-.00001)&&d.replaced(i,t));
+  }
+  if(settings.disk){
+   // Seek backwards during an unfinished bake and then append to both
+   // streams. Read every frame back so a stale write offset cannot hide.
+   int frame=sim.cache.frames-2;double t=double(frame)/settings.rate;
+   assert(sim.cache.sample(t,settings.rate,sample)&&d.sample(t,settings.rate)&&d.track.visible);
+   V before=d.track.view[0].pose.p;
+   for(int k=0;k<8;k++)assert(sim.step());
+   for(int k=0;k<sim.cache.frames;k++){
+    double at=double(k)/settings.rate;
+    assert(sim.cache.sample(at,settings.rate,sample)&&d.sample(at,settings.rate));
+    if(k==frame)assert(d.track.visible&&len(d.track.view[0].pose.p-before)==0);
+   }
   }
   sim.stop();
  }
