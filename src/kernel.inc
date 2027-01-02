@@ -175,6 +175,7 @@ FUNC Axis closestMitre(const Particle* a,Axis target){
  }
  for(int j=0;j<8;j++)for(int k=1;k<=4;k<<=1)if(!(j&k)){
   Axis v=mitreVertex(a,j),u=minus3(mitreVertex(a,j|k),v);
+  if(product(u,u)<1.e-16f)continue; // zero edge at a wedge tip
   float t=product(minus3(p,v),u)/product(u,u);
   Axis q=plus3(v,mul3(u,t<0.f?0.f:lesser(1.f,t))),d=minus3(p,q);
   float sq=product(d,d);if(sq<best){best=sq;nearest=q;}

@@ -47,12 +47,74 @@ struct BearingSolver {
   points[count++]={i,j,n,ra,rb,ta,tb,1.f/k,target,0,mu,{}};
   return true;
  }
+ // A bevel has neither the centre nor the face normals of its stock.
+ // Work relative to the centre of mass, using the collision kernel's
+ // vertex order (longitudinal bit first for a cut member).
+ static V vertex(const Particle& a,int k){
+  if(a.form==MITRE_FORM)
+   return vector3(worldAxis3(&a,minus3(mitreVertex(&a,k),a.centers[2])));
+  return edge(a,0)*(k&1?1.f:-1.f)+edge(a,1)*(k&2?1.f:-1.f)+edge(a,2)*(k&4?1.f:-1.f);
+ }
+ struct Seat {
+  V corner[4],normal;float score;
+  void find(const Particle& a,V outward){
+   score=-2;int index=0;
+   for(int k=0;k<6;k++){
+    V n=a.form==MITRE_FORM?unit(vector3(worldAxis3(&a,mitreNormal(&a,k)))):
+       vector3(a.axis[k/2])*(k&1?1.f:-1.f);
+    float s=dot(n,outward);
+    if(s>score){index=k;normal=n;score=s;}
+   }
+   int axis=index/2,base=(index&1)<<axis;
+   int u=1<<((axis+1)%3),v=1<<((axis+2)%3);
+   corner[0]=vertex(a,base);corner[1]=vertex(a,base|(index&1?u:v));
+   corner[2]=vertex(a,base|u|v);corner[3]=vertex(a,base|(index&1?v:u));
+  }
+ };
+ void cutPatch(Particle* body,int i,int j,V d,V n,float h,float friction){
+  auto& a=body[i];auto& b=body[j];
+  Seat x,y;x.find(a,n*(-1));y.find(b,n);
+  if(minv(x.score,y.score)<.995f||maxv(x.score,y.score)<.99999f)return;
+  // Clip actual incident vertices to the prism over the reference face.
+  // Interpolation keeps each vertex on the incident plane even at tilt.
+  V p[8],tmp[8];int size=4;
+  for(int k=0;k<4;k++)p[k]=y.corner[k]-d;
+  for(int k=0;k<4&&size;k++){
+   V start=x.corner[k],side=cross(n,x.corner[(k+1)%4]-start);
+   if(len(side)<1.e-7f)continue;
+   int next=0;
+   for(int m=0;m<size;m++){
+    V l=p[m],r=p[(m+1)%size];
+    float u=dot(l-start,side),v=dot(r-start,side);
+    bool crossing=(u<0&&v>0)||(u>0&&v<0);
+    if(next+(u<=0)+crossing>8)return;
+    if(u<=0)tmp[next++]=l;
+    if(crossing)tmp[next++]=l+(r-l)*(u/(u-v));
+   }
+   size=next;for(int m=0;m<size;m++)p[m]=tmp[m];
+  }
+  int start=count;
+  for(int k=0;k<size;k++){
+   float gap=dot(p[k]-x.corner[0],x.normal)/(-dot(x.normal,n));
+   if(!point(body,i,j,n,p[k]+n*gap,p[k]+d,gap,h,friction*((a.mu+b.mu)/1.16f))){
+    count=start;return;
+   }
+  }
+ }
  void ground(Particle* body,int i,float h,float friction){
   auto& a=body[i];Axis arm;
   float y=a.y-.004f;
   if(y-floorReach(&a,&arm)>skin)return;
   V up={0,1,0};int k=face(a,up);
   float mu=friction*a.mu/.58f;
+  if(a.form==MITRE_FORM){
+   int start=count;
+   for(int t=0;t<8;t++){
+    V r=vertex(a,t);
+    if(!point(body,i,-1,up,r,{},y+r.y,h,mu)){count=start;return;}
+   }
+   return;
+  }
   V c=edge(a,k)*(a.axis[k].y>0?-1.f:1.f);
   V u=edge(a,(k+1)%3),v=edge(a,(k+2)%3);
   int start=count;
@@ -121,13 +183,13 @@ struct BearingSolver {
  void solve(Particle* body,int size,const int* grid,float h,float friction,const int* assembly=nullptr){
   count=0;
   for(int i=0;i<size;i++){
-   auto& a=body[i];if(a.form!=CUBOID||a.sections||a.part)continue;
+   auto& a=body[i];if((a.form!=CUBOID&&a.form!=MITRE_FORM)||a.sections||a.part)continue;
    if(!a.pinned)ground(body,i,h,friction);
    int ix=bodyCell(a.x,&a),iy=bodyCell(a.y,&a),iz=bodyCell(a.z,&a);
    for(int x=ix-1;x<=ix+1;x++)for(int y=iy-1;y<=iy+1;y++)for(int z=iz-1;z<=iz+1;z++)
     for(int j=grid[bucket(x,y,z)];j!=-1;j=grid[BUCKETS+j]){
      auto& b=body[j];
-     if((b.form!=CUBOID&&b.form!=BLOCK)||(b.form==CUBOID&&j<=i)||b.sections||b.part||
+     if((b.form!=CUBOID&&b.form!=BLOCK&&b.form!=MITRE_FORM)||(b.form!=BLOCK&&j<=i)||b.sections||b.part||
         (a.pinned&&b.pinned)||sameSeam(&a,j))continue;
      V d=pos(a)-pos(b);
      if(!candidate(&a,&b,axis3(d)))continue;
@@ -141,7 +203,8 @@ struct BearingSolver {
      // Enforcing a second sticking condition here would lock in their
      // strain. Keep unilateral support and allow elastic recovery.
      float mu=assembly&&assembly[i]==assembly[j]?0.f:friction;
-     if(qa>=qb)patch(body,i,j,d,n,h,mu);
+     if(a.form==MITRE_FORM||b.form==MITRE_FORM)cutPatch(body,i,j,d,n,h,mu);
+     else if(qa>=qb)patch(body,i,j,d,n,h,mu);
      else patch(body,j,i,d*(-1),n*(-1),h,mu);
     }
   }

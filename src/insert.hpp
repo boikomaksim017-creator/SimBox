@@ -12,8 +12,10 @@
     float da=dot(a-at,inward),db=dot(b-at,inward);
     if(ab(da)<1.e-6f)da=0;
     if(ab(db)<1.e-6f)db=0;
+    bool crossing=(da<0&&db>0)||(da>0&&db<0);
+    if(count+(da>=0)+crossing>12){n=0;return false;}
     if(da>=0)tmp[count++]=a;
-    if((da<0&&db>0)||(da>0&&db<0))tmp[count++]=a+(b-a)*(da/(da-db));
+    if(crossing)tmp[count++]=a+(b-a)*(da/(da-db));
    }
    n=count;for(int k=0;k<n;k++)p[k]=tmp[k];
    return n>=3;

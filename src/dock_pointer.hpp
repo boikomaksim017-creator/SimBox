@@ -4,7 +4,7 @@
 inline void Application::dockPointer(){
  auto& m=map;auto& d=m.dock;
  V ray=cam.ray(input.x,input.y,W,Ht);
- RayCell h=hitCell(scene,m,cam.p,ray,true);
+ RayCell h=hitCell(scene,m,cam.p,ray,d.mode!=m.FACE_DOCK);
  bool span=d.mode==m.SPAN_DOCK,second=d.source.valid();
  int i=mapHover=h.index;
  V cursor=cam.p+ray*h.distance;
@@ -21,11 +21,11 @@ inline void Application::dockPointer(){
  else if(span){
   // The chosen post may be easier to hit on the side. Show its top.
   if(i>=0){
-  int axis=2;
-  for(int j=1;j<=3;j++)if(ab(rotate(scene.rotation(i),directionOf(j)).y)>
-                              ab(rotate(scene.rotation(i),directionOf(axis)).y))axis=j;
-  if(rotate(scene.rotation(i),directionOf(axis)).y<0)axis=-axis;
-  d.hover=m.pickedFace(scene,i,axis,h.part,cursor);
+   int axis=2;
+   for(int j=1;j<=3;j++)if(ab(rotate(scene.rotation(i),directionOf(j)).y)>
+                               ab(rotate(scene.rotation(i),directionOf(axis)).y))axis=j;
+   if(rotate(scene.rotation(i),directionOf(axis)).y<0)axis=-axis;
+   d.hover=m.pickedFace(scene,i,axis,h.part,cursor);
   }
   if(second){
    if(i>=0&&i==d.source.id)d.error="Выберите другую опору";

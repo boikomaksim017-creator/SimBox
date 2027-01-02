@@ -14,7 +14,7 @@
    // Align with one pair of cap edges so the high seat bears on a line.
    V d=top.center-start;
    V u=unit(top.u),v=unit(top.v);
-   if(ab(dot(d,v))>ab(dot(d,u))){V swap=u;u=v;v=swap;}
+   if(ab(dot(d,v))>len(top.v)&&ab(dot(d,u))<len(top.u)){V swap=u;u=v;v=swap;}
    if(dot(d,u)<0)u=u*(-1.f);
    float half=ab(dot(top.u,u))+ab(dot(top.v,u));
    float width=ab(dot(top.u,v))+ab(dot(top.v,v));

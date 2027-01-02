@@ -98,6 +98,17 @@ static int braceInputSmoke(){
   do{app.file.path[i]=PathChar(name[i]);}while(name[i++]);
   if(app.file.exists()||!app.file.write()||!app.file.read())return 780;
  }
+ key('Z');key('9');mouse(foot,true);frame();
+ if(!m.selected(s,0))return 781;
+ mouse(saw,true);mouse(floorPoint);
+ if(!m.dock.ready||!m.dock.hover.ground()||s.mitre[0].any())return 782;
+ mouse(floorPoint,true);
+ if(!s.mitre[0].any()||s.jointCount)return 783;
+ key('Z');key('1');mouse(brace,true);mouse(floorPoint,true);
+ if(!m.dock.source.ground())return 784;
+ key(27);key('C');mouse(floorPoint,true);
+ if(m.dock.mode!=m.SPAN_DOCK||!m.dock.source.ground())return 785;
+ key(27);
  puts("Insert: click lower end and ground, cancel, reverse, undo, redo PASS");
  return 0;
 }

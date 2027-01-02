@@ -888,7 +888,7 @@ struct Simulation {
   bool rectangular=false;
   for(int i=0;i<n;i++){
    body[i].normalImpulse=0;
-   rectangular|=body[i].form==CUBOID;
+   rectangular|=body[i].form==CUBOID||body[i].form==MITRE_FORM;
   }
   if(rectangular&&coupled){
    hash(body);

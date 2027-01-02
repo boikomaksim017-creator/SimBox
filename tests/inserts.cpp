@@ -44,6 +44,7 @@ static void checkBake(){
   opt.flex=flex;opt.duration=1;opt.quality=2;
   assert(sim.begin(loaded,opt));
   while(sim.busy)assert(sim.step());
+  for(int j=0;j<sim.n;j++)assert(len(sim.now[j].p)<100);
   sim.stop();
  }
 }
@@ -81,6 +82,33 @@ static void wedge(bool sharp){
  }
  assert(near(paintVolume(s.paint(1),s.dims.edge),gap*ab(y.x)*.6f));
  checkBake();
+}
+static void freeSeat(){
+ // A free wedge must transmit compression through *both* real faces.
+ reset();float slope=.24f;
+ auto q=axisTurn({0,0,1},slope);
+ put(V{0,.5f,0}+rotate(q,{0,.2f,0}),{1.4f,.4f,.6f},q);
+ valid(m.insertPreview(s,face(0,-2),ground()));
+ assert(!s.jointCount);
+ opt.flex=0;opt.duration=1;
+ assert(sim.begin(loaded,opt));
+ for(int reverse=0;reverse<2;reverse++){
+  if(reverse){
+   auto p=sim.body[0];sim.body[0]=sim.body[1];sim.body[1]=p;
+  }
+  for(int j=0;j<2;j++){auto& b=sim.body[j];b.vy=-.01f;b.vx=b.vz=0;b.omega={};b.normalImpulse=0;}
+  sim.hash(sim.body);
+  sim.bearings.solve(sim.body,2,sim.grid,.001f,.6f);
+  int floorCount=0,topCount=0;
+  for(int j=0;j<sim.bearings.count;j++){
+   auto pt=sim.bearings.points[j];
+   assert(ab(pt.target)<.001f);
+   if(pt.b<0)floorCount++;else topCount++;
+  }
+  assert(floorCount==4&&topCount>=3);
+  assert(sim.body[reverse].normalImpulse>0&&sim.body[1-reverse].normalImpulse>0);
+ }
+ sim.stop();
 }
 static void opposed(){
  reset();put({0,.5f,0},{2,1,.6f});
@@ -137,6 +165,6 @@ static void floorTools(){
  assert(m.cutPreview(s,0,ground()).error);
 }
 int main(){
- sim.detect();overlap();wedge(false);wedge(true);opposed();rejected();floorTools();
+ sim.detect();overlap();wedge(false);wedge(true);freeSeat();opposed();rejected();floorTools();
  puts("Inserts: finite footprints, wedge, floor, undo, joints, save, rigid/flex bake PASS");
 }
