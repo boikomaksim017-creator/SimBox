@@ -44,7 +44,9 @@ void sectionPanel(float x,float y,float w){
    map.dirty=modified=true;sim.estimate=0;
   }
   formatText(text,"Запись осколков до %.1f МиБ",double(d.limit)*options.frames()*sizeof(ShardSample)/1048576.);
-  label(x,y+407,text,13,muted);
+  bool pane=false;
+  for(int i=0;i<scene.n;i++)pane|=glazing(scene.surface[i].kind)&&scene.member[i].kind==SLAB;
+  label(x,y+407,pane?"Стекло делится в момент удара":text,13,muted);
  }else label(x,y+380,"Множитель по каждой оси плиты.",13,muted);
  label(x,y+431,"Мельче сетка — дольше расчёт.",13,muted);
 }

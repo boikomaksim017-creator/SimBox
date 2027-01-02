@@ -121,6 +121,10 @@ static int smokeTest(){
  if(app.scene.n!=0)return 42;
  key('Z');if(app.scene.n!=building)return 43;
  key('Y');if(app.scene.n!=0)return 44;
+ click(1200,221);
+ if(app.map.brush.surface.kind!=annealed)return 910;
+ click(1357,221);
+ if(app.map.brush.surface.kind!=tempered)return 911;
  click(1357,179); // steel
  if(app.map.brush.surface.kind!=3)return 45;
  click(1350,385);key('0');key(190);key('2');key('8');key(13);

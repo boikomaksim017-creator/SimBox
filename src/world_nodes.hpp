@@ -12,7 +12,8 @@ constexpr BeamMaterial response[materialCount]={
  {11.0e6f,.005f, 0.f,.006f,.009f,.03f}, // glass
  {  .13e6f,.650f,0.f,.850f,.680f,.03f}, // rubber
  {13.0e6f,.015f, 0.f,.027f,.105f,.12f}, // stone
- { 3.8e6f,.015f, 0.f,.024f,.046f,.04f}  // ice
+ { 3.8e6f,.015f, 0.f,.024f,.046f,.04f}, // ice
+ {11.0e6f,.012f, 0.f,.016f,.009f,.03f}  // tempered glass
 };
 struct NodeLattice {
  ShardWorld debris;
@@ -387,7 +388,7 @@ struct NodeLattice {
    }
    load=maxv(load,ratio);
    if(options.detail.fatigue)l.damage+=fatigueStep(ratio,l.damage,laws[kind].creep,dt);
-   if(mat.kind==4&&ratio>1.1f)l.damage=1;
+   if(glazing(mat.kind)&&ratio>1.1f)l.damage=1;
    if(options.fine()&&!options.detail.fatigue){if(ratio>1.6f)l.damage=1;}
    else if(ratio>1)l.damage+=dt*42*(ratio-1)*(ratio-1);
    l.damage=minv(1.f,l.damage);
@@ -435,7 +436,7 @@ struct NodeLattice {
   if(!broken&&!crushed)return;
   for(int a=0;a<7;a++)for(int z=a+1;z<8;z++)
    if(len(s.p[z]-s.p[a])>1.65f*len(NodeShape::corner(z)-NodeShape::corner(a)))unsafe=true;
-  if(broken>=(mat.kind==4?4:8)||unsafe||crushed){
+  if(broken>=(glazing(mat.kind)?4:8)||unsafe||crushed){
    if(debris.enabled){
     if(!debris.retire(i,s,b.v,load,collision))return;
     if(c.wear>=1)debris.wearBreaks++;

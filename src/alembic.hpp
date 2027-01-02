@@ -36,7 +36,7 @@ struct Geometry {
  }
  void rigid(Pose pose,V half,u32 seed=0,int missing=0,int material=-1){
   V p[8];
-  if(material==4||material==7)half.z*=.38f+.62f*rnd(seed+31);
+  if(glazing(material)||material==7)half.z*=.38f+.62f*rnd(seed+31);
   for(int j=0;j<8;j++){
    V corner={j&1?half.x:-half.x,j&2?half.y:-half.y,j&4?half.z:-half.z};
    // Compact faceted proxy: opposite corners stay centred about the
@@ -213,7 +213,18 @@ struct Export {
    for(int k=head[g];k>=0;k=next.p[k]){
     auto& shard=d.track.view[k];auto& p=d.parts[shard.id];
     geometry.id=MAX_N+shard.id;
-    geometry.rigid(shard.pose,p.half,97u*p.seed,p.cornerBit,sim.scene.surface[p.owner].kind);
+    if(p.sides){
+     int base=geometry.points.n,n=p.sides;
+     for(int side=0;side<2;side++)for(int j=0;j<n;j++)
+      geometry.vertex(shard.pose.p+rotate(shard.pose.q,{p.edge[j].x,p.edge[j].y,side?p.half.z:-p.half.z}));
+     for(int j=0;j<n;j++){
+      int a=base+j,b=base+(j+1)%n;
+      geometry.face(a,a+n,b+n,b);
+      if(j>0&&j+1<n){
+       geometry.face(base,a,b);geometry.face(base+n,b+n,a+n);
+      }
+     }
+    }else geometry.rigid(shard.pose,p.half,97u*p.seed,p.cornerBit,sim.scene.surface[p.owner].kind);
    }
    if(!g)for(int j=0;j<sim.scene.count;j++){
     auto& e=sim.scene.events[j];auto& flight=sim.flights[j];

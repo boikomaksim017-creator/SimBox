@@ -33,7 +33,7 @@ struct MemberMesh {
    return target;
   }
   static Cut of(Paint p,int refine=0){
-   if(p.form!=CUBOID||!p.member.kind)return {0,0,1,1};
+   if(refine==255||p.form!=CUBOID||!p.member.kind)return {0,0,1,1};
    if(p.member.kind==SLAB){
     int u=axisIndex(p.member.u),v=axisIndex(p.member.v);
     auto count=[&](int a){
@@ -127,6 +127,9 @@ struct MemberMesh {
    if(!p.validSpan())return -1;
    if((level==1||level==2)&&plan[i])plan[i]=byte(1+level);
    if(level>=3&&p.member.kind==SLAB)plan[i]=byte(level-2);
+   // A pane stays whole until impact. The hit point, not the editor
+   // grid, defines every boundary of its eventual fragments.
+   if(settings&&settings->slabChips()&&p.member.kind==SLAB&&glazing(p.surface.kind))plan[i]=255;
    Cut c=Cut::of(p,plan[i]);
    bodies+=c.count()-1;links+=c.links();
    if(bodies>MAX_N||links>MAX_CONNECTIONS)return -1;

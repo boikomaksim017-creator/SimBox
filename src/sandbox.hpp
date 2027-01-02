@@ -704,12 +704,19 @@ inline void Application::studioUI(){
   if(btn(x+217,y+8,63,29,"Объекты",0,12)){m.chooseObject(1);m.orientation=0;}
  }
  for(int k=0;k<materialCount;k++){
-  float a=x+11+(k%2)*136,b=y+45+(k/2)*41;
+  int slot=k==tempered?5:k>4?k+1:k;
+  float a=x+11+(slot<6?(slot%2)*136:(slot-6)*91),b=y+45+minv(3,slot/2)*41;
+  float size=slot<6?130:85;
   bool active=!m.brush.recipe&&m.brush.surface.kind==k;
-  box(a,b,130,36,active?orange:hover(a,b,130,36)?0x516070:well,6);
-  if(active)box(a+1.5f,b+1.5f,127,33,0x382a22,5);
-  swatch(a+20,b+18,palette[k].rgb);label(a+39,b+18,palette[k].title,14,active?orange:white);
-  if(clicked(a,b,130,36))setMaterial(k);
+  box(a,b,size,36,active?orange:hover(a,b,size,36)?0x516070:well,6);
+  if(active)box(a+1.5f,b+1.5f,size-3,33,0x382a22,5);
+  swatch(a+(slot<6?17:13),b+18,palette[k].rgb);
+  const char* text=k==annealed?"Стекло обыч.":palette[k].title;
+  label(a+(slot<6?32:25),b+18,text,slot<4?14:12,active?orange:white);
+  if(clicked(a,b,size,36)){
+   setMaterial(k);
+   if(glazing(k))notify(k==annealed?"Незакалённое стекло   /   Крупные острые осколки":"Закалённое стекло   /   Мелкие фрагменты по всему листу");
+  }
  }
  Surface& props=m.brush.surface;
  bool elasticBrush=m.brush.member.kind?options.flex||!scene.hasMembers():m.brush.form==BLOCK&&options.realisticCubes;

@@ -633,7 +633,19 @@ struct Simulation {
    for(int a=0;a<count;a++)if(resolved[a]==j){skip=true;break;}
    if(skip)continue;
    BallSweep sweep{p,displacement-f.v*h,f.v*h,r,f.owner,j,-1,&hit};
-   sweep.box(f.pose.p,f.pose.q,f.half);
+   if(!f.sides){sweep.box(f.pose.p,f.pose.q,f.half);continue;}
+   if(!sweep.near(f.pose.p,f.radius))continue;
+   V mid=f.pose.p,z=f.axis[2]*f.half.z;
+   for(int a=0;a<f.sides;a++){
+    V x=mid+f.corner(a),y=mid+f.corner((a+1)%f.sides);
+    for(float side=-1;side<=1;side+=2){
+     V dz=z*side;
+     sweep.triangle(x+dz,y+dz,mid+dz,mid);
+     sweep.edge(x+dz,y+dz);
+     sweep.accept(sweep.crossing(p-(x+dz),sweep.travel),x+dz);
+    }
+    sweep.edge(x-z,x+z);sweep.triangle(x-z,x+z,y+z,mid);sweep.triangle(x-z,y-z,y+z,mid);
+   }
   }
   return hit;
  }
@@ -739,7 +751,31 @@ struct Simulation {
   float mobility=1/e.mass+inv,j=approach*(1+bounce)/mobility;
   V tangent=relative+nrm*approach;
   V impulse=nrm*j-tangent*minv(1/mobility,opt.friction*mat.friction*j/maxv(1.e-6f,len(tangent)));
-  if(opt.waves()&&id>=0&&hit.fragment<0){
+  if(opt.slabChips()&&id>=0&&hit.fragment<0&&sheet(id)){
+   auto& c=shards.cells[id];V span=scene.span[id];
+   float thickness=minv(span.x,minv(span.y,span.z));
+   float t=thickness*opt.unitScale,r=e.ballRadius()*opt.unitScale;
+   V local=rotate(unturn(now[id].q),arm);
+   float edge=1.e6f;
+   for(int k=1;k<=3;k++)if(component(span,k)>thickness)
+    edge=minv(edge,.5f*component(span,k)-ab(component(local,k)));
+   float strength=materialLaw(mat).tension/40.e6f*opt.strength;
+   // Effective initiation work in joules. Surface compression raises
+   // the face threshold. Close to a free edge less bending is needed.
+   float limit=8.f*strength*strength*(t/.01f)*(t/.01f)*(.72f+minv(2.f,r/.14f))
+              *(.42f+.58f*clamp(edge/(e.ballRadius()+thickness),0.f,1.f));
+   float work=.5f*approach*approach*opt.unitScale*opt.unitScale/mobility;
+   float load=root(work/maxv(1.e-6f,limit));
+   if(load>c.glassLoad){c.contact=arm;c.normal=nrm*(-1);c.glassLoad=load;c.patch=e.ballRadius();}
+   if(load>=1&&shards.room(8)){
+    // Only the loaded patch initially follows the ball. Bound the
+    // impulse by the sticking impulse of the intact body.
+    float radius=e.ballRadius()+.72f*thickness;
+    float fraction=clamp(3.14159265f*radius*radius*thickness/(span.x*span.y*span.z),.012f,1.f);
+    j=approach/(mobility+(1/fraction-1)/body[id].kg);
+    impulse=nrm*j;
+   }
+  }else if(opt.waves()&&id>=0&&hit.fragment<0){
    crush(e,id,arm,relative,nrm,approach,mobility,opt.friction*mat.friction,j,impulse);
    if(pendingShock)shockStart=maxv(shockStart,ball.time);
   }
@@ -796,7 +832,7 @@ struct Simulation {
     ledger.contacts+=-work-irreversible;
    }else shards.energy.contacts-=work;
   }
-  if(opt.slabChips()&&id>=0&&hit.fragment<0&&scene.member[id].kind==SLAB){
+  if(opt.slabChips()&&id>=0&&hit.fragment<0&&(scene.member[id].kind==SLAB||sheet(id))){
    auto& c=shards.cells[id];auto& a=body[id];
    V torque=cross(arm,impulse);
    float loss=-dot(relative,impulse)-.5f*((1/e.mass+1/a.kg)*dot(impulse,impulse)

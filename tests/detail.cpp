@@ -104,10 +104,13 @@ static void repeat(){
 static void material(int kind,int limit){
  setup();opt.subdivide(1);opt.detail.limit=limit;opt.detail.depth=1;
  scene.surface[0]=palette[kind].paint.surface;
+ if(glazing(kind)){scene.span[0]={.5f,.5f,.2f};scene.fromDensity(0);}
  assert(sim.begin(scene,opt));
  auto& b=sim.body[0];auto& d=sim.lattice.debris;
  b.vx=2;b.vy=-3;b.vz=4;b.omega={.8f,1.3f,-3.1f};b.hit=70;
- assert(sim.slabStep(.001f,1)&&d.used==0); // still attached
+ if(glazing(kind))b.hit=0;
+ assert(sim.slabStep(.001f,1)&&d.used==0);
+ b.hit=70;
  for(int k=sim.mesh.firstJoint;k<sim.scene.jointCount;k++){
   auto& link=sim.scene.joints[k];
   if(!link.a||!link.b)sim.connections.brokenAt[k]=.001;
@@ -125,7 +128,7 @@ static void material(int kind,int limit){
   Particle p=old;p.radii=axis3(f.half);p.kg=f.mass;orient(p,f.pose.q);
   spin+=Connections::Tensor::of(p).apply(f.spin)+cross(r,f.v*f.mass);
   if(kind==2)assert(f.half.x>f.half.y&&f.half.x>f.half.z);
-  if(kind==4)assert(f.half.z<maxv(f.half.x,f.half.y));
+  if(glazing(kind))assert(f.sides>=3&&f.sides<=12&&ab(f.half.z-.1f)<.00001f);
  }
  assert(ab(float(kg)-old.kg)<.0001f&&len(center)<.0001f);
  assert(len(linear-vel(old)*old.kg)<.0005f&&len(spin-angular)<.0005f);
@@ -139,7 +142,7 @@ static void material(int kind,int limit){
  sim.hash(sim.body);float vz=f.v.z;
  sim.shardContact(d,f);
  assert(f.v.z>vz&&plate.vz<0&&ab((f.v.z-vz)*f.mass+plate.vz*plate.kg)<.0001f);
- f.pose.p={0,f.half.y,0};f.v={0,-1,0};f.spin={};d.ground(f);
+ f.pose.p={0,f.support({0,-1,0}),0};f.v={0,-1,0};f.spin={};d.ground(f);
  assert(f.v.y>=-.00001f);
  f.pose.p={50,5,50};f.v={};
  auto hit=sim.sweepBall({50,5,49},{0,0,2},.002f,.01f);
@@ -148,9 +151,79 @@ static void material(int kind,int limit){
  assert(!sim.shatter(2,4)&&!d.cells[2].retired&&sim.body[2].pinned==0);
  sim.stop();
 }
+static void glazingTest(){
+ auto& s=scene;auto& o=opt;
+ o.defaults();s.make(3);
+ o.duration=1;o.rate=240;o.hz=480;o.quality=1;o.flex=Options::waveModel;o.subdivide(1);
+ s.count=2;
+ auto add=[&](int mat,V center,V size,bool pane=false){
+  int i=s.n;s.add(i*2-10,1,1);
+  Paint p=palette[mat].paint;p.form=CUBOID;p.span=size;
+  if(pane){p.member.kind=SLAB;p.member.align(3);}
+  p.shift=center-solidCenter(s.home[i],p);s.set(i,p);s.fromDensity(i);
+ };
+ for(int k=0;k<2;k++){
+  float x=k? .875f:-.875f;
+  add(k?8:4,{x,.754f,0},{1.5f,1.5f,.01f},true);
+  s.events[k]={{x+.046f,.80f,2.1f},{0,0,-1},0,0,.18f,.5f,28,1,.10f};
+ }
+ for(int k=0;k<2;k++){
+  float x=k? .875f:-.875f;
+  add(2,{x-.48f,.33f,-.89f},{.28f,.65f,.29f});
+  add(1,{x-.48f,.834f,-.89f},{.275f,.34f,.275f});
+  add(3,{x+.43f,.253f,-.9f},{.39f,.50f,.32f});
+ }
+ assert(file.encode(s,o)&&file.verify(file.size()));
+ if(getenv("SIMBOX_PACKAGE_EXAMPLES")){
+  const char* name="SimBox-Glass.sbx";
+  int i=0;do{file.path[i]=PathChar(name[i]);}while(name[i++]);
+  assert(!file.exists()&&file.write()&&file.read());
+ }
+ Options settings={};settings.defaults();file.unpack(copy,settings);
+ assert(copy.surface[0].kind==annealed&&copy.surface[1].kind==tempered);
+ assert(settings.slabChips()&&copy.kg[0]==copy.kg[1]);
+ assert(materialLaw(copy.surface[0]).E==materialLaw(copy.surface[1]).E);
+ assert(materialLaw(copy.surface[0]).tension<materialLaw(copy.surface[1]).tension);
+ for(int mode=0;mode<4;mode++){
+  file.unpack(copy,settings);
+  for(int k=0;k<2;k++){
+   auto& e=copy.events[k];e.delay=0;e.p.z=.5f;
+   if(mode==0)e.speed=10;
+   if(mode==2)e.p.x+=.66f;
+   if(mode==3){e.speed=115;e.mass=95;e.diameter=.337f;copy.span[k].z=.14f;copy.fromDensity(k);}
+  }
+  if(!sim.begin(copy,settings)){fprintf(stderr,"%s mode=%d\n",sim.error,mode);assert(false);}
+  assert(sim.n==copy.n);
+  auto& d=sim.lattice.debris;
+  while(sim.tick<(mode==0?30:mode==3?6:15))assert(sim.step());
+  assert(!d.blocked&&d.cells[0].retired&&d.cells[1].retired==(mode!=0));
+  assert(d.cells[0].leaves>8&&(mode==0||d.cells[1].leaves>3*d.cells[0].leaves));
+  double area[2]={},kg[2]={};int longShards[2]={};
+  for(int j=0;j<d.used;j++){
+   auto& f=d.parts[j];int id=f.owner;
+   assert(id>=0&&id<2&&f.sides>=3&&f.sides<=12&&!f.dead&&f.mass>0);
+   assert(ab(2*f.half.z-copy.span[id].z)<.00001f);
+   if(f.half.x>3*f.half.y)longShards[id]++;
+   for(int a=0;a<f.sides;a++){
+    auto p=f.edge[a],q=f.edge[(a+1)%f.sides];
+    area[id]+=.5*(p.x*q.y-q.x*p.y);
+   }
+   kg[id]+=f.mass;
+  }
+  assert(longShards[0]>0);
+  for(int i=0;i<2;i++)if(d.cells[i].retired){
+   assert(ab(float(area[i])-2.25f)<.0001f&&ab(float(kg[i])-copy.kg[i])<.001f);
+   double t=double(d.cells[i].born)/sim.opt.clockHz();
+   assert(d.sample(t,settings.rate)&&d.track.visible>0);
+   assert(!d.replaced(i,t-.00001)&&d.replaced(i,t));
+  }
+  sim.stop();
+ }
+ puts("Glass: weak, strong, near edge, thick pane, area and mass PASS");
+}
 int main(){
- sim.detect();mesh();repeat();
- for(int k=0;k<8;k++)material(k,8);
+ sim.detect();mesh();repeat();glazingTest();
+ for(int k=0;k<materialCount;k++)material(k,8);
  puts("SBX24, section counts, mass, disk resume, causal debris, vacuum and seek PASS");
- puts("Slab replacement, 8 materials, momentum, energy, limit and attached section PASS");
+ puts("Slab replacement, 9 materials, momentum, energy, limit and attached section PASS");
 }

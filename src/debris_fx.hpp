@@ -93,7 +93,7 @@ struct DebrisFx {
    if(b.time>time||(b.secondary&&!style.secondary))continue;
    int mat=scene.surface[b.owner].kind;
    float age=float(time-b.time),power=b.power;
-   float factor=mat==5||mat==3?0.f:mat==4?1.18f:1.f;
+   float factor=mat==5||mat==3?0.f:glazing(mat)?1.18f:1.f;
    int n=settings.slabChips()?0:int((b.secondary?18.f:144.f)*factor*power*style.chips*.01f+.5f);
    for(int k=0;k<n&&visible<2800;k++){
     u32 seed=b.seed+127u*k;
@@ -101,7 +101,7 @@ struct DebrisFx {
     float size=(.009f+.057f*r*r)*style.size*.01f*(.58f+.62f*power);
     V half={size*(.6f+.8f*rnd(seed+4)),size*(.28f+.47f*rnd(seed+5)),size*(.58f+.53f*rnd(seed+6))};
     if(mat==2){half.x*=2.15f;half.y*=.56f;half.z*=.43f;}
-    if(mat==4||mat==3)half.y*=.23f;
+    if(glazing(mat)||mat==3)half.y*=.23f;
     V random=unit({rnd(seed+1)-.5f,rnd(seed+2)-.43f,rnd(seed+3)-.5f});
     V dir=unit(random+b.dir*(rnd(seed+8)<.4f?-.82f:1.04f));
     if(b.floor)dir.y=ab(dir.y)*.73f;
@@ -119,7 +119,7 @@ struct DebrisFx {
     piece(b.owner,{p*(1/u),rot},half*(1/u),seed,0);visible++;
    }
    if(!style.dust||air<=0||mat==3||mat==5||age>=style.seconds)continue;
-   V tint=mat==1?V{.78f,.48f,.32f}:mat==2?V{.81f,.65f,.43f}:mat==4||mat==7?V{.78f,.91f,.96f}:V{.63f,.59f,.54f};
+   V tint=mat==1?V{.78f,.48f,.32f}:mat==2?V{.81f,.65f,.43f}:glazing(mat)||mat==7?V{.78f,.91f,.96f}:V{.63f,.59f,.54f};
    int amount=b.secondary?3:12+int(power*26);
    for(int k=0;k<amount&&clouds<1200;k++){
     u32 seed=b.seed+73*k;
@@ -133,7 +133,7 @@ struct DebrisFx {
     p.y+=age*(.16f+.28f*rnd(seed+5))-.16f*age*f;
     float size=(.18f+1.02f*power)*(.4f+.75f*rnd(seed+6))*(.21f+1.24f*root(f)+.53f*minv(1.f,age*5));
     p.y=maxv(size*.16f,p.y);
-    float opacity=(mat==4?.12f:mat==7?.46f:1.f)*(settings.slabChips()?.54f:1.f)*(.17f+.29f*power)*minv(1.f,air)*(1-f)*(1-f)*style.dust*.01f;
+    float opacity=(glazing(mat)?.12f:mat==7?.46f:1.f)*(settings.slabChips()?.54f:1.f)*(.17f+.29f*power)*minv(1.f,air)*(1-f)*(1-f)*style.dust*.01f;
     auto& fx=mist[clouds++];fx={};fx.pose.p=p*(1/u);fx.half=size/u;fx.shade=opacity;fx.mode=-3;
     fx.nodes[1]=tint*(.72f+.42f*rnd(seed+9));fx.detail.w=rnd(seed+14);
    }

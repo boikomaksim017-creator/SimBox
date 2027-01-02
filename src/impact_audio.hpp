@@ -24,7 +24,7 @@ struct ImpactAudio {
   for(int j=log.first(start+count*double(speed)/rate)-1;j>=0;j--){
    auto& c=log.cues[j];if(start-c.time>.46)break;
    bool joint=c.type==FASTENER_BREAK;
-   bool glass=c.kind==4||c.kind==7;
+   bool glass=glazing(c.kind)||c.kind==7;
    bool ring=glass||c.kind==3||c.type==SPARK;
    bool scrape=c.type==SCRAPE||c.type==SPARK;
    float life=joint?.18f:ring?.36f:scrape?.24f:c.type==CRACK?.075f:.17f;

@@ -272,7 +272,9 @@ struct Options{
 constexpr float defaultDiameter=.36f;
 // Reference densities in kg/m³. Legacy block masses are deliberately
 // independent, so opening an existing experiment never changes its load.
-constexpr float densities[]={2400,1800,650,7850,2500,1100,2700,917};
+constexpr int materialCount=9,annealed=4,tempered=8;
+constexpr bool glazing(int kind){return kind==annealed||kind==tempered;}
+constexpr float densities[materialCount]={2400,1800,650,7850,2500,1100,2700,917,2500};
 enum BodyForm {BLOCK,SPHERE,PRISM,PRISM_X,CUBOID};
 inline bool prismForm(int form){return form==PRISM||form==PRISM_X;}
 inline const char* formTitle(int shape){
@@ -303,11 +305,11 @@ struct Event {
  BallSpec ball;
  bool manual()const{return !material&&!ball.rho;}
  float massKg()const{
-  return material>0&&material<=8?volume(SPHERE,2*ballRadius())*densities[material-1]:ball.rho>0?volume(SPHERE,2*ballRadius())*ball.rho:mass;
+  return material>0&&material<=materialCount?volume(SPHERE,2*ballRadius())*densities[material-1]:ball.rho>0?volume(SPHERE,2*ballRadius())*ball.rho:mass;
  }
  float density()const{return massKg()/volume(SPHERE,2*ballRadius());}
  bool validBall(Limits limits=Limits::standard())const{
-  return material>=0&&material<=8&&ball.valid()&&(!manual()||(mass>=.001f&&mass<=limits.mass))&&
+  return material>=0&&material<=materialCount&&ball.valid()&&(!manual()||(mass>=.001f&&mass<=limits.mass))&&
    speed>=.1f&&speed<=limits.speed&&ballRadius()>=.025f&&ballRadius()<=limits.diameter*.5f&&
    (!diameter||diameter>=.05f)&&delay>=0&&delay<=5&&ab(len(dir)-1)<.001f;
  }
@@ -362,17 +364,18 @@ struct Paint {
    span.y>=.0099f&&span.y<=64*pitch&&span.z>=.0099f&&span.z<=80*pitch);
  }
 };
-constexpr int materialCount=8;
+
 struct Material {const char* title;u32 rgb;Paint paint;};
 constexpr Material palette[materialCount]={
  {"Бетон",   0xcbbda9,{{0,1,1,.58f,.24f},48}},
  {"Кирпич",  0xc26c4e,{{1,.75f,.8f,.68f,.13f},36}},
  {"Дерево",  0xd79c54,{{2,1.3f,.72f,.5f,.32f},14}},
  {"Сталь",   0x7394af,{{3,3.8f,3.2f,.37f,.29f},157}},
- {"Стекло",  0x72d2d6,{{4,.32f,.28f,.22f,.17f},50}},
+ {"Стекло",  0x94d1dc,{{4,.32f,.28f,.22f,.17f},50}},
  {"Резина",  0x404859,{{5,.65f,1.4f,1.15f,.84f},22}},
  {"Камень",  0x938983,{{6,.48f,1.8f,.81f,.08f},54}},
- {"Лёд",     0xb9e8ff,{{7,.23f,.38f,.04f,.16f},18}}
+ {"Лёд",     0xb9e8ff,{{7,.23f,.38f,.04f,.16f},18}},
+ {"Стекло закал.",0x6bb2bf,{{8,.88f,.84f,.22f,.17f},50}}
 };
 #include "world_material.hpp"
 inline bool samePaint(Paint a,Paint b){
@@ -384,7 +387,7 @@ inline bool samePaint(Paint a,Paint b){
  if(a.form==CUBOID&&(a.span.x!=b.span.x||a.span.y!=b.span.y||a.span.z!=b.span.z))return false;
  return a.recipe==b.recipe&&a.part==b.part&&a.form==b.form&&a.kg==b.kg&&x.kind==y.kind&&x.bond==y.bond&&x.hardness==y.hardness&&x.friction==y.friction&&x.restitution==y.restitution;
 }
-// Slots are local to the map. Physics always indexes the eight base
+// Slots are local to the map. Physics always indexes the base
 // failure laws, never an arbitrary user-defined slot number.
 struct Recipe {
  char name[36];

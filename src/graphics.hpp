@@ -197,7 +197,7 @@ vec3 shardPoint(vec3 p){
    v.x*=1.-(.15+.31*fibre.x+.24*p.y*sign(t))*face.x;
    v.y*=.89-.11*face.x+.12*skew.x*t;
   }
- }else if(int(stone.w)==4){
+ }else if(int(stone.w)==4||int(stone.w)==8){
   // Sharp edge and an asymmetric point. Keep both optical faces
   // planar across all triangles so a highlight travels as one.
   float tipSide=detail.w>.5?1.:-1.;
@@ -242,6 +242,10 @@ vec3 shardPoint(vec3 p){
  if(degree==3.&&(int(nodes[2].y)&(1<<corner))!=0)v*=.48;
  return position+rot(v*nodes[0]);
 }
+vec2 sbPaneCorner(int j){
+ int a=2*j,b=a+1;
+ return vec2(nodes[a/3][a%3],nodes[b/3][b%3]);
+}
 void main(){
  chipped=0.;
  bool rim=stone.x< -1.5;
@@ -274,7 +278,7 @@ void main(){
   world=position+stone.x*(x*r+y*u);normal=forward.xyz;p=vec3(x,y,0.);
  }
  else if(stone.w<0.){world=vec3(x*180.,position.y,y*180.);normal=vec3(0.,1.,0.);}
- else if(stone.w>=8.){
+ else if(stone.w>=9.){
   int tile=gl_VertexID/6;
   float az=(float(tile%40)+.5*(1.+x))*6.28318531/40.;
   float lat=((float(tile/40)+.5*(1.+y))/24.-.5)*3.14159265;
@@ -286,6 +290,18 @@ void main(){
   surfaceAxis=0;fractureData.y=1.;chipped=1.;
  }
  else if(rim){world=rimPoint(p);normal=n;}
+ else if(shard&&detail.z==6.){
+  // Each sector has two cap triangles and a two-triangle edge.
+  int sides=int(detail.y),edgeIndex=gl_VertexID/12,idx=gl_VertexID%12;
+  vec2 start=sbPaneCorner(edgeIndex%sides),end=sbPaneCorner((edgeIndex+1)%sides);
+  vec2 coord=idx<6?(idx%3==0?vec2(0.):idx%3==1?start:end):(x<0.?start:end);
+  float side=idx<6?(idx<3?-1.:1.):y;
+  if(edgeIndex>=sides){coord=vec2(0.);side=0.;}
+  world=position+rot(vec3(coord,detail.x*side));
+  normal=rot(idx<6?vec3(0.,0.,side):normalize(vec3(end.y-start.y,start.x-end.x,0.)+vec3(0.,0.,1.e-9)));
+  p=vec3(idx<6&&idx%3==0?1.:0.,idx<6?0.:1.,side);
+  fractureData=vec4(0.,0.,6.,detail.w);
+ }
  else if(shard){world=shardPoint(p);normal=n;}
  else if(stone.x<0.){
   world=cornerAt(p);
@@ -399,7 +415,7 @@ float shade(){
 // silhouette. Measure it in pixels to keep even a small shot legible.
 vec3 sbSelection(vec3 base,vec3 n){
  float pixels;
- if(meta.w>=8.){
+ if(meta.w>=9.){
   float facing=dot(normalize(eye.xyz-world),n);
   float edge=facing*facing;
   pixels=edge/max(fwidth(edge),.00001);
@@ -434,6 +450,30 @@ void main(){
  vec3 sun=normalize(vec3(-.59,1.,.8));
  float lighting=shade()*min(1.,1.24*max(dot(n,sun),0.));
  float distanceToEye=length(eye.xyz-world);
+ if((int(meta.w)==4||int(meta.w)==8)&&paintColor.w<1.5&&meta.z<3.&&
+    (fractureData.z==6.||meta.x>=-1.)){
+  vec3 ray=normalize(world-eye.xyz),rr=reflect(ray,n);
+  float grazing=pow(1.-clamp(abs(dot(n,ray)),0.,1.),4.);
+  bool shard=fractureData.z==6.;
+  float line;
+  if(shard)line=localPos.y>.5?0.:abs(localPos.x)/max(.000001,fwidth(localPos.x));
+  else{
+   vec3 gap=(1.-abs(localPos))/max(fwidth(localPos),vec3(.000001));
+   line=min(max(gap.x,gap.y),min(max(gap.x,gap.z),max(gap.y,gap.z)));
+  }
+  float lip=1.-smoothstep(.15,1.08,line);
+  float sheen=pow(max(0.,dot(rr,sun)),80.);
+  float strip=1.-smoothstep(.01,.12,abs(rr.y-.19));
+  vec3 tint=paintColor.w>0.?paintColor.rgb:vec3(.43,.79,.84);
+  vec3 sky=mix(vec3(.18,.28,.32),vec3(.82,.93,.99),smoothstep(.0,.13,rr.y));
+  vec3 base=mix(tint,sky,.30+.50*grazing)+.45*strip+.86*sheen;
+  vec3 cut=mix(vec3(.035,.22,.24),vec3(.84,1.,1.),smoothstep(.12,.49,rr.y+.16*fractureData.w));
+  if(shard&&localPos.y>.5)cut=mix(vec3(.05,.29,.31),vec3(.8,.96,1.),clamp(.19+.7*lighting+.32*n.y,0.,1.));
+  float alpha=clamp((shard?.145:.084)+.68*grazing+.32*strip+.6*sheen,.07,.87);
+  c=mix(base,cut,lip);
+  if(meta.z>0.)c=mix(c,meta.z==1.?vec3(1.,.44,.09):vec3(.06,.91,.85),.7);
+  color=vec4(c,mix(alpha,.88,lip));return;
+ }
  if(meta.w<0.){
   vec2 uv=world.xz/workspace.z;
   vec2 cells=world.xz/.60-workspace.xy+.5;
@@ -477,7 +517,7 @@ void main(){
   // brightness is needed for shape, contact shadows and depth.
   c=paintColor.rgb*(.80+.15*lighting+.05*max(0.,n.y));
   if(meta.z==1.)c=sbSelection(c,n);
- }else if(meta.w>=8.){
+ }else if(meta.w>=9.){
   vec3 viewDir=normalize(eye.xyz-world);
   // Object-space grain and sky/ground reflections stay stable on rewind.
   int mat=int(meta.w)-9;
@@ -493,7 +533,7 @@ void main(){
    coat=vec3(.72,.445,.218)*(.91+.085*sin(85.*growth)+.05*grit);gloss=.29;metal=0.;
   }
   if(mat==3){coat=vec3(.55,.59,.65)+.035*grit;gloss=.76;metal=.87;}
-  if(mat==4){coat=vec3(.29,.64,.68);gloss=.98;metal=.23;}
+  if(mat==4||mat==8){coat=vec3(.29,.64,.68);gloss=.98;metal=.23;}
   if(mat==5){coat=vec3(.119,.13,.15)+.025*grit;gloss=.14;metal=0.;}
   if(mat==6){coat=vec3(.51,.472,.435)+.25*grit+.15*patches;gloss=.13;metal=0.;}
   if(mat==7){coat=vec3(.59,.805,.89)+.075*patches;gloss=.74;metal=.1;}
@@ -547,7 +587,7 @@ void main(){
    c+=mix(vec3(-.052),vec3(.11,.125,.146),smoothstep(-.2,.25,horizon));
    c+=.09*bare*pow(max(0.,1.-abs(horizon-.31)),6.);
   }
-  if(mat==4)albedo=vec3(.41,1.05,1.26);
+  if(mat==4||mat==8)albedo=vec3(.41,1.05,1.26);
   if(mat==5)albedo=vec3(.23,.27,.39);
   if(mat==6)albedo=vec3(.66,.65,.68)+grain*2.;
   if(mat==7)albedo=vec3(.75,1.14,1.38);
@@ -597,7 +637,7 @@ void main(){
    }else if(mat==2){
     c*=1.-.23*abs(localPos.x);
     c+=vec3(.10,.059,.022)*step(.76,abs(localPos.x));
-   }else if(mat==4){
+   }else if(mat==4||mat==8){
     vec3 reflected=reflect(normalize(world-eye.xyz),n);
     float band=smoothstep(.12,.22,reflected.y);
     vec3 glass=paintColor.w>0.?paintColor.rgb:vec3(.29,.80,.85);
@@ -642,7 +682,7 @@ void main(){
  }
  c=mix(c,vec3(.795,.884,.968),mist.z*smoothstep(mist.x,mist.y,distanceToEye));
  float opacity=paintColor.w>0.&&paintColor.w<.5?paintColor.w:1.;
- if(meta.x== -1.25&&int(meta.w)==4&&paintColor.w<1.5){
+ if(meta.x== -1.25&&(int(meta.w)==4||int(meta.w)==8)&&paintColor.w<1.5){
   opacity=.41+.52*pow(1.-clamp(abs(dot(n,normalize(eye.xyz-world))),0.,1.),2.);
  }
  color=vec4(c,opacity);
@@ -843,7 +883,7 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
     float opacity=sparks?fade:minv(.11f,.014f+.055f*strength)*fade*fade*minv(1.f,air);
     auto& fx=out[count++];fx={};fx.pose.p=p;fx.half=size;fx.shade=opacity;fx.mode=sparks?-4.f:-3.f;
     fx.nodes[0]=v+V{0,-9.8f*age,0};
-    fx.nodes[1]=c.kind==1?V{.8f,.49f,.31f}:c.kind==4||c.kind==7?V{.79f,.95f,1}:V{.84f,.78f,.69f};
+    fx.nodes[1]=c.kind==1?V{.8f,.49f,.31f}:glazing(c.kind)||c.kind==7?V{.79f,.95f,1}:V{.84f,.78f,.69f};
    }
   }
   return count;
@@ -932,7 +972,7 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
    auto e=live?scene.events[k]:scene.inWorld(scene.events[k]);if(!e.projectile)continue;
    if(flights&&(!flights[k].count||time<e.delay))continue;
    V center=flights?flights[k].sample(time,live?*settings:scene.inWorld(*settings)).p:launch(e).p;
-   balls[shots++]={{center,{0,0,0,1}},e.ballRadius(),1,k==selectedShot?1.f:0.f,float(8+e.material)};
+   balls[shots++]={{center,{0,0,0,1}},e.ballRadius(),1,k==selectedShot?1.f:0.f,float(e.material?8+e.material:18)};
    if(scene.recipes.has(e.ball.recipe)){
     balls[shots-1].mode=float(9+scene.recipes.get(e.ball.recipe).surface.kind);
     balls[shots-1].tint=tint(e.ball.recipe);
@@ -1064,6 +1104,8 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
      if(scene.surface[i].kind==2&&(edge.splits[0].x||edge.splits[1].x)){
       Instance tmp=rims[woodEnds];rims[woodEnds++]=edge;edge=tmp;
      }
+    }else if(glazing(scene.surface[i].kind)&&!bodyColors){
+     panes[glass++]=all[n];panes[glass-1].mode=float(scene.surface[i].kind);
     }else n++;
    }
   }
@@ -1076,16 +1118,21 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
   // This scratch range is reused for particles after both solid passes.
   int fragments=0,slivers=0,glassChips=0;
   Instance* tail=all+sizeof(all)/sizeof(*all);
-  auto piece=[&](int owner,Pose at,V half,u32 seed,int missing){
+  auto piece=[&](int owner,Pose at,V half,u32 seed,int missing,const ShardWorld::Fragment* shape=nullptr){
    int kind=scene.surface[owner].kind;
    auto& obj=(kind==2||kind==3)?*(tail-++slivers):all[n+1+fragments++];
    obj={at,-1.25f,.83f+.21f*rnd(seed),selected==owner?1.f:0.f,float(kind)};
    obj.tint=bodyTint(owner);obj.detail={0,63,1,rnd(seed+1)};
-   if(!physical&&(kind==4||kind==7))half.z*=.38f+.62f*rnd(seed+31);
+   if(!physical&&(glazing(kind)||kind==7))half.z*=.38f+.62f*rnd(seed+31);
    obj.nodes[0]=half;
    obj.nodes[1]=unit({rnd(seed+2)-.5f,rnd(seed+3)-.5f,rnd(seed+4)-.5f});
    obj.nodes[2]={minv(1.25f,laws[kind].roughness*3.2f),float(missing),0};
-   if(kind==4&&!bodyColors){
+   if(shape&&shape->sides){
+    obj.detail={shape->half.z,float(shape->sides),6,rnd(seed+1)};
+    static_assert(sizeof(shape->edge)==sizeof(obj.nodes));
+    memcpy(obj.nodes,shape->edge,sizeof(obj.nodes));
+   }
+   if(glazing(kind)&&!bodyColors){
     auto& first=all[n+1+glassChips++];
     Instance temp=first;first=obj;obj=temp;
    }
@@ -1102,11 +1149,11 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
    if(live){
     for(int k=0;k<d->used;k++){
      const auto& a=d->parts[k];
-     if(!a.dead)piece(a.owner,a.pose,a.half,u32(a.seed)*97,a.cornerBit);
+     if(!a.dead)piece(a.owner,a.pose,a.half,u32(a.seed)*97,a.cornerBit,&a);
     }
    }else for(int k=0;k<d->track.visible;k++){
     const auto& sample=d->track.view[k];auto& a=d->parts[sample.id];
-    piece(a.owner,sample.pose,a.half,u32(a.seed)*97,a.cornerBit);
+    piece(a.owner,sample.pose,a.half,u32(a.seed)*97,a.cornerBit,&a);
    }
   }else if(cells){
    constexpr float r=NodeLattice::chip;
@@ -1165,7 +1212,7 @@ void main(){color=vec4(mix(vec3(.795,.884,.968),vec3(.49,.70,.90),smoothstep(.42
   };
   glEnable(0x0b71);glDisable(0x0be2);glBindFramebuffer(0x8d40,fb);glViewport(0,0,2048,2048);
   glClear(0x100);glUseProgram(shadow);glUniform1i(glGetUniformLocation(shadow,"pass"),1);
-  drawDetails(0);
+  drawDetails(glassChips);
   glBufferData(0x8892,sizeof(Instance)*(n+1+pending),all,0x88e0);
   glDrawArraysInstanced(4,0,36,n);
   glBindFramebuffer(0x8d40,target);glViewport(0,0,w,h);

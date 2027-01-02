@@ -1,6 +1,13 @@
 // Part of Simulation. The body remains addressable for plots, but a
 // converted section ceases to be a collider. Its children own all its mass.
 using Shard=ShardWorld::Fragment;
+bool sheet(int i)const{
+ if(!glazing(scene.surface[i].kind))return false;
+ if(scene.member[i].kind==SLAB)return true;
+ if(scene.form[i]!=CUBOID||scene.member[i].kind)return false;
+ V s=scene.span[i];float t=minv(s.x,minv(s.y,s.z));
+ return 4*t<=s.x+s.y+s.z-maxv(s.x,maxv(s.y,s.z))-t;
+}
 void shardContact(ShardWorld& debris,Shard& f){
  Particle shape={};shape.form=CUBOID;shape.radii=axis3(f.half);
  for(int k=0;k<3;k++)shape.axis[k]=axis3(f.axis[k]);
@@ -44,37 +51,53 @@ bool shatter(int i,float load){
  if(kind==2){
   if(h.y>h.x)turn({0,0,1},h.x,h.y);
   if(h.z>h.x)turn({0,1,0},h.x,h.z);
- }else if(kind==4){
+ }else if(glazing(kind)){
   if(h.x<h.z)turn({0,1,0},h.x,h.z);
   if(h.y<h.z)turn({1,0,0},h.y,h.z);
  }
- int first=d.used;
- d.splitLayer(parent,load,nullptr,0);
- // Refine only highly loaded cells. A coarse child survives at the
- // limit, so no mass disappears even when the mesh budget runs out.
- int depth=minv(3,opt.detail.depth);
- for(int j=first;j<d.used;j++){
-  auto& p=d.parts[j];if(p.level>=depth)continue;
-  float score=p.residual*(.58f+.84f*rnd(103*j+79))*(kind==6?.64f:kind==2?.52f:1.f);
-  if(score<.52f||minv(p.half.x,minv(p.half.y,p.half.z))*opt.unitScale<.016f)continue;
-  if(!d.room(7)){d.blocked++;break;}
-  p.retireAt(d.substep);d.splitLayer(p,p.residual,nullptr,0);
- }
- // Radial separation is orthogonal to rigid rotation and the offsets
- // sum to zero by mass. Fund it only from this contact's dissipated work.
- double moment=0;
- for(int k=first;k<d.used;k++)if(!d.parts[k].dead){
-  auto& f=d.parts[k];V r=f.pose.p-parent.pose.p;moment+=f.mass*dot(r,r);
- }
- // Evaluate about the computed centroid as well, so floating point
- // cancellation at large map coordinates cannot impart net momentum.
- V shift={};
- for(int k=first;k<d.used;k++)if(!d.parts[k].dead){
-  auto& f=d.parts[k];shift+=(f.pose.p-parent.pose.p)*(f.mass/parent.mass);
- }
- float rate=root(float(.16*c.compaction/maxv(moment,1.e-10)));
- for(int k=first;k<d.used;k++)if(!d.parts[k].dead){
-  auto& f=d.parts[k];f.v+=(f.pose.p-parent.pose.p-shift)*rate;
+ if(glazing(kind)){
+  if(!d.pane(parent,load)){d.blocked++;return false;}
+  // Once the substrate has fragmented its fasteners no longer have
+  // a body to constrain. Record seat failure at the actual anchor.
+  bool detached=false;
+  for(int k=0;k<connections.firstCut;k++){
+   auto& link=scene.joints[k];
+   if((link.a!=i&&link.b!=i)||connections.brokenAt[k]>=0)continue;
+   connections.breakPoint[k]=now[link.a].p+rotate(connections.delta(now,link.a),connections.seam[k].arm);
+   connections.brokenAt[k]=double(d.substep)/opt.clockHz();
+   connections.damage[k]=1;connections.wear[k].cause=2;
+   connections.broken++;linksLost++;detached=true;
+  }
+  if(detached){refreshSeams();labelComponents();recheck=true;}
+ }else{
+  int first=d.used;
+  d.splitLayer(parent,load,nullptr,0);
+  // Refine only highly loaded cells. A coarse child survives at the
+  // limit, so no mass disappears even when the mesh budget runs out.
+  int depth=minv(3,opt.detail.depth);
+  for(int j=first;j<d.used;j++){
+   auto& p=d.parts[j];if(p.level>=depth)continue;
+   float score=p.residual*(.58f+.84f*rnd(103*j+79))*(kind==6?.64f:kind==2?.52f:1.f);
+   if(score<.52f||minv(p.half.x,minv(p.half.y,p.half.z))*opt.unitScale<.016f)continue;
+   if(!d.room(7)){d.blocked++;break;}
+   p.retireAt(d.substep);d.splitLayer(p,p.residual,nullptr,0);
+  }
+  // Radial separation is orthogonal to rigid rotation and the offsets
+  // sum to zero by mass. Fund it only from this contact's dissipated work.
+  double moment=0;
+  for(int k=first;k<d.used;k++)if(!d.parts[k].dead){
+   auto& f=d.parts[k];V r=f.pose.p-parent.pose.p;moment+=f.mass*dot(r,r);
+  }
+  // Evaluate about the computed centroid as well, so floating point
+  // cancellation at large map coordinates cannot impart net momentum.
+  V shift={};
+  for(int k=first;k<d.used;k++)if(!d.parts[k].dead){
+   auto& f=d.parts[k];shift+=(f.pose.p-parent.pose.p)*(f.mass/parent.mass);
+  }
+  float rate=root(float(.16*c.compaction/maxv(moment,1.e-10)));
+  for(int k=first;k<d.used;k++)if(!d.parts[k].dead){
+   auto& f=d.parts[k];f.v+=(f.pose.p-parent.pose.p-shift)*rate;
+  }
  }
  c.compaction=0;c.retired=true;c.born=d.substep;d.chips++;
  b.pinned=2;b.vx=b.vy=b.vz=0;b.omega={};b.hit=b.strike=b.normalImpulse=0;b.struck=-1;
@@ -92,8 +115,14 @@ bool slabStep(float h,int step){
  }
  for(int i=0;i<n;i++){
   auto& b=body[i];auto& c=d.cells[i];int kind=scene.surface[i].kind;
-  if(b.pinned||b.part||scene.member[i].kind!=SLAB||kind==3||kind==5)continue;
+  if(b.pinned||b.part||(!sheet(i)&&scene.member[i].kind!=SLAB)||kind==3||kind==5)continue;
   float load=maxv(c.direct,b.hit)*opt.unitScale/d.threshold(i);
+  if(glazing(kind)){
+   if(c.patch>0)load=c.glassLoad;
+   if(load>=1&&!b.adjacent[0]&&!structure.degree[i])shatter(i,load);
+   c.glassLoad=0;c.patch=0;c.direct=0;c.compaction=0;
+   continue;
+  }
   if(load>=1&&!b.adjacent[0]&&!structure.degree[i]){
    bool attached=false;
    for(int k=0;k<connections.firstCut;k++){

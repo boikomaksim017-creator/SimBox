@@ -141,9 +141,9 @@ struct FractureLog {
 struct BreakLaw {float impact,wear,creep,roughness;};
 // Peak normal speed in m/s at preset strength, abrasion, delayed damage,
 // and internal roughness. Axial plasticity is solved in the node lattice.
-constexpr BreakLaw laws[8]={
+constexpr BreakLaw laws[materialCount]={
  {12,.95f,.48f,.33f},{9,.78f,.42f,.23f},{13,.28f,.22f,.26f},{38,.06f,.08f,.10f},
- {5,.14f,.12f,.58f},{48,.03f,.05f,.09f},{15,.61f,.26f,.41f},{7,.32f,.33f,.45f}
+ {5,.14f,.12f,.58f},{48,.03f,.05f,.09f},{15,.61f,.26f,.41f},{7,.32f,.33f,.45f},{12,.14f,.12f,.29f}
 };
 inline float fatigueStep(float ratio,float damage,float rate,float dt){
  float stress=maxv(0.f,ratio-.59f);
@@ -174,8 +174,32 @@ struct ShardWorld {
   float mass,radius,peak,wear,age,slideWork,residual,compaction;
   int seed,cornerBit,wornCorner;
   int owner,level,next;bool dead;
+  struct Point{float x,y;} edge[12];
+  byte sides;
+  V corner(int k)const{return axis[0]*edge[k].x+axis[1]*edge[k].y;}
+  V angularMomentum()const{
+   V L={};float h[]={half.x,half.y,half.z};
+   for(int j=0;j<3;j++){
+    float a=h[(j+1)%3],b=h[(j+2)%3];
+    L+=axis[j]*(dot(axis[j],spin)*mass*(a*a+b*b)/3);
+   }
+   return L;
+  }
+  float support(V dir)const{
+   if(!sides)return extent(dir);
+   float h=0;
+   for(int k=0;k<sides;k++)h=maxv(h,dot(dir,corner(k)));
+   return h+half.z*ab(dot(dir,axis[2]));
+  }
   float extent(V d)const{return ab(dot(d,axis[0]))*half.x+ab(dot(d,axis[1]))*half.y+ab(dot(d,axis[2]))*half.z;}
   V arm(V d)const{
+   if(sides){
+    float z=dot(d,axis[2]),best=-1.e20f;
+    for(int k=0;k<sides;k++)best=maxv(best,dot(d,corner(k)));
+    V point={};int count=0;
+    for(int k=0;k<sides;k++)if(dot(d,corner(k))>=best-.0001f*radius){point+=corner(k);count++;}
+    return point*(1.f/count)+axis[2]*(ab(z)<.0001f?0:z>0?half.z:-half.z);
+   }
    // Centroid of the support feature. A face-on collision has no false torque.
    V arm={};float h[]={half.x,half.y,half.z};
    for(int k=0;k<3;k++){
@@ -207,7 +231,7 @@ struct ShardWorld {
  } parts[maxPieces];
  struct Cell {
   float risk,peak,slide,wear,shock,damage,local[8],direct,compaction;bool refined,retired,coarse,localCut;int leaves,born;
-  V sum;
+  V sum,contact,normal;float patch,glassLoad;
  } cells[MAX_N];
  int used,live,hot,splits,secondary,chips,refined,blocked,deepest,wearBreaks,heads[BUCKETS];
  // Size bands avoid treating every fine contact as a half-block pair.
@@ -306,6 +330,7 @@ struct ShardWorld {
   if(k==count)return 1;
   return (2.f*k+.72f*(rnd(seed+217*k)-.5f))/count-1;
  }
+ #include "world_glass.hpp"
  void splitLayer(Fragment parent,float energy,const V* nodal,float release){
   int i=parent.owner,kind=scene->surface[i].kind,start=used;
   cells[i].leaves+=parent.level?7:8;
@@ -317,7 +342,7 @@ struct ShardWorld {
   if(!opt.nodes&&kind==2&&!parent.level){
    nx=1;
    if(parent.half.y>parent.half.z)ny=4;else nz=4;
-  }else if(!opt.nodes&&kind==4){
+  }else if(!opt.nodes&&glazing(kind)){
    // Cut thin slivers from the broad face, with fewer subdivisions
    // through very thin panes to avoid vanishingly small inertias.
    if(parent.half.z*3<minv(parent.half.x,parent.half.y)){
@@ -517,7 +542,7 @@ struct ShardWorld {
   target.react(fix*(-1),impulse*(-1));
  }
  void ground(Fragment& a){
-  V up={0,1,0};float depth=a.extent(up)+.004f-a.pose.p.y;if(depth<=0)return;
+  V up={0,1,0};float depth=a.support({0,-1,0})+.004f-a.pose.p.y;if(depth<=0)return;
   struct Floor {
    float angular(V)const{return 0;}
    void react(V,V){}
@@ -532,11 +557,32 @@ struct ShardWorld {
   auto axis=[&](V d){
    float r=dot(d,d);if(r<1.e-7f)return true;d=d*(1/root(r));
    float s=dot(d,delta),o=a.extent(d)+b.extent(d)-ab(s);
+   if(a.sides||b.sides){
+    V back=d*(-1);
+    float pos=a.support(back)+b.support(d)-s,neg=a.support(d)+b.support(back)+s;
+    s=pos<neg?1.f:-1.f;o=minv(pos,neg);
+   }
    if(o<=0)return false;
    if(o<overlap){overlap=o;normal=s<0?d*(-1):d;}return true;
   };
-  for(int i=0;i<3;i++)if(!axis(a.axis[i])||!axis(b.axis[i]))return;
-  for(V x:a.axis)for(V y:b.axis)if(!axis(cross(x,y)))return;
+  if(a.sides||b.sides){
+   if(!axis(a.axis[2])||!axis(b.axis[2]))return;
+   auto faces=[&](const Fragment& f){
+    if(!f.sides)return axis(f.axis[0])&&axis(f.axis[1]);
+    for(int j=0;j<f.sides;j++)
+     if(!axis(cross(f.axis[2],f.corner((j+1)%f.sides)-f.corner(j))))return false;
+    return true;
+   };
+   if(!faces(a)||!faces(b))return;
+   auto dir=[](const Fragment& f,int j){
+    return !f.sides?f.axis[j]:j==f.sides?f.axis[2]:unit(f.corner((j+1)%f.sides)-f.corner(j));
+   };
+   for(int j=0;j<(a.sides?a.sides+1:3);j++)for(int k=0;k<(b.sides?b.sides+1:3);k++)
+    if(!axis(cross(dir(a,j),dir(b,k))))return;
+  }else{
+   for(int i=0;i<3;i++)if(!axis(a.axis[i])||!axis(b.axis[i]))return;
+   for(V x:a.axis)for(V y:b.axis)if(!axis(cross(x,y)))return;
+  }
   V ra=a.arm(normal*(-1)),rb=b.arm(normal);
   // A common contact point limits artificial torque on glancing impacts.
   V point=(a.pose.p+ra+b.pose.p+rb)*.5f;

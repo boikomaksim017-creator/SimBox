@@ -39,7 +39,7 @@ struct Recovery {
  const char* framesPath()const{return testing?"Test-Frames.sbd":"SimBox-Frames.sbd";}
  const char* scratchPath()const{return testing?"Test-Resume.tmp":"SimBox-Resume.tmp";}
  bool testing;
- static constexpr u32 magic=0x52425853,version=918;
+ static constexpr u32 magic=0x52425853,version=919;
  static constexpr u32 layout=sizeof(Particle)*127+sizeof(Options)*13+sizeof(ShardWorld::Fragment)*31+
                              sizeof(Scene)+sizeof(MapFile::Data)*3+sizeof(Joint)*17;
  bool inspect(bool test=false){
@@ -195,7 +195,7 @@ struct Recovery {
   f.one(d.substep);f.one(d.quota);f.one(d.reserve);f.one(d.time);
   if(!f.ok||d.used<0||d.used>maxPieces)return false;
   f.many(d.cells,n);f.many(d.parts,d.used);
-  if(f.reading)for(int j=0;j<d.used;j++)if(d.parts[j].owner<0||d.parts[j].owner>=n)return false;
+  if(f.reading)for(int j=0;j<d.used;j++)if(d.parts[j].owner<0||d.parts[j].owner>=n||d.parts[j].sides>12)return false;
   f.many(log.marks,n);f.many(log.lost,n);
   if(s.opt.local()){
    auto& r=s.local;

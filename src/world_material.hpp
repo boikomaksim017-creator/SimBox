@@ -23,7 +23,8 @@ constexpr MaterialLaw materialsSI[]={
  {72.e9f,   .22f,  40.e6f,700.e6f, 35.e6f,   0},       // annealed glass
  {3.e6f,    .49f,  15.e6f, 20.e6f,  5.e6f,   0},       // soft rubber, initial tangent
  {53.6e9f,  .17f,15.7e6f,195.5e6f,20.e6f,   0},       // granite
- {10.e9f,   .30f, 1.5e6f,  10.e6f,1.5e6f,   0}        // cold fresh-water ice
+ {10.e9f,   .30f, 1.5e6f,  10.e6f,1.5e6f,   0},       // cold fresh-water ice
+ {72.e9f,   .22f, 120.e6f,700.e6f, 75.e6f,   0}        // thermally tempered glass
 };
 static_assert(sizeof(materialsSI)/sizeof(MaterialLaw)==materialCount);
 inline MaterialLaw materialLaw(Surface s){

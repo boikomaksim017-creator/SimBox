@@ -71,7 +71,7 @@ void propagate(const Scene& s,const Particle* body,Degrees* v){
 }
 // Effective work per square metre of new crack in the game presets.
 static float toughnessSI(int kind){
- constexpr float g[]={115,60,650,65000,12,12000,180,22};
+ constexpr float g[]={115,60,650,65000,12,12000,180,22,12};
  static_assert(sizeof(g)/sizeof(*g)==materialCount);
  return g[kind];
 }

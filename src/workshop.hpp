@@ -132,8 +132,9 @@ inline void Application::materialsPanel(float x,float y){
  box(x+1,y+65,409,33,w.typing&&w.replace?0x493122:0x10161e,5);
  label(x+12,y+81,r.name[0]?r.name:"Название",minv(16.f,16.f*387/maxv(1.f,width(r.name,16))),white);
  label(x,y+121,"Основа разрушения",14,muted);
- for(int i=0;i<8;i++){
-  if(btn(x+104*(i%4),y+138+34*(i/4),99,30,palette[i].title,r.surface.kind==i,13)){
+ for(int i=0;i<materialCount;i++){
+  int cell=i<4?104:83;
+  if(btn(x+cell*(i<4?i:i-4),y+138+34*(i>=4),cell-5,30,palette[i].title,r.surface.kind==i,12)){
    r.surface=palette[i].paint.surface;r.rho=densities[i];
    for(int k=0;k<3;k++)w.rgb[k]=(palette[i].rgb>>(16-8*k))&255;
   }

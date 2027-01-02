@@ -89,9 +89,9 @@ inline void Application::objectFrame(int w,int h){
   const auto& lib=scene.recipes;
   for(int j=0;j<materialCount;j++){
    int active=!d.ink.recipe&&j==d.ink.surface.kind;
-   float left=x+66*(j%4),top=y+126+35*(j/4);
-   if(btn(left,top,62,31,palette[j].title,active,12))d.setMaterial(scene,j);
-   rect(left+6,top+27,50,2,palette[j].rgb);
+   float left=x+(j<4?66*j:52*(j-4)),top=y+126+35*(j>=4),size=j<4?62:49;
+   if(btn(left,top,size,31,j==tempered?"Закал.":palette[j].title,active,j<4?12:11))d.setMaterial(scene,j);
+   rect(left+5,top+27,size-10,2,palette[j].rgb);
   }
   if(lib.count){
    if(btn(x,y+196,33,26,"<",0,14))d.setMaterial(scene,materialCount+(d.ink.recipe>1?d.ink.recipe-2:lib.count-1));
